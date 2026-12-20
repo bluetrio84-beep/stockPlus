@@ -13,6 +13,8 @@ import AdminTheDailyMagazine from "./components/AdminTheDailyMagazine";
 import AdminFailureManagement from "./components/AdminFailureManagement";
 import AdminAiUsageManagement from "./components/AdminAiUsageManagement";
 import MyPortfolioDashboard from "./components/MyPortfolioDashboard";
+import AiInsightDetail from "./components/AiInsightDetail";
+import AiPaperTrading from "./components/AiPaperTrading";
 import InvestmentJournal from "./components/InvestmentJournal";
 import MarketCapRankings from "./components/MarketCapRankings";
 import RealEstateDashboard from "./components/RealEstateDashboard";
@@ -46,6 +48,8 @@ function App() {
       <Route path="/signup" element={<Signup />} />
       <Route element={<Layout />}>
         <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+        <Route path="/insight" element={<ProtectedRoute><AiInsightDetail /></ProtectedRoute>} />
+        <Route path="/paper-trading" element={<ProtectedRoute><AiPaperTrading /></ProtectedRoute>} />
         <Route path="/stock/:stockCode" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/summary" element={<ProtectedRoute><WatchlistSummary /></ProtectedRoute>} />
         <Route path="/market-cap" element={<ProtectedRoute><MarketCapRankings /></ProtectedRoute>} />

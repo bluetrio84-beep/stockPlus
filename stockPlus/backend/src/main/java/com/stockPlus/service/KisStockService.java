@@ -174,6 +174,9 @@ public class KisStockService {
     }
 
     private Mono<StockPriceDto> fetchMacroCurrentPrice(String stockCode) {
+        if ("CM_GOLD".equals(stockCode)) {
+            return fetchYahooFinanceGoldPrice(stockCode);
+        }
         String category = stockCode.startsWith("CM_") ? "metals" : "exchange";
         String reutersCode = "CM_GOLD".equals(stockCode) ? "GCcv1" : stockCode;
         String uri = "https://m.stock.naver.com/front-api/marketIndex/prices?category=" + category + "&reutersCode=" + reutersCode + "&page=1&pageSize=10";
@@ -235,8 +238,75 @@ public class KisStockService {
                 .onErrorResume(e -> Mono.just(StockPriceDto.builder().stockCode(stockCode).currentPrice("0").build()));
     }
 
+    private Mono<StockPriceDto> fetchYahooFinanceGoldPrice(String stockCode) {
+        String uri = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=5d&interval=1d";
+
+        return webClientBuilder.build().get()
+                .uri(uri)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                .retrieve()
+                .bodyToMono(String.class)
+                .map(json -> {
+                    try {
+                        JsonNode root = objectMapper.readTree(json);
+                        JsonNode resultArr = root.path("chart").path("result");
+                        if (resultArr.isArray() && resultArr.size() > 0) {
+                            JsonNode result = resultArr.get(0);
+                            JsonNode meta = result.path("meta");
+                            double price = meta.path("regularMarketPrice").asDouble(0);
+                            double diff = meta.has("fulldayChange")
+                                    ? meta.path("fulldayChange").asDouble(0)
+                                    : price - meta.path("chartPreviousClose").asDouble(price);
+                            double rate = meta.has("regularMarketChangePercent")
+                                    ? meta.path("regularMarketChangePercent").asDouble(0)
+                                    : (price - diff != 0 ? (diff / (price - diff)) * 100.0 : 0.0);
+
+                            double high = meta.path("regularMarketDayHigh").asDouble(price);
+                            double low = meta.path("regularMarketDayLow").asDouble(price);
+                            String openStr = String.format(Locale.US, "%.2f", price);
+
+                            JsonNode quotesArr = result.path("indicators").path("quote");
+                            if (quotesArr.isArray() && quotesArr.size() > 0) {
+                                JsonNode opens = quotesArr.get(0).path("open");
+                                if (opens.isArray() && opens.size() > 0) {
+                                    JsonNode lastOpen = opens.get(opens.size() - 1);
+                                    if (lastOpen != null && !lastOpen.isNull() && lastOpen.asDouble(0) > 0) {
+                                        openStr = String.format(Locale.US, "%.2f", lastOpen.asDouble());
+                                    }
+                                }
+                            }
+
+                            String sign = diff > 0 ? "2" : (diff < 0 ? "5" : "3");
+                            return StockPriceDto.builder()
+                                    .stockCode(stockCode)
+                                    .stockName("국제금 시세 (USD/OZS)")
+                                    .marketName("COMMODITY")
+                                    .currentPrice(String.format(Locale.US, "%.2f", price))
+                                    .change(String.format(Locale.US, "%.2f", diff))
+                                    .changeRate(String.format(Locale.US, "%.2f", rate))
+                                    .priceSign(sign)
+                                    .open(openStr)
+                                    .high(String.format(Locale.US, "%.2f", high))
+                                    .low(String.format(Locale.US, "%.2f", low))
+                                    .volume(meta.path("regularMarketVolume").asText("0"))
+                                    .exchangeCode("COMMODITY")
+                                    .build();
+                        }
+                    } catch (Exception e) {
+                        log.error("Yahoo Gold Price Parse Error for {}: {}", stockCode, e.getMessage());
+                    }
+                    return StockPriceDto.builder().stockCode(stockCode).currentPrice("0").build();
+                })
+                .onErrorResume(e -> {
+                    log.warn("Yahoo Gold Price Fetch Failed for {}: {}", stockCode, e.getMessage());
+                    return Mono.just(StockPriceDto.builder().stockCode(stockCode).currentPrice("0").build());
+                });
+    }
+
     private Mono<List<StockChartDto>> fetchYahooFinanceMacroChart(String stockCode) {
-        String symbol = "FX_USDKRW".equals(stockCode) ? "KRW=X" : ("FX_JPYKRW".equals(stockCode) ? "JPYKRW=X" : null);
+        String symbol = "FX_USDKRW".equals(stockCode) ? "KRW=X"
+                : ("FX_JPYKRW".equals(stockCode) ? "JPYKRW=X"
+                : ("CM_GOLD".equals(stockCode) ? "GC=F" : null));
         if (symbol == null) return Mono.empty();
 
         double multiplier = "FX_JPYKRW".equals(stockCode) ? 100.0 : 1.0;
@@ -367,7 +437,7 @@ public class KisStockService {
     }
 
     private Mono<List<StockChartDto>> fetchMacroHistoryChart(String stockCode, String period) {
-        if ("FX_USDKRW".equals(stockCode) || "FX_JPYKRW".equals(stockCode)) {
+        if ("FX_USDKRW".equals(stockCode) || "FX_JPYKRW".equals(stockCode) || "CM_GOLD".equals(stockCode)) {
             return fetchYahooFinanceMacroChart(stockCode)
                     .flatMap(list -> {
                         if (list != null && !list.isEmpty()) {

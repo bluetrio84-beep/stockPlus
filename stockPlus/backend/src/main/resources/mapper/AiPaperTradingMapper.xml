@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stockPlus.mapper.AiPaperTradingMapper">
+
+    <select id="findAccount" resultType="map">
+        SELECT id, usr_id as usrId, initial_cash as initialCash, cash_balance as cashBalance,
+               realized_pnl as realizedPnl, total_fees as totalFees, total_trades as totalTrades, win_trades as winTrades,
+               DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i') as updatedAt
+        FROM ai_paper_account
+        WHERE usr_id = #{usrId}
+    </select>
+
+    <insert id="insertAccount">
+        INSERT IGNORE INTO ai_paper_account (usr_id, initial_cash, cash_balance, realized_pnl, total_trades, win_trades)
+        VALUES (#{usrId}, #{initialCash}, #{initialCash}, 0, 0, 0)
+    </insert>
+
+    <update id="resetAccount">
+        UPDATE ai_paper_account
+        SET initial_cash = #{initialCash}, cash_balance = #{initialCash}, realized_pnl = 0, total_fees = 0, total_trades = 0, win_trades = 0
+        WHERE usr_id = #{usrId}
+    </update>
+
+    <update id="updateAccountOnTrade">
+        UPDATE ai_paper_account
+        SET cash_balance = cash_balance + #{cashDelta},
+            realized_pnl = realized_pnl + #{realizedDelta},
+            total_fees = total_fees + #{feeDelta},
+            total_trades = total_trades + 1,
+            win_trades = win_trades + #{isWin}
+        WHERE usr_id = #{usrId}
+    </update>
+
+    <select id="findHoldings" resultType="map">
+        SELECT stock_code as stockCode, stock_name as stockName, quantity, avg_price as avgPrice,
+               DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i') as updatedAt
+        FROM ai_paper_holdings
+        WHERE usr_id = #{usrId} AND quantity &gt; 0
+        ORDER BY (quantity * avg_price) DESC
+    </select>
+
+    <select id="findHolding" resultType="map">
+        SELECT stock_code as stockCode, stock_name as stockName, quantity, avg_price as avgPrice
+        FROM ai_paper_holdings
+        WHERE usr_id = #{usrId} AND stock_code = #{stockCode}
+    </select>
+
+    <insert id="upsertHolding">
+        INSERT INTO ai_paper_holdings (usr_id, stock_code, stock_name, quantity, avg_price)
+        VALUES (#{usrId}, #{stockCode}, #{stockName}, #{quantity}, #{avgPrice})
+        ON DUPLICATE KEY UPDATE
+            stock_name = VALUES(stock_name),
+            quantity = VALUES(quantity),
+            avg_price = VALUES(avg_price)
+    </insert>
+
+    <delete id="deleteHolding">
+        DELETE FROM ai_paper_holdings WHERE usr_id = #{usrId} AND stock_code = #{stockCode}
+    </delete>
+
+    <delete id="deleteAllHoldings">
+        DELETE FROM ai_paper_holdings WHERE usr_id = #{usrId}
+    </delete>
+
+    <insert id="insertTrade">
+        INSERT INTO ai_paper_trades (usr_id, stock_code, stock_name, side, quantity, price, total_amount, fee, realized_pnl, reason)
+        VALUES (#{usrId}, #{stockCode}, #{stockName}, #{side}, #{quantity}, #{price}, #{totalAmount}, #{fee}, #{realizedPnl}, #{reason})
+    </insert>
+
+    <select id="findRecentTrades" resultType="map">
+        SELECT id, stock_code as stockCode, stock_name as stockName, side, quantity, price,
+               total_amount as totalAmount, fee, realized_pnl as realizedPnl, reason,
+               DATE_FORMAT(traded_at, '%Y-%m-%d %H:%i') as tradedAt
+        FROM ai_paper_trades
+        WHERE usr_id = #{usrId}
+        ORDER BY id DESC LIMIT #{limit}
+    </select>
+
+    <delete id="deleteAllTrades">
+        DELETE FROM ai_paper_trades WHERE usr_id = #{usrId}
+    </delete>
+
+    <insert id="insertLog">
+        INSERT INTO ai_paper_logs (usr_id, market_summary, action_summary)
+        VALUES (#{usrId}, #{marketSummary}, #{actionSummary})
+    </insert>
+
+    <select id="findRecentLogs" resultType="map">
+        SELECT id, market_summary as marketSummary, action_summary as actionSummary,
+               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') as createdAt
+        FROM ai_paper_logs
+        WHERE usr_id = #{usrId}
+        ORDER BY id DESC LIMIT #{limit}
+    </select>
+
+    <delete id="deleteAllLogs">
+        DELETE FROM ai_paper_logs WHERE usr_id = #{usrId}
+    </delete>
+
+    <select id="findCandidateStocks" resultType="map">
+        SELECT sm.stock_code as stockCode, sm.stock_name as stockName,
+               COALESCE(sd.foreign_net_buy, 0) as foreignNetBuy,
+               COALESCE(sd.institution_net_buy, 0) as institutionNetBuy
+        FROM stock_master sm
+        LEFT JOIN (
+            SELECT stock_code, foreign_net_buy, institution_net_buy
+            FROM stock_supply_demand
+            WHERE id IN (SELECT MAX(id) FROM stock_supply_demand GROUP BY stock_code)
+        ) sd ON sm.stock_code = sd.stock_code
+        WHERE LENGTH(sm.stock_code) = 6
+          AND sm.stock_code REGEXP '^[0-9]{6}$'
+        ORDER BY COALESCE(sd.foreign_net_buy, 0) + COALESCE(sd.institution_net_buy, 0) DESC, sm.stock_code ASC
+        LIMIT 12
+    </select>
+
+</mapper>

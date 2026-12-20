@@ -99,6 +99,24 @@ export async function fetchMarketInsight() {
     return data || "AI Market Insight를 가져오는데 실패했습니다.";
 }
 
+// 종합 시장 인사이트 상세(차트·업종·심리·히스토리) 조회
+export async function fetchMarketInsightDetail() {
+    return await safeFetch('api/dashboard/market-insight/detail');
+}
+
+// --- AI 자율 모의투자 (1,000만 원) API ---
+export async function fetchPaperTradingDashboard() {
+    return await safeFetch('api/paper-trading/dashboard');
+}
+
+export async function runAiPaperTrading() {
+    return await safeFetch('api/paper-trading/run', { method: 'POST' });
+}
+
+export async function resetAiPaperTrading() {
+    return await safeFetch('api/paper-trading/reset', { method: 'POST' });
+}
+
 // 종합 시장 인사이트(AI 요약) 수동 갱신 (Gemini 3.5 Flash 호출)
 export async function refreshMarketInsight() {
     try {

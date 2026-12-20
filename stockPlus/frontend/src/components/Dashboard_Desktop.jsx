@@ -4,7 +4,7 @@ import ChartWidget from './ChartWidget';
 import NewsFeed from './NewsFeed';
 import { getMarketDisplay } from '../utils/stockUtils';
 import classNames from 'classnames';
-import { Plus, Trash2, Repeat, Search, Sparkles, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Repeat, Search, Sparkles, RefreshCw, ArrowUpRight } from 'lucide-react';
 
 const Dashboard_Desktop = ({
     displayStocks, selectedStock, marketInsight, news, rankings, // [추가] rankings 누락분 보충
@@ -62,24 +62,38 @@ const Dashboard_Desktop = ({
                  {selectedStock ? <ChartWidget stock={selectedStock} onPeriodChange={setCurrentPeriod} currentPeriod={currentPeriod} onExchangeChange={() => setGlobalMarketMode(m => m === 'J' ? 'NX' : (m === 'NX' ? 'UN' : 'J'))} marketMode={globalMarketMode} /> : <div className="h-full flex flex-col items-center justify-center bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl text-slate-500"><Search size={48} className="mb-4 opacity-20" /><p>종목을 선택하세요.</p></div>}
             </div>
             <div className="col-span-3 h-full flex flex-col gap-4 overflow-hidden">
-                <div className="h-[35%] bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl shadow-xl overflow-hidden flex flex-col">
-                    <div className="p-3 border-b border-[var(--theme-border)] bg-[var(--theme-header)] flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            <Sparkles className="text-yellow-400" size={18} />
-                            <h3 className="font-bold text-[var(--theme-text)] text-sm transition-colors">AI Market Insight</h3>
+                <div className="h-[38%] bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl shadow-xl overflow-hidden flex flex-col">
+                    <div
+                        onClick={() => navigate('/insight')}
+                        className="relative p-3 border-b border-[var(--theme-border)] flex items-center justify-between cursor-pointer group overflow-hidden"
+                    >
+                        <img src="/images/insight/insight_hero_bull.jpg" alt="" className="absolute inset-0 w-full h-full object-cover opacity-20 group-hover:opacity-30 group-hover:scale-105 transition-all duration-500" />
+                        <div className="absolute inset-0 bg-gradient-to-r from-[var(--theme-header)] via-[var(--theme-header)]/85 to-transparent" />
+                        <div className="relative flex items-center gap-2">
+                            <Sparkles className="text-amber-400" size={16} />
+                            <h3 className="font-bold text-[var(--theme-text)] text-sm tracking-tight">AI Market Insight</h3>
                         </div>
-                        {onRefreshInsight && (
-                            <button
-                                onClick={onRefreshInsight}
-                                disabled={isRefreshingInsight}
-                                title="Gemini 3.5 Flash 즉시 새로고침"
-                                className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/60 transition-all disabled:opacity-50"
-                            >
-                                <RefreshCw size={14} className={isRefreshingInsight ? 'animate-spin text-amber-400' : ''} />
-                            </button>
-                        )}
+                        <div className="relative flex items-center gap-1.5">
+                            {onRefreshInsight && (
+                                <button
+                                    onClick={(e) => { e.stopPropagation(); onRefreshInsight(); }}
+                                    disabled={isRefreshingInsight}
+                                    title="AI 분석 즉시 새로고침"
+                                    className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/70 transition-all disabled:opacity-50"
+                                >
+                                    <RefreshCw size={13} className={isRefreshingInsight ? 'animate-spin text-amber-400' : ''} />
+                                </button>
+                            )}
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--theme-point)] bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/25 px-2 py-0.5 rounded-md group-hover:bg-[var(--theme-point)]/20 transition-colors">
+                                상세
+                                <ArrowUpRight size={12} />
+                            </span>
+                        </div>
                     </div>
-                    <div className="p-4 overflow-y-auto custom-scrollbar flex-1 bg-[var(--theme-header)]">
+                    <div
+                        onClick={() => navigate('/insight')}
+                        className="p-3 overflow-y-auto custom-scrollbar flex-1 bg-[var(--theme-header)] cursor-pointer hover:bg-[var(--theme-bg)]/20 transition-colors"
+                    >
                         {renderFormattedText(marketInsight) || <div className="text-slate-500 text-sm italic">요약을 불러오는 중입니다...</div>}
                     </div>
                 </div>

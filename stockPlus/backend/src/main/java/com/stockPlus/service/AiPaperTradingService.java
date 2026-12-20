@@ -1,0 +1,359 @@
+package com.stockPlus.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stockPlus.domain.StockPriceDto;
+import com.stockPlus.mapper.AdminMapper;
+import com.stockPlus.mapper.AiPaperTradingMapper;
+import com.stockPlus.mapper.UserMarketInsightMapper;
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class AiPaperTradingService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiPaperTradingService.class);
+    private static final long INITIAL_SEED = 10_000_000L;
+    private static final double BUY_FEE_RATE = 0.00015;      // 매수 위탁수수료 0.015%
+    private static final double SELL_FEE_TAX_RATE = 0.00195; // 매도 수수료 0.015% + 증권거래세 0.18% = 0.195%
+
+    private final AiPaperTradingMapper paperMapper;
+    private final AdminMapper adminMapper;
+    private final UserMarketInsightMapper insightMapper;
+    private final KisStockService kisStockService;
+    private final GeminiService geminiService;
+    private final ObjectMapper objectMapper;
+
+    private String getCurrentUsrId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || "anonymousUser".equals(auth.getName())) {
+            return "bluetrio";
+        }
+        return auth.getName();
+    }
+
+    private Map<String, Object> ensureAccount(String usrId) {
+        Map<String, Object> acc = paperMapper.findAccount(usrId);
+        if (acc == null) {
+            paperMapper.insertAccount(usrId, INITIAL_SEED);
+            acc = paperMapper.findAccount(usrId);
+        }
+        return acc;
+    }
+
+    /**
+     * AI 모의투자 대시보드 전체 현황 조회 (실시간 KIS 현재가 반영)
+     */
+    public Map<String, Object> getDashboard() {
+        String usrId = getCurrentUsrId();
+        Map<String, Object> account = ensureAccount(usrId);
+        List<Map<String, Object>> rawHoldings = paperMapper.findHoldings(usrId);
+
+        long cashBalance = ((Number) account.get("cashBalance")).longValue();
+        long initialCash = ((Number) account.get("initialCash")).longValue();
+        long realizedPnl = ((Number) account.get("realizedPnl")).longValue();
+
+        long stockEvalTotal = 0L;
+        long stockCostTotal = 0L;
+        List<Map<String, Object>> enrichedHoldings = new ArrayList<>();
+
+        for (Map<String, Object> h : rawHoldings) {
+            String code = String.valueOf(h.get("stockCode"));
+            String name = String.valueOf(h.get("stockName"));
+            int qty = ((Number) h.get("quantity")).intValue();
+            double avgPrice = ((Number) h.get("avgPrice")).doubleValue();
+
+            double curPrice = avgPrice;
+            double changeRate = 0.0;
+            try {
+                StockPriceDto priceDto = kisStockService.fetchCurrentPrice(code).block();
+                if (priceDto != null && priceDto.getCurrentPrice() != null) {
+                    double parsed = Double.parseDouble(priceDto.getCurrentPrice().replace(",", ""));
+                    if (parsed > 0) curPrice = parsed;
+                    if (priceDto.getChangeRate() != null) {
+                        changeRate = Double.parseDouble(priceDto.getChangeRate().replace(",", ""));
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Price lookup failed for {}: {}", code, e.getMessage());
+            }
+
+            long evalAmount = Math.round(curPrice * qty);
+            long costAmount = Math.round(avgPrice * qty);
+            long unrealizedPnl = evalAmount - costAmount;
+            double returnRate = costAmount > 0 ? ((double) unrealizedPnl / costAmount) * 100.0 : 0.0;
+
+            stockEvalTotal += evalAmount;
+            stockCostTotal += costAmount;
+
+            Map<String, Object> row = new LinkedHashMap<>(h);
+            row.put("currentPrice", Math.round(curPrice));
+            row.put("changeRate", Math.round(changeRate * 100.0) / 100.0);
+            row.put("evalAmount", evalAmount);
+            row.put("unrealizedPnl", unrealizedPnl);
+            row.put("returnRate", Math.round(returnRate * 100.0) / 100.0);
+            enrichedHoldings.add(row);
+        }
+
+        long totalAssets = cashBalance + stockEvalTotal;
+        long totalPnl = totalAssets - initialCash;
+        double totalReturnRate = initialCash > 0 ? ((double) totalPnl / initialCash) * 100.0 : 0.0;
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("initialCash", initialCash);
+        summary.put("cashBalance", cashBalance);
+        summary.put("stockEvalTotal", stockEvalTotal);
+        summary.put("totalAssets", totalAssets);
+        summary.put("totalPnl", totalPnl);
+        summary.put("totalReturnRate", Math.round(totalReturnRate * 100.0) / 100.0);
+        summary.put("realizedPnl", realizedPnl);
+        summary.put("totalFees", account.get("totalFees") != null ? account.get("totalFees") : 0L);
+        summary.put("unrealizedPnl", stockEvalTotal - stockCostTotal);
+        summary.put("totalTrades", account.get("totalTrades"));
+        summary.put("winTrades", account.get("winTrades"));
+        summary.put("updatedAt", account.get("updatedAt"));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("summary", summary);
+        result.put("holdings", enrichedHoldings);
+        result.put("trades", paperMapper.findRecentTrades(usrId, 30));
+        result.put("logs", paperMapper.findRecentLogs(usrId, 15));
+        return result;
+    }
+
+    /**
+     * 1,000만 원 가상 계좌 초기화
+     */
+    @Transactional
+    public Map<String, Object> resetAccount() {
+        String usrId = getCurrentUsrId();
+        ensureAccount(usrId);
+        paperMapper.deleteAllHoldings(usrId);
+        paperMapper.deleteAllTrades(usrId);
+        paperMapper.deleteAllLogs(usrId);
+        paperMapper.resetAccount(usrId, INITIAL_SEED);
+        paperMapper.insertLog(usrId, "초기 자본 10,000,000원으로 AI 모의투자 계좌가 초기화되었습니다.", "RESET");
+        return getDashboard();
+    }
+
+    /**
+     * 장중 자동 AI 매매 스케줄 (평일 09:15, 11:00, 14:15 - 단타/스윙 자율 대응, 무료 쿼터 절약)
+     */
+    @Scheduled(cron = "0 15 9,11,14 * * MON-FRI")
+    public void scheduledAiTrading() {
+        log.info("[AI Paper Trading] Scheduled cycle started");
+        try {
+            runAiTradingCycle("bluetrio");
+        } catch (Exception e) {
+            log.error("[AI Paper Trading] Scheduled cycle error: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 현재 로그인 사용자 기준 수동 즉시 AI 투자 실행
+     */
+    public Map<String, Object> runManualCycle() {
+        String usrId = getCurrentUsrId();
+        runAiTradingCycle(usrId);
+        return getDashboard();
+    }
+
+    @Transactional
+    public void runAiTradingCycle(String usrId) {
+        Map<String, Object> account = ensureAccount(usrId);
+        long cashBalance = ((Number) account.get("cashBalance")).longValue();
+        List<Map<String, Object>> holdings = paperMapper.findHoldings(usrId);
+
+        // 1. 보유 종목 현재가 조회
+        StringBuilder holdingsText = new StringBuilder();
+        Map<String, Double> livePrices = new HashMap<>();
+        for (Map<String, Object> h : holdings) {
+            String code = String.valueOf(h.get("stockCode"));
+            String name = String.valueOf(h.get("stockName"));
+            int qty = ((Number) h.get("quantity")).intValue();
+            double avg = ((Number) h.get("avgPrice")).doubleValue();
+            double cur = fetchSafePrice(code, avg);
+            livePrices.put(code, cur);
+            double pnlPct = avg > 0 ? ((cur - avg) / avg) * 100.0 : 0.0;
+            holdingsText.append(String.format("- %s(%s): %d주, 평단 %.0f원, 현재가 %.0f원 (수익률 %.2f%%)\n",
+                    name, code, qty, avg, cur, pnlPct));
+        }
+        if (holdingsText.length() == 0) holdingsText.append("보유 종목 없음\n");
+
+        // 2. 시장 후보 종목 & 현재가 수집
+        List<Map<String, Object>> candidates = paperMapper.findCandidateStocks();
+        StringBuilder candidatesText = new StringBuilder();
+        Map<String, String> codeToName = new HashMap<>();
+        for (Map<String, Object> c : candidates) {
+            String code = String.valueOf(c.get("stockCode"));
+            String name = String.valueOf(c.get("stockName"));
+            double price = fetchSafePrice(code, 0);
+            if (price <= 0) continue;
+            livePrices.put(code, price);
+            codeToName.put(code, name);
+            candidatesText.append(String.format("- %s(%s): 현재가 %.0f원, 외국인순매수 %s, 기관순매수 %s\n",
+                    name, code, price, c.get("foreignNetBuy"), c.get("institutionNetBuy")));
+        }
+
+        // 3. 시장 브리핑 & 업종 분위기 (급락·약세장 매수 차단 가드 계산)
+        String latestInsight = insightMapper.findLatestByType(usrId, "GENERAL");
+        Map<String, Object> breadth = null;
+        try { breadth = adminMapper.getMarketBreadth(); } catch (Exception ignored) {}
+
+        int risingCnt = breadth != null && breadth.get("rising_count") != null ? Integer.parseInt(String.valueOf(breadth.get("rising_count"))) : 0;
+        int fallingCnt = breadth != null && breadth.get("falling_count") != null ? Integer.parseInt(String.valueOf(breadth.get("falling_count"))) : 0;
+        int totalBreadth = risingCnt + fallingCnt;
+        double risingRatio = totalBreadth > 0 ? (double) risingCnt / totalBreadth : 0.5;
+        boolean blockNewBuys = totalBreadth > 0 && risingRatio < 0.25;
+
+        String prompt = String.format(
+            "너는 1,000만원 모의투자 계좌를 자율 운용하는 실전 AI 트레이더(단타·스윙 모두 가능)다.\n" +
+            "현재 예수금: %,d원\n" +
+            "[현재 보유 종목]\n%s\n" +
+            "[시장 최신 브리핑]\n%s\n" +
+            "[업종 등락 현황] %s (상승 업종 비율: %.1f%%, 약세장 매수차단 모드: %s)\n" +
+            "[매수 후보 종목 (수급 상위)]\n%s\n\n" +
+            "매매 규칙 및 비용:\n" +
+            "1. 단타(수급 급등주 +2%%~+4%% 빠른 익절, -2%%~-3%% 칼손절)부터 스윙까지 시장 상황에 맞춰 네가 원하는 대로 자유롭게 판단해 매매하라.\n" +
+            "2. [하락장·사이드카 방어 원칙] 장이 너무 안 좋거나(상승 업종 비율 30%% 미만, 급락/사이드카 우려) 악재가 클 때는 절대 무리하게 매수하지 말고, 관망(decisions: [])하거나 보유 종목을 손절/익절(SELL)해 현금을 지켜라.\n" +
+            "3. 실제 증권 매매 수수료(매수 0.015%%) 및 매도 수수료+거래세(0.195%%)가 체결 시 자동 차감되므로 잦은 뇌동매매는 피하고 승률 높은 자리에 진입하라.\n" +
+            "4. 전체 시드 대비 1종목 최대 비중은 30%%(약 300만원) 이하로 제한하고, 한 번에 최대 2건의 매매(BUY/SELL) 또는 관망(HOLD)을 결정하라.\n" +
+            "5. 반드시 아래 순수 JSON 형식으로만 응답하라 (마크다운 코드블록 없이 JSON만 출력):\n" +
+            "{\n" +
+            "  \"marketSummary\": \"오늘 증시 판단 및 단타/스윙/방어 전략 2줄 요약\",\n" +
+            "  \"decisions\": [\n" +
+            "    {\"action\": \"BUY\", \"stockCode\": \"005930\", \"stockName\": \"삼성전자\", \"allocationPct\": 20, \"reason\": \"구체적 매수/단타 진입 사유\"}\n" +
+            "  ]\n" +
+            "}\n" +
+            "관망할 경우 decisions를 빈 배열 [] 로 두고 marketSummary에 관망 이유를 적어라.",
+            cashBalance,
+            holdingsText.toString(),
+            latestInsight != null ? latestInsight : "최근 브리핑 없음",
+            breadth != null ? breadth.toString() : "정보 없음",
+            risingRatio * 100.0,
+            blockNewBuys ? "ON (신규 매수 금지, 매도/관망만 가능)" : "OFF",
+            candidatesText.toString()
+        );
+
+        String aiRaw = geminiService.getCompletion(prompt, "AI_PAPER_TRADING", usrId);
+        if (aiRaw == null || aiRaw.trim().isEmpty()) {
+            paperMapper.insertLog(usrId, "AI 응답이 비어 있어 이번 사이클은 관망했습니다.", "HOLD (No Response)");
+            return;
+        }
+
+        // JSON 추출
+        String cleaned = aiRaw.replaceAll("```json", "").replaceAll("```", "").trim();
+        int firstBrace = cleaned.indexOf('{');
+        int lastBrace = cleaned.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+        }
+
+        List<String> actionsTaken = new ArrayList<>();
+        String marketSummary = "AI 시장 분석 완료";
+
+        try {
+            JsonNode root = objectMapper.readTree(cleaned);
+            if (root.has("marketSummary")) {
+                marketSummary = root.path("marketSummary").asText(marketSummary);
+            }
+            JsonNode decisions = root.path("decisions");
+            if (decisions.isArray()) {
+                for (JsonNode d : decisions) {
+                    String action = d.path("action").asText("").toUpperCase();
+                    String code = d.path("stockCode").asText("").trim();
+                    String name = d.path("stockName").asText(codeToName.getOrDefault(code, code));
+                    String reason = d.path("reason").asText("AI 전략 판단");
+                    double allocPct = d.path("allocationPct").asDouble(15.0);
+                    allocPct = Math.max(5.0, Math.min(30.0, allocPct));
+
+                    if (code.isEmpty()) continue;
+                    Double execPriceObj = livePrices.get(code);
+                    double execPrice = execPriceObj != null ? execPriceObj : fetchSafePrice(code, 0);
+                    if (execPrice <= 0) continue;
+
+                    if ("BUY".equals(action)) {
+                        if (blockNewBuys) {
+                            log.info("[AI Paper Trading] Bear market guard blocked BUY for {} ({})", name, code);
+                            continue;
+                        }
+                        Map<String, Object> accNow = paperMapper.findAccount(usrId);
+                        long curCash = ((Number) accNow.get("cashBalance")).longValue();
+                        long budget = Math.min(curCash, Math.round(INITIAL_SEED * (allocPct / 100.0)));
+                        // 매수 수수료(0.015%)를 감안해 최대 매수 가능 수량 산출
+                        int qty = (int) Math.floor(budget / (execPrice * (1.0 + BUY_FEE_RATE)));
+                        if (qty <= 0) continue;
+
+                        long rawCost = Math.round(qty * execPrice);
+                        long buyFee = Math.round(rawCost * BUY_FEE_RATE);
+                        long totalCost = rawCost + buyFee;
+                        if (totalCost > curCash) continue;
+
+                        Map<String, Object> existing = paperMapper.findHolding(usrId, code);
+                        if (existing != null) {
+                            int oldQty = ((Number) existing.get("quantity")).intValue();
+                            double oldAvg = ((Number) existing.get("avgPrice")).doubleValue();
+                            int newQty = oldQty + qty;
+                            double newAvg = ((oldQty * oldAvg) + totalCost) / newQty;
+                            paperMapper.upsertHolding(usrId, code, name, newQty, newAvg);
+                        } else {
+                            double effectiveAvg = (double) totalCost / qty;
+                            paperMapper.upsertHolding(usrId, code, name, qty, effectiveAvg);
+                        }
+
+                        paperMapper.updateAccountOnTrade(usrId, -totalCost, 0, buyFee, 0);
+                        paperMapper.insertTrade(usrId, code, name, "BUY", qty, execPrice, totalCost, buyFee, 0, reason);
+                        actionsTaken.add(String.format("매수 %s %d주 (수수료 %,d원)", name, qty, buyFee));
+                    } else if ("SELL".equals(action)) {
+                        Map<String, Object> existing = paperMapper.findHolding(usrId, code);
+                        if (existing == null) continue;
+                        int oldQty = ((Number) existing.get("quantity")).intValue();
+                        double oldAvg = ((Number) existing.get("avgPrice")).doubleValue();
+                        if (oldQty <= 0) continue;
+
+                        int sellQty = oldQty;
+                        long rawProceed = Math.round(sellQty * execPrice);
+                        long sellFeeTax = Math.round(rawProceed * SELL_FEE_TAX_RATE);
+                        long netProceed = rawProceed - sellFeeTax;
+                        long costBasis = Math.round(sellQty * oldAvg);
+                        long realized = netProceed - costBasis;
+                        int isWin = realized > 0 ? 1 : 0;
+
+                        paperMapper.deleteHolding(usrId, code);
+                        paperMapper.updateAccountOnTrade(usrId, netProceed, realized, sellFeeTax, isWin);
+                        paperMapper.insertTrade(usrId, code, name, "SELL", sellQty, execPrice, netProceed, sellFeeTax, realized, reason);
+                        actionsTaken.add(String.format("매도 %s %d주 (%+,d원 / 제세·수수료 %,d원)", name, sellQty, realized, sellFeeTax));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("[AI Paper Trading] JSON parse error: {} | raw={}", e.getMessage(), cleaned);
+            marketSummary = "AI 분석 포맷 파싱 오류로 관망 처리되었습니다.";
+        }
+
+        String actionSummary = actionsTaken.isEmpty()
+                ? (blockNewBuys ? "HOLD (약세장 매수차단 · 현금방어)" : "HOLD (관망)")
+                : (blockNewBuys ? "[약세장 매수차단] " : "") + String.join(", ", actionsTaken);
+        paperMapper.insertLog(usrId, marketSummary, actionSummary);
+    }
+
+    private double fetchSafePrice(String stockCode, double fallback) {
+        try {
+            StockPriceDto dto = kisStockService.fetchCurrentPrice(stockCode).block();
+            if (dto != null && dto.getCurrentPrice() != null) {
+                double p = Double.parseDouble(dto.getCurrentPrice().replace(",", ""));
+                if (p > 0) return p;
+            }
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+}

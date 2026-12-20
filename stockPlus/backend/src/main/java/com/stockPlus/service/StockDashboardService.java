@@ -32,6 +32,7 @@ public class StockDashboardService {
     private final KisRealtimeService kisRealtimeService; // 실시간 시세 서비스
     private final KisStockService kisStockService; // KIS REST 시세 서비스
     private final HoldingsMapper holdingsMapper; // 사용자 보유 현황 DB 매퍼
+    private final AdminMapper adminMapper; // 시장 히트맵 및 업종 데이터 매퍼
 
     // [v36.50] 현재 로그인한 사용자 ID 조회 (v36.76 알림 보안 유연화 대응)
     private String getCurrentUsrId() {
@@ -214,6 +215,93 @@ public class StockDashboardService {
     public String getMarketInsight() {
         String insight = userMarketInsightMapper.findLatestByType(getCurrentUsrId(), "GENERAL");
         return insight != null ? insight : "매시간 뉴스 분석이 준비 중입니다.";
+    }
+
+    /**
+     * AI Market Insight 상세 리포트 데이터를 조회합니다. (차트, 업종 히트맵, 시장 심리, 이력 포함)
+     */
+    public Map<String, Object> getMarketInsightDetail() {
+        String usrId = getCurrentUsrId();
+        Map<String, Object> res = new LinkedHashMap<>();
+
+        List<Map<String, Object>> history = userMarketInsightMapper.findHistoryByType(usrId, "GENERAL", 6);
+        String latestText = (history != null && !history.isEmpty())
+                ? String.valueOf(history.get(0).get("insightText"))
+                : "매시간 뉴스 분석이 준비 중입니다.";
+        String updatedAt = (history != null && !history.isEmpty())
+                ? String.valueOf(history.get(0).get("createdAt"))
+                : "";
+
+        List<String> keywords = userKeywordMapper.findKeywordsByUsrId(usrId);
+        if (keywords == null || keywords.isEmpty()) {
+            keywords = Arrays.asList("국내 증시", "반도체", "수급 동향", "거시경제");
+        }
+
+        Map<String, Object> breadth = null;
+        try {
+            breadth = adminMapper.getMarketBreadth();
+        } catch (Exception e) {
+            log.warn("Failed to load market breadth: {}", e.getMessage());
+        }
+
+        List<Map<String, Object>> industries = Collections.emptyList();
+        try {
+            industries = adminMapper.getIndustryHeatmap();
+        } catch (Exception e) {
+            log.warn("Failed to load industry heatmap: {}", e.getMessage());
+        }
+
+        List<Map<String, Object>> topIndustries = new ArrayList<>();
+        List<Map<String, Object>> bottomIndustries = new ArrayList<>();
+        double avgAiScore = 50.0;
+
+        if (industries != null && !industries.isEmpty()) {
+            int limitTop = Math.min(6, industries.size());
+            for (int i = 0; i < limitTop; i++) {
+                topIndustries.add(industries.get(i));
+            }
+            int startBottom = Math.max(0, industries.size() - 5);
+            for (int i = industries.size() - 1; i >= startBottom; i--) {
+                bottomIndustries.add(industries.get(i));
+            }
+            double sumScore = 0;
+            int cnt = 0;
+            for (Map<String, Object> ind : industries) {
+                Object sc = ind.get("ai_score");
+                if (sc != null) {
+                    try {
+                        sumScore += Double.parseDouble(String.valueOf(sc));
+                        cnt++;
+                    } catch (Exception ignored) {}
+                }
+            }
+            if (cnt > 0) avgAiScore = sumScore / cnt;
+        }
+
+        int rising = breadth != null && breadth.get("rising_count") != null ? Integer.parseInt(String.valueOf(breadth.get("rising_count"))) : 0;
+        int falling = breadth != null && breadth.get("falling_count") != null ? Integer.parseInt(String.valueOf(breadth.get("falling_count"))) : 0;
+        int total = rising + falling;
+        double breadthScore = total > 0 ? (rising * 100.0 / total) : 50.0;
+        int sentimentScore = (int) Math.round((avgAiScore * 0.5) + (breadthScore * 0.5));
+        sentimentScore = Math.max(5, Math.min(95, sentimentScore));
+
+        String sentimentCode = sentimentScore >= 60 ? "BULLISH" : (sentimentScore <= 42 ? "BEARISH" : "NEUTRAL");
+        String sentimentLabel = "BULLISH".equals(sentimentCode) ? "강세 우위" : ("BEARISH".equals(sentimentCode) ? "경계·방어" : "중립·관망");
+
+        Map<String, Object> sentiment = new LinkedHashMap<>();
+        sentiment.put("score", sentimentScore);
+        sentiment.put("code", sentimentCode);
+        sentiment.put("label", sentimentLabel);
+
+        res.put("insightText", latestText);
+        res.put("updatedAt", updatedAt);
+        res.put("sentiment", sentiment);
+        res.put("breadth", breadth != null ? breadth : Collections.emptyMap());
+        res.put("topIndustries", topIndustries);
+        res.put("bottomIndustries", bottomIndustries);
+        res.put("keywords", keywords);
+        res.put("history", history != null ? history : Collections.emptyList());
+        return res;
     }
 
     /**

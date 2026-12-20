@@ -1,0 +1,367 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+    Bot, Play, RotateCcw, TrendingUp, TrendingDown, Wallet,
+    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw
+} from 'lucide-react';
+import {
+    fetchPaperTradingDashboard,
+    runAiPaperTrading,
+    resetAiPaperTrading
+} from '../api/stockApi';
+import classNames from 'classnames';
+
+const fmtWon = (v) => {
+    const num = Number(v) || 0;
+    return `${Math.round(num).toLocaleString()}원`;
+};
+
+const AiPaperTrading = () => {
+    const navigate = useNavigate();
+    const [data, setData] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [running, setRunning] = useState(false);
+    const [resetting, setResetting] = useState(false);
+
+    const loadData = useCallback(async () => {
+        setLoading(true);
+        try {
+            const res = await fetchPaperTradingDashboard();
+            if (res) setData(res);
+        } catch (e) {
+            console.error('Failed to load paper trading dashboard', e);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadData();
+    }, [loadData]);
+
+    const handleRunAi = async () => {
+        if (running) return;
+        setRunning(true);
+        try {
+            const res = await runAiPaperTrading();
+            if (res) setData(res);
+        } finally {
+            setRunning(false);
+        }
+    };
+
+    const handleReset = async () => {
+        if (resetting) return;
+        if (!window.confirm('가상 계좌를 초기 시드 10,000,000원으로 초기화할까요? (기존 보유 종목·매매내역이 삭제됩니다)')) {
+            return;
+        }
+        setResetting(true);
+        try {
+            const res = await resetAiPaperTrading();
+            if (res) setData(res);
+        } finally {
+            setResetting(false);
+        }
+    };
+
+    const summary = data?.summary || {
+        initialCash: 10000000,
+        cashBalance: 10000000,
+        stockEvalTotal: 0,
+        totalAssets: 10000000,
+        totalPnl: 0,
+        totalReturnRate: 0,
+        realizedPnl: 0,
+        totalFees: 0,
+        unrealizedPnl: 0,
+        totalTrades: 0,
+        winTrades: 0
+    };
+    const holdings = data?.holdings || [];
+    const trades = data?.trades || [];
+    const logs = data?.logs || [];
+
+    const totalAssets = Number(summary.totalAssets) || 1;
+    const cashPct = Math.round(((Number(summary.cashBalance) || 0) / totalAssets) * 100);
+    const stockPct = 100 - cashPct;
+    const isProfit = Number(summary.totalPnl) >= 0;
+
+    return (
+        <div className="h-full overflow-y-auto custom-scrollbar bg-[var(--theme-bg)] text-[var(--theme-text)]">
+            <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+                {/* 상단 헤더 & 액션 바 */}
+                <div className="relative rounded-2xl overflow-hidden border border-[var(--theme-border)] bg-[var(--theme-header)] p-5 shadow-lg">
+                    <img
+                        src="/images/insight/insight_hero_macro.jpg"
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-cover opacity-20"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[var(--theme-header)] via-[var(--theme-header)]/90 to-transparent" />
+
+                    <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">
+                                <Bot size={12} />
+                                AI Autonomous Paper Trading · Seed 1,000만원
+                            </div>
+                            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+                                AI 자율 모의투자 펀드
+                            </h1>
+                            <p className="text-xs text-slate-400">
+                                Gemini AI가 실시간 시세·수급·브리핑을 분석해 단타·스윙을 자율 판단합니다. (매수 0.015% · 매도 0.195% 수수료/세금 실반영)
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                                onClick={loadData}
+                                disabled={loading}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)]/80 hover:bg-[var(--theme-bg)] text-xs font-semibold transition-all"
+                            >
+                                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                                새로고침
+                            </button>
+                            <button
+                                onClick={handleReset}
+                                disabled={resetting || running}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition-all disabled:opacity-50"
+                            >
+                                <RotateCcw size={13} />
+                                1,000만원 리셋
+                            </button>
+                            <button
+                                onClick={handleRunAi}
+                                disabled={running}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/25 transition-all disabled:opacity-60"
+                            >
+                                <Play size={13} className={running ? 'animate-pulse' : ''} />
+                                {running ? 'AI 장세 분석 및 매매 중...' : '지금 AI 투자 실행'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                {/* KPI 4종 카드 */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>총 평가자산</span>
+                            <Wallet size={14} className="text-indigo-400" />
+                        </div>
+                        <div className="text-lg sm:text-xl font-bold tabular-nums">
+                            {fmtWon(summary.totalAssets)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                            초기 시드 {fmtWon(summary.initialCash)}
+                        </div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>누적 수익률</span>
+                            {isProfit ? (
+                                <TrendingUp size={14} className="text-emerald-400" />
+                            ) : (
+                                <TrendingDown size={14} className="text-rose-400" />
+                            )}
+                        </div>
+                        <div className={classNames(
+                            'text-lg sm:text-xl font-bold tabular-nums',
+                            isProfit ? 'text-emerald-400' : 'text-rose-400'
+                        )}>
+                            {Number(summary.totalReturnRate) >= 0 ? '+' : ''}
+                            {Number(summary.totalReturnRate).toFixed(2)}%
+                        </div>
+                        <div className={classNames(
+                            'text-[11px] font-medium tabular-nums',
+                            isProfit ? 'text-emerald-400/80' : 'text-rose-400/80'
+                        )}>
+                            {Number(summary.totalPnl) >= 0 ? '+' : ''}{fmtWon(summary.totalPnl)}
+                        </div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>보유 주식 / 예수금</span>
+                            <PieChart size={14} className="text-cyan-400" />
+                        </div>
+                        <div className="text-lg sm:text-xl font-bold tabular-nums">
+                            {fmtWon(summary.stockEvalTotal)}
+                        </div>
+                        <div className="text-[11px] text-slate-400 tabular-nums">
+                            현금 {fmtWon(summary.cashBalance)} ({cashPct}%)
+                        </div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>실현 손익 / 매매</span>
+                            <Sparkles size={14} className="text-amber-400" />
+                        </div>
+                        <div className={classNames(
+                            'text-lg sm:text-xl font-bold tabular-nums',
+                            Number(summary.realizedPnl) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        )}>
+                            {Number(summary.realizedPnl) >= 0 ? '+' : ''}{fmtWon(summary.realizedPnl)}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                            총 {summary.totalTrades || 0}건 체결 · 누적 제세·수수료 {fmtWon(summary.totalFees)}
+                        </div>
+                    </div>
+                </div>
+
+                {/* 자산 비중 바 */}
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-2">
+                    <div className="flex justify-between text-xs font-medium">
+                        <span className="text-indigo-400">주식 비중 {stockPct}%</span>
+                        <span className="text-slate-400">현금 비중 {cashPct}%</span>
+                    </div>
+                    <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden flex">
+                        <div className="bg-indigo-500 h-full transition-all duration-500" style={{ width: `${stockPct}%` }} />
+                        <div className="bg-slate-600/70 h-full transition-all duration-500" style={{ width: `${cashPct}%` }} />
+                    </div>
+                </div>
+
+                {/* 보유 종목 + AI 투자 일지 */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                    {/* 보유 종목 */}
+                    <div className="lg:col-span-7 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h2 className="text-sm font-bold">AI 보유 포트폴리오 ({holdings.length})</h2>
+                            <span className="text-[11px] text-slate-400">실시간 현재가 반영</span>
+                        </div>
+
+                        {holdings.length === 0 ? (
+                            <div className="py-12 text-center text-xs text-slate-500">
+                                현재 보유 중인 종목이 없습니다. 상단 <strong className="text-indigo-400">지금 AI 투자 실행</strong> 버튼을 눌러보세요.
+                            </div>
+                        ) : (
+                            <div className="space-y-2.5">
+                                {holdings.map((h) => {
+                                    const pnlPos = Number(h.unrealizedPnl) >= 0;
+                                    return (
+                                        <div
+                                            key={h.stockCode}
+                                            onClick={() => navigate(`/stock/${h.stockCode}`)}
+                                            className="p-3 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/70 hover:border-indigo-500/40 cursor-pointer flex items-center justify-between gap-3 transition-colors"
+                                        >
+                                            <div>
+                                                <div className="font-bold text-sm flex items-center gap-1.5">
+                                                    {h.stockName}
+                                                    <span className="text-[11px] font-normal text-slate-500">{h.stockCode}</span>
+                                                </div>
+                                                <div className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                                                    {h.quantity}주 · 평단 {Math.round(h.avgPrice).toLocaleString()}원 → 현재 {Number(h.currentPrice).toLocaleString()}원
+                                                </div>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                                <div className="text-sm font-bold tabular-nums">
+                                                    {fmtWon(h.evalAmount)}
+                                                </div>
+                                                <div className={classNames(
+                                                    'text-xs font-semibold tabular-nums',
+                                                    pnlPos ? 'text-emerald-400' : 'text-rose-400'
+                                                )}>
+                                                    {pnlPos ? '+' : ''}{Number(h.returnRate).toFixed(2)}% ({pnlPos ? '+' : ''}{fmtWon(h.unrealizedPnl)})
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* AI 시황 판단 로그 */}
+                    <div className="lg:col-span-5 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-3">
+                        <h2 className="text-sm font-bold flex items-center gap-1.5">
+                            <Bot size={15} className="text-indigo-400" />
+                            AI 투자 판단 일지
+                        </h2>
+                        {logs.length === 0 ? (
+                            <div className="py-12 text-center text-xs text-slate-500">
+                                아직 AI 판단 기록이 없습니다.
+                            </div>
+                        ) : (
+                            <div className="space-y-2.5 max-h-[360px] overflow-y-auto custom-scrollbar pr-1">
+                                {logs.map((log) => (
+                                    <div key={log.id} className="p-3 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/70 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[11px] font-semibold text-indigo-400 truncate">
+                                                {log.actionSummary}
+                                            </span>
+                                            <span className="text-[10px] text-slate-500 shrink-0 flex items-center gap-1">
+                                                <Clock size={10} />
+                                                {log.createdAt}
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-[var(--theme-text)]/85 leading-relaxed">
+                                            {log.marketSummary}
+                                        </p>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* 매매 체결 내역 */}
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-3">
+                    <h2 className="text-sm font-bold">AI 매매 체결 히스토리 ({trades.length})</h2>
+                    {trades.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-500">
+                            체결된 모의 매매 내역이 없습니다.
+                        </div>
+                    ) : (
+                        <div className="space-y-2">
+                            {trades.map((t) => {
+                                const isBuy = t.side === 'BUY';
+                                return (
+                                    <div key={t.id} className="p-3 rounded-xl bg-[var(--theme-bg)]/45 border border-[var(--theme-border)]/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                        <div className="space-y-1">
+                                            <div className="flex items-center gap-2">
+                                                <span className={classNames(
+                                                    'inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold',
+                                                    isBuy ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                                                )}>
+                                                    {isBuy ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
+                                                    {isBuy ? '매수' : '매도'}
+                                                </span>
+                                                <span className="font-bold text-sm">{t.stockName}</span>
+                                                <span className="text-[11px] text-slate-500">{t.stockCode}</span>
+                                                <span className="text-[11px] text-slate-400">{t.tradedAt}</span>
+                                            </div>
+                                            <p className="text-xs text-slate-400 leading-relaxed">
+                                                사유: {t.reason}
+                                            </p>
+                                        </div>
+                                        <div className="text-left sm:text-right shrink-0 tabular-nums">
+                                            <div className="text-xs font-semibold">
+                                                {t.quantity}주 × {Math.round(t.price).toLocaleString()}원 = {fmtWon(t.totalAmount)}
+                                            </div>
+                                            <div className="text-[11px] text-slate-400">
+                                                {isBuy ? '수수료' : '수수료·세금'} {fmtWon(t.fee)}
+                                            </div>
+                                            {!isBuy && (
+                                                <div className={classNames(
+                                                    'text-xs font-bold',
+                                                    Number(t.realizedPnl) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                                )}>
+                                                    실현손익 {Number(t.realizedPnl) >= 0 ? '+' : ''}{fmtWon(t.realizedPnl)}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+
+            </div>
+        </div>
+    );
+};
+
+export default AiPaperTrading;

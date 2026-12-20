@@ -237,6 +237,14 @@ public class StockDashboardController {
     }
 
     /**
+     * AI 시장 분석 상세 리포트(차트·업종·심리·히스토리)를 조회합니다.
+     */
+    @GetMapping("/market-insight/detail")
+    public Map<String, Object> getMarketInsightDetail() {
+        return dashboardService.getMarketInsightDetail();
+    }
+
+    /**
      * AI 시장 분석 리포트를 즉시 수동 갱신합니다. (Gemini 3.5 Flash 호출)
      */
     @PostMapping("/market-insight/refresh")

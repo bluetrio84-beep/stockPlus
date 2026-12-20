@@ -1,6 +1,90 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v16.90) - 부동산 시장 현황 헤더 수집 시간 안내 배지 & PC/모바일 툴팁 팝오버 추가 🕒 💡 💎
+## 🚀 최신 업데이트 현황 (v16.96) - AI 모의투자 급락·약세장(사이드카급) 신규 매수 자동 차단 가드 추가 🛡️ 📉 💎
+
+### 1. 하락장 방어 시스템 가드 & 프롬프트 고도화 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))
+- **하드 룰 (`blockNewBuys`)**: 전체 업종 중 **상승 업종 비율이 25% 미만**인 약세/급락장에서는 AI가 `BUY` 결정을 내리더라도 시스템이 신규 매수를 자동 차단하고, 기존 종목 정리(`SELL`) 및 관망(`HOLD`)만 허용.
+- **프롬프트 방어 지침**: 실시간 상승 업종 비율과 약세장 매수차단 모드 상태를 AI에게 전달해 급락/사이드카 우려 시 현금 비중을 우선 확보하도록 고도화.
+- **배포**: `stockplus-backend-1` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.95) - AI 모의투자 증권 매매 수수료·제세금 반영 & 단타/스윙 자율 전략 고도화 ⚡ 💸 💎
+
+### 1. 실제 증권 매매 수수료·거래세 적용
+- **DB 확장**: `ai_paper_account.total_fees`, `ai_paper_trades.fee` 컬럼 추가.
+- **체결 로직 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))**:
+  - **매수**: 위탁 수수료 `0.015%` 추가 차감 및 수수료 포함 실질 평단가 반영.
+  - **매도**: 위탁 수수료 `0.015%` + 증권거래세 `0.18%` = 총 `0.195%` 차감 후 순수 실현손익 정산.
+
+### 2. 단타·스윙 자율 매매 전략 & 스케줄 확장
+- **자율 판단**: Gemini 프롬프트에 단타(`+2~4%` 빠른 익절, `-2~3%` 칼손절)부터 스윙까지 시장 상황에 맞춘 자율 판단 허용 및 수수료 인지 규칙 추가.
+- **장중 스케줄**: 평일 **09:15, 11:00, 14:15** 하루 3회 자동 실행(무료 API 쿼터 20회/일 내 유지).
+- **UI 반영 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx))**: 누적 제세·수수료 및 거래별 수수료·세금 내역 노출.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.94) - 1,000만 원 AI 자율 모의투자 시스템 구축 & 레프트 사이드바 슬림화 🤖 💰 💎
+
+### 1. 레프트 사이드바 슬림화 & 메뉴 추가 (`Layout_Desktop.jsx`, `Layout_Mobile.jsx`)
+- **공간 확보**: 데스크톱 사이드바 너비·패딩·폰트 크기(`px-3 py-2 text-[12.5px]`) 및 상단 여백을 슬림화하고 `<nav>`에 `overflow-y-auto`를 적용해 메뉴 겹침/잘림 방지.
+- **메뉴 배치**: `SMART MONEY` 바로 아래에 `AI 모의투자` (`/paper-trading`) 메뉴 추가 (PC/모바일 동시 반영).
+
+### 2. DB 스키마 & 백엔드 AI 매매 엔진 (`AiPaperTradingService`, `AiPaperTradingController`, `AiPaperTradingMapper`)
+- **테이블 4종 신설**: `ai_paper_account`, `ai_paper_holdings`, `ai_paper_trades`, `ai_paper_logs` (초기 시드 `10,000,000원` 자동 생성).
+- **AI 자율 판단**: 보유 종목 실시간 현재가(`KisStockService`), 외국인·기관 수급 상위 후보, 최신 시장 브리핑(`user_market_insight`)·업종 등락(`getMarketBreadth`)을 Gemini에 전달해 매수/매도/관망 결정 및 사유 기록.
+- **안전장치 & 자동 스케줄**: 1종목 최대 비중 30% 제한, 평일 장중 자동 실행(`09:30`, `13:30`) + 수동 즉시 실행(`POST /api/paper-trading/run`) 및 리셋(`POST /api/paper-trading/reset`) 지원.
+
+### 3. 프론트엔드 전용 대시보드 (`AiPaperTrading.jsx`, `stockApi.js`, `App.jsx`)
+- 총 평가자산·누적 수익률·보유 주식/예수금·실현 손익 KPI 4종, 자산 비중 바, 실시간 보유 종목 리스트, AI 투자 판단 일지, 매매 체결 히스토리 구현.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.93) - AI Market Insight 위젯 개편 & 전용 상세 리포트 페이지(`/insight`) + AI 히어로 배너·차트 구축 ✨ 📊 🎨
+
+### 1. AI 생성 히어로 배너 이미지 적용
+- `frontend/public/images/insight/`에 다크모드 핀테크 배너 2종(`insight_hero_bull.jpg`, `insight_hero_macro.jpg`) 생성 및 배치.
+- 시장 톤(`BULLISH` vs `NEUTRAL`/`BEARISH`)에 따라 히어로 배너 자동 전환.
+
+### 2. 백엔드 상세 API & 프롬프트 고도화 (`StockDashboardService.java`, `StockDashboardController.java`, `GeminiService.java`, `UserMarketInsightMapper`)
+- `GET /api/dashboard/market-insight/detail` 신설: 최신 인사이트 텍스트 + 업데이트 시각 + AI 시장 심리 점수/톤 + 업종 등락 비율 + 상승 상위 6/하락 5 업종 모멘텀 + 맞춤 키워드 + 최근 브리핑 이력(6건) 통합 반환.
+- `GeminiService.getGeneralMarketInsight` 프롬프트 개편: `**강조**` 마크다운 및 기관 애널리스트 브리핑 톤 적용.
+
+### 3. 프론트엔드 위젯 & 상세 페이지 구축 (`Dashboard.jsx`, `Dashboard_Desktop.jsx`, `Dashboard_Mobile.jsx`, `AiInsightDetail.jsx`, `App.jsx`)
+- **위젯 리뉴얼**: `font-black` 도배 제거, 번호 배지 카드 + `**강조**` 포인트 컬러 하이라이트 + 미니 배너 헤더 + 클릭 시 `/insight` 상세 이동.
+- **상세 페이지 (`/insight`)**: AI 히어로 배너, 반원 SVG 시장 심리 게이지, 업종별 모멘텀 바 차트, 2x2 핵심 시황 포인트 카드, 최근 브리핑 히스토리 타임라인 구현.
+- **검증**: `backend`·`frontend` 컨테이너 재빌드·배포 후 배너 이미지 2종(`HTTP 200`) 및 `/api/dashboard/market-insight/detail` JSON 정상 응답 확인.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.92) - MySQL CPU 376% 급등 장애 해결 (`ai_prediction` 커버링 인덱스 및 `getIndustryHeatmap` 쿼리 최적화) ⚡ 🛠️ 💎
+
+### 1. 장애 원인
+- 286만 행 규모로 커진 `ai_prediction` 테이블에 대해 [`AdminMapper.xml`](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml#L68-L94)의 `getIndustryHeatmap` 쿼리가 79개 업종 × 4개 상관 서브쿼리(`filesort`)를 반복 실행하면서 10~56초씩 걸려 다중 적체(MySQL CPU 376.53%, Load Average 5.43).
+- 인스턴스 재기동 직후 InnoDB 버퍼풀(128MB)이 비어 있는 상태에서 요청이 겹치며 급격히 부하 상승.
+
+### 2. 조치 및 검증
+- **DB 커버링 인덱스 추가**: `ai_prediction`에 `idx_created_target (created_at, target_name)` 추가 (랜덤 PK I/O 제거).
+- **쿼리 최적화 (`AdminMapper.xml`)**: 상관 서브쿼리 반복을 제거하고 `/*+ NO_MERGE(...) */` + 최근 7일 범위 + `GROUP BY` 물질화 조인으로 개편 (실행 시간 ~25초 → 0.2초대 단축).
+- **검증**: `stockplus-backend-1` 재빌드·재기동 후 `projects-mysql-1` CPU `0.21%`, `stockplus-backend-1` CPU `0.23%`, 슬로우 쿼리 0건 확인.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.91) - 국제금 시세(`CM_GOLD`) 네이버 API 401 장애 복구 및 Yahoo Finance(`GC=F`) 전환 🪙 🔧 💎
+
+### 1. 사용자 요구사항 & 장애 원인 규명
+- "stockplus에 관심종목에 국제금시세가 있는데 지금 안나오거든 왜안나오지?"
+- **원인 분석**:
+  - [`KisStockService.java`](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java)에서 `CM_GOLD` 조회 시 호출하던 네이버 API(`m.stock.naver.com/front-api/marketIndex/prices?category=metals&reutersCode=GCcv1`)가 `401 AuthenticationFail ("로그인이 필요합니다.")`을 반환하여 현재가(`0`) 및 차트가 미표시됨.
+
+### 2. 수정 및 배포 (`KisStockService.java`)
+- **현재가 전환 (`fetchYahooFinanceGoldPrice`)**: Yahoo Finance COMEX 금 선물 API(`GC=F`, `range=5d&interval=1d`)로 전환하여 `regularMarketPrice`, `fulldayChange`, `regularMarketChangePercent`, 시고저, 거래량 정상 파싱.
+- **차트 전환 (`fetchYahooFinanceMacroChart`, `fetchMacroHistoryChart`)**: `CM_GOLD` 일봉 차트 역시 `GC=F` 3개월 시계열을 우선 조회하도록 연동.
+- **검증**: `stockplus-backend-1` 컨테이너 재빌드·재기동 후 `/api/dashboard/stocks/CM_GOLD/price`(`3677.90`, `-56.70`, `-1.52%`) 및 `/api/dashboard/stocks/CM_GOLD/chart` 정상 응답 확인.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.90) - 부동산 시장 현황 헤더 수집 시간 안내 배지 & PC/모바일 툴팁 팝오버 추가 🕒 💡 💎
 
 ### 1. 사용자 요구사항
 - "그 한국 부동산원이랑 KB부동산 몇시에 도는지 WEB에 적어주면 좋겟어..TOOLTIP이나 이런걸로"

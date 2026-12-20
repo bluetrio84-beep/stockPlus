@@ -8,6 +8,13 @@
         ORDER BY created_at DESC LIMIT 1
     </select>
 
+    <select id="findHistoryByType" resultType="map">
+        SELECT insight_text as insightText, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') as createdAt
+        FROM user_market_insight
+        WHERE USRID = #{usrId} AND insight_type = #{type}
+        ORDER BY created_at DESC LIMIT #{limit}
+    </select>
+
     <insert id="insert">
         INSERT INTO user_market_insight (USRID, insight_type, insight_text, created_at)
         VALUES (#{usrId}, #{type}, #{insightText}, NOW())

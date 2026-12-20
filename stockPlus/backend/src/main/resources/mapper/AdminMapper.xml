@@ -67,15 +67,34 @@
 
     <!-- 3. 인텔리전스 및 대시보드 -->
     <select id="getIndustryHeatmap" resultType="map">
-        SELECT i.*, 
-        COALESCE((SELECT signal_type FROM ai_prediction WHERE target_name = i.industry_name ORDER BY id DESC LIMIT 1), 'WAIT') as ai_signal,
-        COALESCE((SELECT prediction_score FROM ai_prediction WHERE target_name = i.industry_name ORDER BY id DESC LIMIT 1), 50) as ai_score,
-        COALESCE(
-            (SELECT prediction_score FROM ai_prediction WHERE target_name = i.industry_name ORDER BY id DESC LIMIT 1) - 
-            (SELECT prediction_score FROM ai_prediction WHERE target_name = i.industry_name AND created_at &lt; CURDATE() ORDER BY id DESC LIMIT 1), 
-            0
-        ) as score_diff
-        FROM industry_quotes i 
+        SELECT /*+ NO_MERGE(cur) NO_MERGE(prev) */ i.*,
+        COALESCE(cur.signal_type, 'WAIT') as ai_signal,
+        COALESCE(cur.prediction_score, 50) as ai_score,
+        COALESCE(cur.prediction_score - prev.prediction_score, 0) as score_diff
+        FROM industry_quotes i
+        LEFT JOIN (
+            SELECT /*+ NO_MERGE(m) */ a.target_name, a.signal_type, a.prediction_score
+            FROM ai_prediction a
+            INNER JOIN (
+                SELECT target_name, MAX(id) as max_id
+                FROM ai_prediction FORCE INDEX (idx_created_target)
+                WHERE created_at &gt;= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+                GROUP BY target_name
+                HAVING target_name IN (SELECT industry_name FROM industry_quotes)
+            ) m ON a.id = m.max_id
+        ) cur ON cur.target_name = i.industry_name
+        LEFT JOIN (
+            SELECT /*+ NO_MERGE(m) */ a.target_name, a.prediction_score
+            FROM ai_prediction a
+            INNER JOIN (
+                SELECT target_name, MAX(id) as max_id
+                FROM ai_prediction FORCE INDEX (idx_created_target)
+                WHERE created_at &gt;= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+                  AND created_at &lt; CURDATE()
+                GROUP BY target_name
+                HAVING target_name IN (SELECT industry_name FROM industry_quotes)
+            ) m ON a.id = m.max_id
+        ) prev ON prev.target_name = i.industry_name
         ORDER BY i.change_rate DESC
     </select>
 

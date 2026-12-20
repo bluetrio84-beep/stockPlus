@@ -45,8 +45,18 @@ const Dashboard_Mobile = ({
                         </div>
                         {watchlistSubTab === 'list' ? (
                             <div className="h-full p-4 overflow-y-auto custom-scrollbar transition-colors duration-500">
-                                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 mb-6 shadow-sm transition-colors duration-500">
-                                    <h3 className="text-xs font-black text-slate-500 mb-3 flex items-center gap-2"><Sparkles size={14} className="text-yellow-600"/> AI Market Insight</h3>
+                                <div
+                                    onClick={() => navigate('/insight')}
+                                    className="relative bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 mb-6 shadow-sm overflow-hidden cursor-pointer active:scale-[0.99] transition-all duration-300"
+                                >
+                                    <div className="flex items-center justify-between mb-3">
+                                        <h3 className="text-xs font-bold text-[var(--theme-text)] flex items-center gap-1.5">
+                                            <Sparkles size={14} className="text-amber-400"/> AI Market Insight
+                                        </h3>
+                                        <span className="text-[11px] font-semibold text-[var(--theme-point)] bg-[var(--theme-point)]/10 px-2 py-0.5 rounded-md">
+                                            상세 리포트 →
+                                        </span>
+                                    </div>
                                     {renderFormattedText(marketInsight)}
                                 </div>
                                 <h3 className="font-black text-[var(--theme-text)] opacity-80 mb-3 px-1 flex items-center gap-2 transition-colors"><Star size={16} className="text-yellow-500 fill-yellow-500" /> 주요 관심 종목</h3>

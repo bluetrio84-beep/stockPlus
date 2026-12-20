@@ -87,21 +87,43 @@ function Dashboard() {
     }
   }, [location]);
 
+  const renderHighlightParts = (str) => {
+    const parts = str.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, i) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return (
+          <strong key={i} className="font-bold text-[var(--theme-point)]">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      return <React.Fragment key={i}>{part}</React.Fragment>;
+    });
+  };
+
   const renderFormattedText = (text) => {
     if (!text) return null;
     const lines = text.split('\n').filter(line => line.trim() !== '');
     return lines.map((line, index) => {
-      const isNumbered = /^\d+\./.test(line.trim());
+      const trimmed = line.trim();
+      const numMatch = trimmed.match(/^(\d+)\.\s*(.*)$/);
+      if (numMatch) {
+        return (
+          <div key={index} className="mb-2.5 last:mb-0 flex items-start gap-2.5 p-2 rounded-lg bg-[var(--theme-bg)]/45 border border-[var(--theme-border)]/50">
+            <span className="w-5 h-5 rounded-md bg-[var(--theme-point)]/15 text-[var(--theme-point)] font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+              {numMatch[1]}
+            </span>
+            <span className="text-[var(--theme-text)]/90 font-medium text-[12.5px] leading-relaxed">
+              {renderHighlightParts(numMatch[2])}
+            </span>
+          </div>
+        );
+      }
       return (
-        <div key={index} className={classNames("mb-2.5 last:mb-0 leading-relaxed", { "pl-1": !isNumbered })}>
-          {isNumbered ? (
-            <div className="flex gap-2">
-              <span className="text-[var(--theme-point)] font-black shrink-0 text-[13px]">{line.match(/^\d+\./)[0]}</span>
-              <span className="text-[var(--theme-text)] font-black text-[13px] transition-colors">{line.replace(/^\d+\./, '').trim()}</span>
-            </div>
-          ) : (
-            <span className="text-[var(--theme-text)] font-black text-[13px] transition-colors">{line}</span>
-          )}
+        <div key={index} className="mb-2 last:mb-0 pl-1">
+          <span className="text-[var(--theme-text)]/90 font-medium text-[12.5px] leading-relaxed">
+            {renderHighlightParts(trimmed)}
+          </span>
         </div>
       );
     });
