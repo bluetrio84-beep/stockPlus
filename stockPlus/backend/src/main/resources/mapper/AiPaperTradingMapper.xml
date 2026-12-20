@@ -103,9 +103,14 @@
                COALESCE(sd.institution_net_buy, 0) as institutionNetBuy
         FROM stock_master sm
         LEFT JOIN (
-            SELECT stock_code, foreign_net_buy, institution_net_buy
-            FROM stock_supply_demand
-            WHERE id IN (SELECT MAX(id) FROM stock_supply_demand GROUP BY stock_code)
+            SELECT s1.stock_code, s1.foreign_net_buy, s1.institution_net_buy
+            FROM stock_supply_demand s1
+            INNER JOIN (
+                SELECT stock_code, MAX(id) as max_id
+                FROM stock_supply_demand
+                WHERE id &gt;= (SELECT COALESCE(MAX(id), 0) - 50000 FROM stock_supply_demand)
+                GROUP BY stock_code
+            ) s2 ON s1.id = s2.max_id
         ) sd ON sm.stock_code = sd.stock_code
         WHERE LENGTH(sm.stock_code) = 6
           AND sm.stock_code REGEXP '^[0-9]{6}$'

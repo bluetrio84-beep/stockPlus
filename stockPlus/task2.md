@@ -1,6 +1,43 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v16.96) - AI 모의투자 급락·약세장(사이드카급) 신규 매수 자동 차단 가드 추가 🛡️ 📉 💎
+## 🚀 최신 업데이트 현황 (v16.99) - 30분 단위 AI 매매 스케줄 & 1분 실시간 자동 익절/손절 + 수동 즉시매도 구축 ⚡ 📈 💎
+
+### 1. 30분 단위 자동 스케줄 & 1분 실시간 TP/SL 감시 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))
+- **30분 스케줄**: 평일 `09:00 ~ 15:00` 30분 간격 + `15:15` 마감 전(총 14회/일) 자동 실행.
+- **1분 실시간 감시 (`monitorRealtimeTakeProfitStopLoss`)**: Gemini 호출 없이(0원) 평일 장중 1분마다 보유 종목 순수익률(매도 제세·수수료 0.195% 차감 기준)을 체크해 **`+5.0%` 이상 자동 익절**, **`-3.0%` 이하 자동 손절** 즉시 체결.
+- **수동 즉시매도 API**: `POST /api/paper-trading/sell/{stockCode}` 신설.
+
+### 2. 프론트엔드 UI ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx), [stockApi.js](file:///Projects/stockPlus/frontend/src/api/stockApi.js))
+- 보유 포트폴리오 각 종목 카드에 **`즉시매도`** 버튼 추가 및 1분 단위 실시간 익절/손절 감시 안내 반영.
+- **배포**: `backend`·`frontend` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.98) - AI 모의투자 정규장 운영 시간(평일 09:00~15:20) 전용 실행 제한 적용 🕒 🔒 💎
+
+### 1. 백엔드 장 운영 시간 가드 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))
+- `isMarketOpenNow()` (`Asia/Seoul` 기준 평일 `09:00 ~ 15:20`) 추가.
+- 자동 스케줄(`09:00`, `11:30`, `15:15`) 및 수동 즉시 실행(`runManualCycle`) 모두 정규장 투자 시간 내에만 실행되도록 제한하고, 장외 시간에는 `blocked: true` 및 안내 메시지 반환.
+
+### 2. 프론트엔드 UI 비활성화 & 안내 배너 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx))
+- `marketOpen === false`일 때 `지금 AI 투자 실행` 버튼을 비활성화(`장 마감 (09:00~15:20만 실행)`)하고 상단 안내 배너 표시.
+- **배포**: `backend`·`frontend` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.97) - `stock_intraday_history` 전량 복원 및 `Market Compass`·`Live Intraday`·`getAiHitRate` 초고속 인덱스 최적화 ⚡ 🛡️ 💎
+
+### 1. `stock_intraday_history` 데이터 전량 복원
+- `binlog.000047` (`binlog_format = ROW`)에서 삭제된 `4,200,000`건을 배치 역변환(`INSERT IGNORE`)해 `2026-02-25` ~ `2026-12-18` 전체 이력 100% 복원 완료.
+
+### 2. 대시보드 병목 쿼리 및 인덱스 최적화
+- **`stock_intraday_history.idx_captured_at` 추가**: `Market Compass`·`Live Intraday` 최근 15~20분 조회 시 500만 행 풀스캔(781~884초)을 **`0.001초`**(1ms)로 단축.
+- **`getAiHitRate` 최적화 ([AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml#L144-L152))**: `STRAIGHT_JOIN` + `idx_target_time` 적용으로 `3.20초` → **`0.31초`** 단축.
+- **`findCandidateStocks` 최적화 ([AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml#L100-L119))**: `stock_supply_demand` 최근 5만 건 범위 스캔으로 단축.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.96) - AI 모의투자 급락·약세장(사이드카급) 신규 매수 자동 차단 가드 추가 🛡️ 📉 💎
 
 ### 1. 하락장 방어 시스템 가드 & 프롬프트 고도화 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))
 - **하드 룰 (`blockNewBuys`)**: 전체 업종 중 **상승 업종 비율이 25% 미만**인 약세/급락장에서는 AI가 `BUY` 결정을 내리더라도 시스템이 신규 매수를 자동 차단하고, 기존 종목 정리(`SELL`) 및 관망(`HOLD`)만 허용.

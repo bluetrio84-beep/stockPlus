@@ -15,6 +15,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.DayOfWeek;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.*;
 
 @Service
@@ -25,6 +29,8 @@ public class AiPaperTradingService {
     private static final long INITIAL_SEED = 10_000_000L;
     private static final double BUY_FEE_RATE = 0.00015;      // 매수 위탁수수료 0.015%
     private static final double SELL_FEE_TAX_RATE = 0.00195; // 매도 수수료 0.015% + 증권거래세 0.18% = 0.195%
+    private static final double AUTO_TAKE_PROFIT_PCT = 5.0;  // 1분 감시 자동 익절 기준 (+5.0%)
+    private static final double AUTO_STOP_LOSS_PCT = -3.0;   // 1분 감시 자동 손절 기준 (-3.0%)
 
     private final AiPaperTradingMapper paperMapper;
     private final AdminMapper adminMapper;
@@ -39,6 +45,19 @@ public class AiPaperTradingService {
             return "bluetrio";
         }
         return auth.getName();
+    }
+
+    /**
+     * 한국 정규장 투자 허용 시간 여부 확인 (평일 09:00 ~ 15:20 KST)
+     */
+    public boolean isMarketOpenNow() {
+        ZonedDateTime nowKst = ZonedDateTime.now(ZoneId.of("Asia/Seoul"));
+        DayOfWeek dow = nowKst.getDayOfWeek();
+        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) {
+            return false;
+        }
+        LocalTime t = nowKst.toLocalTime();
+        return !t.isBefore(LocalTime.of(9, 0)) && !t.isAfter(LocalTime.of(15, 20));
     }
 
     private Map<String, Object> ensureAccount(String usrId) {
@@ -123,6 +142,7 @@ public class AiPaperTradingService {
         summary.put("updatedAt", account.get("updatedAt"));
 
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("marketOpen", isMarketOpenNow());
         result.put("summary", summary);
         result.put("holdings", enrichedHoldings);
         result.put("trades", paperMapper.findRecentTrades(usrId, 30));
@@ -146,22 +166,114 @@ public class AiPaperTradingService {
     }
 
     /**
-     * 장중 자동 AI 매매 스케줄 (평일 09:15, 11:00, 14:15 - 단타/스윙 자율 대응, 무료 쿼터 절약)
+     * 장중 자동 AI 매매 스케줄 (평일 09:00 ~ 15:00 30분 간격 + 15:15 마감 전)
      */
-    @Scheduled(cron = "0 15 9,11,14 * * MON-FRI")
-    public void scheduledAiTrading() {
-        log.info("[AI Paper Trading] Scheduled cycle started");
-        try {
-            runAiTradingCycle("bluetrio");
-        } catch (Exception e) {
-            log.error("[AI Paper Trading] Scheduled cycle error: {}", e.getMessage());
+    @Scheduled(cron = "0 0,30 9-14 * * MON-FRI")
+    public void scheduledHalfHourTrading() {
+        runScheduledWrapper("30분 정규 사이클");
+    }
+
+    @Scheduled(cron = "0 0,15 15 * * MON-FRI")
+    public void scheduledCloseHourTrading() {
+        runScheduledWrapper("15시대 마감 사이클");
+    }
+
+    /**
+     * 1분 단위 실시간 익절(+5%)/손절(-3%) 감시 (Gemini 호출 0회, 무료)
+     */
+    @Scheduled(cron = "0 * 9-15 * * MON-FRI")
+    @Transactional
+    public void monitorRealtimeTakeProfitStopLoss() {
+        if (!isMarketOpenNow()) return;
+        String usrId = "bluetrio";
+        List<Map<String, Object>> holdings = paperMapper.findHoldings(usrId);
+        if (holdings == null || holdings.isEmpty()) return;
+
+        List<String> autoActions = new ArrayList<>();
+        for (Map<String, Object> h : holdings) {
+            String code = String.valueOf(h.get("stockCode"));
+            String name = String.valueOf(h.get("stockName"));
+            int qty = ((Number) h.get("quantity")).intValue();
+            double avg = ((Number) h.get("avgPrice")).doubleValue();
+            if (qty <= 0 || avg <= 0) continue;
+
+            double cur = fetchSafePrice(code, 0);
+            if (cur <= 0) continue;
+
+            double expectedNetPct = (((cur * (1.0 - SELL_FEE_TAX_RATE)) - avg) / avg) * 100.0;
+            if (expectedNetPct >= AUTO_TAKE_PROFIT_PCT) {
+                long realized = executeSell(usrId, code, name, qty, avg, cur,
+                        String.format("[1분 실시간 자동익절] 목표 수익률 +%.1f%% 도달 (순수익률 %+.2f%%)", AUTO_TAKE_PROFIT_PCT, expectedNetPct));
+                autoActions.add(String.format("자동익절 %s %d주 (%+,d원)", name, qty, realized));
+            } else if (expectedNetPct <= AUTO_STOP_LOSS_PCT) {
+                long realized = executeSell(usrId, code, name, qty, avg, cur,
+                        String.format("[1분 실시간 자동손절] 손절선 %.1f%% 이탈 (순수익률 %+.2f%%)", AUTO_STOP_LOSS_PCT, expectedNetPct));
+                autoActions.add(String.format("자동손절 %s %d주 (%+,d원)", name, qty, realized));
+            }
+        }
+        if (!autoActions.isEmpty()) {
+            paperMapper.insertLog(usrId, "실시간 시세 감시 조건(익절 +5% / 손절 -3%)에 따라 즉시 청산되었습니다.", String.join(", ", autoActions));
         }
     }
 
     /**
-     * 현재 로그인 사용자 기준 수동 즉시 AI 투자 실행
+     * 화면에서 보유 종목 즉시 수동 매도
+     */
+    @Transactional
+    public Map<String, Object> sellHoldingNow(String stockCode) {
+        String usrId = getCurrentUsrId();
+        Map<String, Object> existing = paperMapper.findHolding(usrId, stockCode);
+        if (existing != null) {
+            String name = String.valueOf(existing.get("stockName"));
+            int qty = ((Number) existing.get("quantity")).intValue();
+            double avg = ((Number) existing.get("avgPrice")).doubleValue();
+            double cur = fetchSafePrice(stockCode, avg);
+            if (qty > 0 && cur > 0) {
+                long realized = executeSell(usrId, stockCode, name, qty, avg, cur, "사용자 수동 즉시 매도 요청");
+                paperMapper.insertLog(usrId, String.format("%s(%s) 수동 즉시 매도 완료", name, stockCode),
+                        String.format("수동매도 %s %d주 (%+,d원)", name, qty, realized));
+            }
+        }
+        return getDashboard();
+    }
+
+    private long executeSell(String usrId, String code, String name, int sellQty, double avgPrice, double execPrice, String reason) {
+        long rawProceed = Math.round(sellQty * execPrice);
+        long sellFeeTax = Math.round(rawProceed * SELL_FEE_TAX_RATE);
+        long netProceed = rawProceed - sellFeeTax;
+        long costBasis = Math.round(sellQty * avgPrice);
+        long realized = netProceed - costBasis;
+        int isWin = realized > 0 ? 1 : 0;
+
+        paperMapper.deleteHolding(usrId, code);
+        paperMapper.updateAccountOnTrade(usrId, netProceed, realized, sellFeeTax, isWin);
+        paperMapper.insertTrade(usrId, code, name, "SELL", sellQty, execPrice, netProceed, sellFeeTax, realized, reason);
+        return realized;
+    }
+
+    private void runScheduledWrapper(String slot) {
+        if (!isMarketOpenNow()) {
+            log.info("[AI Paper Trading] Market closed ({}). Skipping scheduled cycle.", slot);
+            return;
+        }
+        log.info("[AI Paper Trading] Scheduled cycle started ({})", slot);
+        try {
+            runAiTradingCycle("bluetrio");
+        } catch (Exception e) {
+            log.error("[AI Paper Trading] Scheduled cycle ({}) error: {}", slot, e.getMessage());
+        }
+    }
+
+    /**
+     * 현재 로그인 사용자 기준 수동 즉시 AI 투자 실행 (09:00~15:20에만 실행)
      */
     public Map<String, Object> runManualCycle() {
+        if (!isMarketOpenNow()) {
+            Map<String, Object> res = getDashboard();
+            res.put("blocked", true);
+            res.put("marketStatusMessage", "정규장 투자 시간(평일 09:00~15:20)에만 AI 투자를 실행할 수 있습니다.");
+            return res;
+        }
         String usrId = getCurrentUsrId();
         runAiTradingCycle(usrId);
         return getDashboard();

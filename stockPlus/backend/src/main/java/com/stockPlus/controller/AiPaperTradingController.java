@@ -27,4 +27,9 @@ public class AiPaperTradingController {
     public Map<String, Object> resetAccount() {
         return paperTradingService.resetAccount();
     }
+
+    @PostMapping("/sell/{stockCode}")
+    public Map<String, Object> sellHoldingNow(@PathVariable String stockCode) {
+        return paperTradingService.sellHoldingNow(stockCode);
+    }
 }

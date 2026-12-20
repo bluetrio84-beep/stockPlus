@@ -144,11 +144,11 @@
     <select id="getAiHitRate" resultType="double">
         SELECT 
         COALESCE(ROUND((COUNT(CASE WHEN i.change_rate &gt; 0 THEN 1 END) / NULLIF(COUNT(*), 0)) * 100, 1), 0) as hit_rate 
-        FROM ai_prediction ap 
-        JOIN industry_quotes i ON ap.target_name = i.industry_name 
-        WHERE ap.id &gt;= (SELECT COALESCE(MAX(id), 0) - 100000 FROM ai_prediction)
-        AND ap.signal_type = 'BUY' 
-        AND ap.created_at &gt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
+        FROM industry_quotes i
+        STRAIGHT_JOIN ai_prediction ap FORCE INDEX (idx_target_time)
+            ON ap.target_name = i.industry_name
+           AND ap.created_at &gt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
+        WHERE ap.signal_type = 'BUY'
     </select>
 
     <select id="getLeadStocksByIndustryName" resultType="string">

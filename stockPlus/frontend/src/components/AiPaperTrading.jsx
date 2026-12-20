@@ -7,7 +7,8 @@ import {
 import {
     fetchPaperTradingDashboard,
     runAiPaperTrading,
-    resetAiPaperTrading
+    resetAiPaperTrading,
+    sellPaperTradingStock
 } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -22,6 +23,8 @@ const AiPaperTrading = () => {
     const [loading, setLoading] = useState(true);
     const [running, setRunning] = useState(false);
     const [resetting, setResetting] = useState(false);
+    const [sellingCode, setSellingCode] = useState(null);
+    const [noticeMsg, setNoticeMsg] = useState('');
 
     const loadData = useCallback(async () => {
         setLoading(true);
@@ -40,11 +43,17 @@ const AiPaperTrading = () => {
     }, [loadData]);
 
     const handleRunAi = async () => {
-        if (running) return;
+        if (running || !marketOpen) return;
+        setNoticeMsg('');
         setRunning(true);
         try {
             const res = await runAiPaperTrading();
-            if (res) setData(res);
+            if (res) {
+                setData(res);
+                if (res.blocked && res.marketStatusMessage) {
+                    setNoticeMsg(res.marketStatusMessage);
+                }
+            }
         } finally {
             setRunning(false);
         }
@@ -64,6 +73,19 @@ const AiPaperTrading = () => {
         }
     };
 
+    const handleSellNow = async (e, stockCode, stockName) => {
+        e.stopPropagation();
+        if (sellingCode) return;
+        if (!window.confirm(`${stockName}(${stockCode}) 보유 전량을 현재가로 즉시 매도할까요?`)) return;
+        setSellingCode(stockCode);
+        try {
+            const res = await sellPaperTradingStock(stockCode);
+            if (res) setData(res);
+        } finally {
+            setSellingCode(null);
+        }
+    };
+
     const summary = data?.summary || {
         initialCash: 10000000,
         cashBalance: 10000000,
@@ -77,6 +99,7 @@ const AiPaperTrading = () => {
         totalTrades: 0,
         winTrades: 0
     };
+    const marketOpen = Boolean(data?.marketOpen);
     const holdings = data?.holdings || [];
     const trades = data?.trades || [];
     const logs = data?.logs || [];
@@ -109,7 +132,7 @@ const AiPaperTrading = () => {
                                 AI 자율 모의투자 펀드
                             </h1>
                             <p className="text-xs text-slate-400">
-                                Gemini AI가 실시간 시세·수급·브리핑을 분석해 단타·스윙을 자율 판단합니다. (매수 0.015% · 매도 0.195% 수수료/세금 실반영)
+                                30분 단위 AI 매수/매도 + 1분 단위 실시간 익절(+5%)·손절(-3%) 감시 (매수 0.015% · 매도 0.195% 반영)
                             </p>
                         </div>
 
@@ -132,15 +155,23 @@ const AiPaperTrading = () => {
                             </button>
                             <button
                                 onClick={handleRunAi}
-                                disabled={running}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/25 transition-all disabled:opacity-60"
+                                disabled={running || !marketOpen}
+                                title={!marketOpen ? '정규장 투자 시간(평일 09:00~15:20)에만 실행 가능합니다.' : 'AI 장세 분석 및 매매 즉시 실행'}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/25 transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                                 <Play size={13} className={running ? 'animate-pulse' : ''} />
-                                {running ? 'AI 장세 분석 및 매매 중...' : '지금 AI 투자 실행'}
+                                {running ? 'AI 장세 분석 및 매매 중...' : (marketOpen ? '지금 AI 투자 실행' : '장 마감 (09:00~15:20만 실행)')}
                             </button>
                         </div>
                     </div>
                 </div>
+
+                {(!marketOpen || noticeMsg) && (
+                    <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center gap-2">
+                        <Clock size={14} className="shrink-0" />
+                        <span>{noticeMsg || '현재 한국 정규장 투자 시간(평일 09:00~15:20)이 아니므로 AI 투자 실행이 비활성화되어 있습니다.'}</span>
+                    </div>
+                )}
 
                 {/* KPI 4종 카드 */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -255,16 +286,25 @@ const AiPaperTrading = () => {
                                                     {h.quantity}주 · 평단 {Math.round(h.avgPrice).toLocaleString()}원 → 현재 {Number(h.currentPrice).toLocaleString()}원
                                                 </div>
                                             </div>
-                                            <div className="text-right shrink-0">
-                                                <div className="text-sm font-bold tabular-nums">
-                                                    {fmtWon(h.evalAmount)}
+                                            <div className="flex items-center gap-3 shrink-0">
+                                                <div className="text-right">
+                                                    <div className="text-sm font-bold tabular-nums">
+                                                        {fmtWon(h.evalAmount)}
+                                                    </div>
+                                                    <div className={classNames(
+                                                        'text-xs font-semibold tabular-nums',
+                                                        pnlPos ? 'text-emerald-400' : 'text-rose-400'
+                                                    )}>
+                                                        {pnlPos ? '+' : ''}{Number(h.returnRate).toFixed(2)}% ({pnlPos ? '+' : ''}{fmtWon(h.unrealizedPnl)})
+                                                    </div>
                                                 </div>
-                                                <div className={classNames(
-                                                    'text-xs font-semibold tabular-nums',
-                                                    pnlPos ? 'text-emerald-400' : 'text-rose-400'
-                                                )}>
-                                                    {pnlPos ? '+' : ''}{Number(h.returnRate).toFixed(2)}% ({pnlPos ? '+' : ''}{fmtWon(h.unrealizedPnl)})
-                                                </div>
+                                                <button
+                                                    onClick={(e) => handleSellNow(e, h.stockCode, h.stockName)}
+                                                    disabled={sellingCode === h.stockCode}
+                                                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-400 text-[11px] font-semibold transition-colors disabled:opacity-50"
+                                                >
+                                                    {sellingCode === h.stockCode ? '매도중' : '즉시매도'}
+                                                </button>
                                             </div>
                                         </div>
                                     );
