@@ -14,7 +14,9 @@ const InvestmentJournalMobile = ({
     createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, 
     notification, notifType, isLoading,
     searchStocks, stockSearchResults, showStockSearch, selectStock,
-    isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload
+    isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
+    handleCopyForNaverBlog, isPublishingBlog,
+    isBlogModalOpen, setIsBlogModalOpen, nidAut, setNidAut, nidSes, setNidSes, handleSaveNaverCookies
 }) => {
     const [viewMode, setViewMode] = useState('LIST');
 
@@ -53,6 +55,26 @@ const InvestmentJournalMobile = ({
     return (
         <div className="flex flex-col h-full bg-[var(--theme-bg)] transition-colors duration-500 text-[var(--theme-text)] font-sans overflow-hidden relative">
             <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
+
+            {isBlogModalOpen && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-sm font-bold text-[var(--theme-text)]">네이버 블로그 세션 연동</h3>
+                            <button onClick={() => setIsBlogModalOpen(false)} className="text-slate-400"><X size={18} /></button>
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                            PC 네이버 로그인 후 F12 → Application → Cookies → naver.com에서 <strong className="text-[#03C75A]">NID_AUT</strong>, <strong className="text-[#03C75A]">NID_SES</strong> 값을 입력해 주세요.
+                        </p>
+                        <input type="text" value={nidAut} onChange={(e) => setNidAut(e.target.value)} placeholder="NID_AUT" className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs text-[var(--theme-text)]" />
+                        <input type="text" value={nidSes} onChange={(e) => setNidSes(e.target.value)} placeholder="NID_SES" className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs text-[var(--theme-text)]" />
+                        <div className="flex gap-2 pt-1">
+                            <button onClick={() => setIsBlogModalOpen(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">취소</button>
+                            <button onClick={handleSaveNaverCookies} className="flex-1 py-2.5 rounded-xl bg-[#03C75A] text-white text-xs font-bold">저장 후 실행</button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Delete Modal */}
             {isDeleteModalOpen && (
@@ -151,7 +173,14 @@ const InvestmentJournalMobile = ({
                 <div className="flex flex-col h-full bg-[var(--theme-bg)] transition-colors duration-500 animate-in slide-in-from-right-full duration-300">
                     <header className="shrink-0 h-14 border-b border-[var(--theme-border)] transition-colors duration-500 bg-[var(--theme-header)] transition-colors duration-500/80 flex items-center justify-between px-4 sticky top-0 z-30 transition-colors">
                         <button onClick={onBackToList} className="p-2 -ml-2 text-slate-400 active:text-[var(--theme-text)]"><ChevronLeft size={24} /></button>
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-2">
+                            <button
+                                onClick={handleCopyForNaverBlog}
+                                disabled={isPublishingBlog}
+                                className="px-2.5 py-1 bg-[#03C75A] disabled:opacity-60 text-white rounded-lg text-[11px] font-bold active:scale-95"
+                            >
+                                {isPublishingBlog ? '저장중...' : 'N 임시저장'}
+                            </button>
                             <button onClick={() => confirmDelete(selectedNote.id)} className="p-2 text-slate-500 hover:text-rose-500 transition-colors"><Trash2 size={18} /></button>
                             <button onClick={onEditClick} className="p-2 text-indigo-600 hover:text-indigo-500 transition-colors"><Edit3 size={18} /></button>
                         </div>

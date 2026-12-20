@@ -14,6 +14,10 @@ const InvestmentJournal = () => {
     // 상태 보강
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [noteToDelete, setNoteToDelete] = useState(null);
+    const [isBlogModalOpen, setIsBlogModalOpen] = useState(false);
+    const [nidAut, setNidAut] = useState('');
+    const [nidSes, setNidSes] = useState('');
+    const [isPublishingBlog, setIsPublishingBlog] = useState(false);
     const [stockSearchResults, setStockSearchResults] = useState([]);
     const [showStockSearch, setShowStockSearch] = useState(false);
 
@@ -277,6 +281,61 @@ const InvestmentJournal = () => {
         setIsEditing(true);
     };
 
+    const handleCopyForNaverBlog = async () => {
+        if (!selectedNote?.id || isPublishingBlog) return;
+        setIsPublishingBlog(true);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`/api/naver-blog/draft/${selectedNote.id}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (data.status === 'SUCCESS') {
+                showNotification(data.message || '네이버 블로그 임시저장 완료!');
+                window.open('https://blog.naver.com/GoBlogWrite.naver', '_blank', 'noopener,noreferrer');
+            } else if (data.status === 'LOGIN_REQUIRED') {
+                showNotification(data.message || '네이버 세션 쿠키를 등록해 주세요.', 'error');
+                setIsBlogModalOpen(true);
+            } else {
+                showNotification(data.message || '임시저장에 실패했습니다.', 'error');
+            }
+        } catch (e) {
+            console.error('Naver blog draft error:', e);
+            showNotification('네이버 블로그 임시저장 요청 중 오류가 발생했습니다.', 'error');
+        } finally {
+            setIsPublishingBlog(false);
+        }
+    };
+
+    const handleSaveNaverCookies = async () => {
+        if (!nidAut.trim() || !nidSes.trim()) {
+            showNotification('NID_AUT와 NID_SES 값을 모두 입력해 주세요.', 'error');
+            return;
+        }
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch('/api/naver-blog/cookies', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ nidAut: nidAut.trim(), nidSes: nidSes.trim() })
+            });
+            const data = await res.json();
+            if (data.status === 'SUCCESS') {
+                setIsBlogModalOpen(false);
+                showNotification('쿠키 저장 완료! 임시저장을 다시 진행합니다...');
+                await handleCopyForNaverBlog();
+            } else {
+                showNotification(data.message || '쿠키 저장에 실패했습니다.', 'error');
+            }
+        } catch (e) {
+            showNotification('쿠키 저장 중 오류가 발생했습니다.', 'error');
+        }
+    };
+
     const filteredNotes = notes.filter(n => {
         const matchesSearch = n.title.toLowerCase().includes(searchTerm.toLowerCase()) || 
                              (n.content && n.content.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -296,7 +355,9 @@ const InvestmentJournal = () => {
         createNewNote, handleEditStart, editorRef, fileInputRef, execCommand, 
         notification, notifType, isLoading,
         searchStocks, stockSearchResults, showStockSearch, setShowStockSearch, selectStock,
-        isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload
+        isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
+        handleCopyForNaverBlog, isPublishingBlog,
+        isBlogModalOpen, setIsBlogModalOpen, nidAut, setNidAut, nidSes, setNidSes, handleSaveNaverCookies
     };
 
     if (isMobile) {

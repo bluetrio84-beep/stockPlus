@@ -15,12 +15,43 @@ const InvestmentJournalDesktop = ({
     createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, 
     notification, notifType,
     searchStocks, stockSearchResults, showStockSearch, setShowStockSearch, selectStock,
-    isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload
+    isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
+    handleCopyForNaverBlog, isPublishingBlog,
+    isBlogModalOpen, setIsBlogModalOpen, nidAut, setNidAut, nidSes, setNidSes, handleSaveNaverCookies
     }) => {
     return (
         <div className="flex flex-col h-full bg-[var(--theme-bg)] transition-colors duration-500 text-[var(--theme-text)] overflow-hidden animate-in fade-in duration-500 font-sans relative">
             <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
             
+            {/* Naver Blog Cookie Modal */}
+            {isBlogModalOpen && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-md p-4">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-base font-bold text-[var(--theme-text)]">네이버 블로그 세션 연동 (1회 설정)</h3>
+                            <button onClick={() => setIsBlogModalOpen(false)} className="text-slate-400 hover:text-white"><X size={18} /></button>
+                        </div>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                            네이버 로그인된 브라우저에서 <strong className="text-slate-200">F12 → Application → Cookies → naver.com</strong>으로 이동해 <strong className="text-[#03C75A]">NID_AUT</strong>, <strong className="text-[#03C75A]">NID_SES</strong> 값을 복사해 붙여넣어 주세요.
+                        </p>
+                        <div className="space-y-3">
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-400 mb-1">NID_AUT</label>
+                                <input type="text" value={nidAut} onChange={(e) => setNidAut(e.target.value)} placeholder="NID_AUT 쿠키 값" className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs text-[var(--theme-text)] outline-none focus:border-[#03C75A]" />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-400 mb-1">NID_SES</label>
+                                <input type="text" value={nidSes} onChange={(e) => setNidSes(e.target.value)} placeholder="NID_SES 쿠키 값" className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs text-[var(--theme-text)] outline-none focus:border-[#03C75A]" />
+                            </div>
+                        </div>
+                        <div className="flex gap-2 pt-2">
+                            <button onClick={() => setIsBlogModalOpen(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">취소</button>
+                            <button onClick={handleSaveNaverCookies} className="flex-1 py-2.5 rounded-xl bg-[#03C75A] hover:bg-[#02b351] text-white text-xs font-bold">저장 후 임시저장 실행</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Delete Modal */}
             {isDeleteModalOpen && (
                 <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
@@ -122,9 +153,21 @@ const InvestmentJournalDesktop = ({
                                         <Star size={16} fill={selectedNote.isImportant ? "currentColor" : "none"} /> Priority
                                     </button>
                                 </div>
-                                {isEditing && (
-                                    <button onClick={handleSaveNote} className="px-8 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black transition-all flex items-center gap-2 shadow-lg active:scale-95 animate-in zoom-in-95"><Save size={14} /> 저장</button>
-                                )}
+                                <div className="flex items-center gap-2">
+                                    {!isEditing && selectedNote.id && (
+                                        <button
+                                            onClick={handleCopyForNaverBlog}
+                                            disabled={isPublishingBlog}
+                                            title="서버 Playwright가 네이버 블로그 임시저장에 제목·본문을 자동 입력합니다"
+                                            className="px-3.5 py-1.5 bg-[#03C75A] hover:bg-[#02b351] disabled:opacity-60 text-white rounded-lg text-[11px] font-bold transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+                                        >
+                                            <span>N</span> {isPublishingBlog ? '임시저장 중...' : '블로그 임시저장'}
+                                        </button>
+                                    )}
+                                    {isEditing && (
+                                        <button onClick={handleSaveNote} className="px-8 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black transition-all flex items-center gap-2 shadow-lg active:scale-95 animate-in zoom-in-95"><Save size={14} /> 저장</button>
+                                    )}
+                                </div>
                             </div>
 
                             <div className="flex-1 overflow-y-auto custom-scrollbar p-6 lg:p-12 transition-colors duration-500">

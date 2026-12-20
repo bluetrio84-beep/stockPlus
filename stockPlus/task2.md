@@ -1,10 +1,43 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v16.99) - 30분 단위 AI 매매 스케줄 & 1분 실시간 자동 익절/손절 + 수동 즉시매도 구축 ⚡ 📈 💎
+## 🚀 최신 업데이트 현황 (v17.02) - 네이버 블로그 자동 임시저장 이미지·서식(글자 크기/색상/볼드) 완벽 지원 & 모바일 검증 완료 📝 🖼️ 💎
+
+### 1. 이미지 + 리치 서식(글자 크기·색상·볼드) 통합 지원 ([naver_blog_draft.py](file:///Projects/stockPlus/collector/naver_blog_draft.py))
+- **이미지 자동 업로드**: `/api/notes/images/...` 등 본문 `<img>` 태그를 백엔드(`127.0.0.1:8080`)·외부 URL·Base64에서 추출해 스마트에디터 `사진` 업로더(`expect_file_chooser`)로 순차 삽입.
+- **리치 서식 복사·붙여넣기**: `<font size="..." color="...">`, `<b>`, `<span>`을 표준 `style` HTML로 정규화해 `text/html` 클립보드 붙여넣기로 글자 크기·색상·굵기 그대로 반영.
+- **문단 색상 격리 & 저장 안정화**: 각 `<div>`/`<p>`에 기본 검정(`#111827`)을 명시해 이전 문단 강조 색상이 다음 문단으로 번지는 현상 해결, 한글 `insert_text` 입력 및 `도움말` 패널 우회 DOM 클릭 저장 적용.
+- **쿠키 정제**: [NaverBlogController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/NaverBlogController.java)에서 `NID_AUT`, `NID_SES` 붙여넣기 시 세미콜론(`;`) 및 접두사 자동 제거.
+- **검증**: PC 및 모바일에서 이미지·서식 포함 네이버 블로그 임시저장 정상 동작 확인.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.01) - 네이버 블로그 Playwright 서버 자동 `임시저장` 연동 & 세션 쿠키 모달 구축 🤖 📝 💎
+
+### 1. Playwright 자동 임시저장 엔진 ([naver_blog_draft.py](file:///Projects/stockPlus/collector/naver_blog_draft.py))
+- 저장된 네이버 세션 쿠키(`NID_AUT`, `NID_SES`)로 `blog.naver.com/GoBlogWrite.naver` 접속 → 스마트에디터 ONE 제목·본문 자동 입력 → `저장`(임시저장) 클릭.
+- PC·모바일 구분 없이 서버에서 동일하게 임시저장 처리.
+
+### 2. 백엔드 API & 프론트엔드 연동 ([NaverBlogController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/NaverBlogController.java), [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx))
+- `GET /api/naver-blog/status`, `POST /api/naver-blog/cookies`, `POST /api/naver-blog/draft/{noteId}` 신설.
+- 쿠키 미등록/만료 시 네이버 세션 연동 모달(`NID_AUT`, `NID_SES` 입력)을 자동으로 띄워 1회 등록 후 즉시 임시저장 실행.
+- **배포**: `backend`, `frontend`, `collector` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.00) - 투자일지 네이버 블로그 원클릭 발행(리치 서식·이미지 복사 + 글쓰기 바로가기) 기능 추가 📝 🟢 💎
+
+### 1. 투자일지 네이버 블로그 연동 (`InvestmentJournal.jsx`, `InvestmentJournal_Desktop.jsx`, `InvestmentJournal_Mobile.jsx`)
+- `handleCopyForNaverBlog`: 글 제목·본문 HTML·이미지(상대경로를 `origin` 절대 URL로 자동 변환)를 `ClipboardItem`(`text/html` + `text/plain`)으로 복사하고 `https://blog.naver.com/GoBlogWrite.naver` 새 창을 즉시 실행.
+- **UI**: PC 상세 헤더 **`N 블로그 발행`** 버튼 및 모바일 헤더 **`N 블로그`** 버튼 추가.
+- **배포**: `frontend` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v16.99) - 30분 단위 AI 매매 스케줄 & 1분 실시간 자동 익절/손절 + 수동 즉시매도 구축 ⚡ 📈 💎
 
 ### 1. 30분 단위 자동 스케줄 & 1분 실시간 TP/SL 감시 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))
 - **30분 스케줄**: 평일 `09:00 ~ 15:00` 30분 간격 + `15:15` 마감 전(총 14회/일) 자동 실행.
-- **1분 실시간 감시 (`monitorRealtimeTakeProfitStopLoss`)**: Gemini 호출 없이(0원) 평일 장중 1분마다 보유 종목 순수익률(매도 제세·수수료 0.195% 차감 기준)을 체크해 **`+5.0%` 이상 자동 익절**, **`-3.0%` 이하 자동 손절** 즉시 체결.
+- **1분 실시간 감시 (`monitorRealtimeTakeProfitStopLoss`)**: Gemini 호출 없이(0원) 평일 장중 1분마다 보유 종목 순수익률(매도 제세·수수료 0.195% 차감 기준)을 체크해 **`-4.0%` 이하 시 즉시 자동 손절** 체결 (익절 상방 제한은 제거해 급등 수익 극대화).
 - **수동 즉시매도 API**: `POST /api/paper-trading/sell/{stockCode}` 신설.
 
 ### 2. 프론트엔드 UI ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx), [stockApi.js](file:///Projects/stockPlus/frontend/src/api/stockApi.js))

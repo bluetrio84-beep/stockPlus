@@ -29,8 +29,7 @@ public class AiPaperTradingService {
     private static final long INITIAL_SEED = 10_000_000L;
     private static final double BUY_FEE_RATE = 0.00015;      // 매수 위탁수수료 0.015%
     private static final double SELL_FEE_TAX_RATE = 0.00195; // 매도 수수료 0.015% + 증권거래세 0.18% = 0.195%
-    private static final double AUTO_TAKE_PROFIT_PCT = 5.0;  // 1분 감시 자동 익절 기준 (+5.0%)
-    private static final double AUTO_STOP_LOSS_PCT = -3.0;   // 1분 감시 자동 손절 기준 (-3.0%)
+    private static final double AUTO_STOP_LOSS_PCT = -4.0;   // 1분 감시 자동 손절 기준 (-4.0%)
 
     private final AiPaperTradingMapper paperMapper;
     private final AdminMapper adminMapper;
@@ -179,7 +178,7 @@ public class AiPaperTradingService {
     }
 
     /**
-     * 1분 단위 실시간 익절(+5%)/손절(-3%) 감시 (Gemini 호출 0회, 무료)
+     * 1분 단위 실시간 손절(-3%) 감시 (익절은 상방 열어둠, Gemini 호출 0회)
      */
     @Scheduled(cron = "0 * 9-15 * * MON-FRI")
     @Transactional
@@ -201,18 +200,14 @@ public class AiPaperTradingService {
             if (cur <= 0) continue;
 
             double expectedNetPct = (((cur * (1.0 - SELL_FEE_TAX_RATE)) - avg) / avg) * 100.0;
-            if (expectedNetPct >= AUTO_TAKE_PROFIT_PCT) {
-                long realized = executeSell(usrId, code, name, qty, avg, cur,
-                        String.format("[1분 실시간 자동익절] 목표 수익률 +%.1f%% 도달 (순수익률 %+.2f%%)", AUTO_TAKE_PROFIT_PCT, expectedNetPct));
-                autoActions.add(String.format("자동익절 %s %d주 (%+,d원)", name, qty, realized));
-            } else if (expectedNetPct <= AUTO_STOP_LOSS_PCT) {
+            if (expectedNetPct <= AUTO_STOP_LOSS_PCT) {
                 long realized = executeSell(usrId, code, name, qty, avg, cur,
                         String.format("[1분 실시간 자동손절] 손절선 %.1f%% 이탈 (순수익률 %+.2f%%)", AUTO_STOP_LOSS_PCT, expectedNetPct));
                 autoActions.add(String.format("자동손절 %s %d주 (%+,d원)", name, qty, realized));
             }
         }
         if (!autoActions.isEmpty()) {
-            paperMapper.insertLog(usrId, "실시간 시세 감시 조건(익절 +5% / 손절 -3%)에 따라 즉시 청산되었습니다.", String.join(", ", autoActions));
+            paperMapper.insertLog(usrId, "실시간 시세 감시 손절선(-4%) 이탈로 즉시 손절 청산되었습니다.", String.join(", ", autoActions));
         }
     }
 
