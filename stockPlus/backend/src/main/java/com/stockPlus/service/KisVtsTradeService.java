@@ -28,6 +28,7 @@ public class KisVtsTradeService {
 
     private static final long MAX_TOTAL_EXPOSURE_WON = 20_000_000L; // 1억 중 최대 매수 한도 2,000만원
     private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
+    private static final String KIS_LOG_USR_ID = "KIS_VTS";        // KIS 모의투자 AI 판단 일지 DB 식별자
 
     private final AiPaperTradingMapper paperMapper;
     private final RestTemplate restTemplate = new RestTemplate();
@@ -324,6 +325,14 @@ public class KisVtsTradeService {
                 log.warn(">>> [KIS VTS] Order history fetch warning: {}", ex.getMessage());
             }
             result.put("orders", orders);
+            try {
+                result.put("aiLogs", paperMapper.findRecentLogs(KIS_LOG_USR_ID, 25));
+                result.put("aiTrades", paperMapper.findRecentTrades(KIS_LOG_USR_ID, 25));
+            } catch (Exception ex) {
+                log.warn(">>> [KIS VTS] AI logs fetch warning: {}", ex.getMessage());
+                result.put("aiLogs", Collections.emptyList());
+                result.put("aiTrades", Collections.emptyList());
+            }
         } catch (Exception e) {
             log.error(">>> [KIS VTS] Dashboard error: {}", e.getMessage());
             result.put("error", "KIS 모의투자 조회 실패: " + e.getMessage());
@@ -450,7 +459,13 @@ public class KisVtsTradeService {
                 Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
                     String tag = stopLoss ? "손절(-3%)" : (limitUpTake ? "상한가권익절(+25%↑)" : (takeProfit ? String.format("익절(%+.1f%%)", tpPct) : "추세이탈"));
-                    actions.add(String.format("[%s/%s] %s %d주 (수익률 %+.2f%%)", style, tag, name, ordQty, ret));
+                    String actionStr = String.format("[%s/%s] %s %d주 (수익률 %+.2f%%)", style, tag, name, ordQty, ret);
+                    actions.add(actionStr);
+                    double curPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
+                    long pnl = Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
+                    try {
+                        paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", ordQty, curPrice, Math.round(evalAmt), 0L, pnl, actionStr);
+                    } catch (Exception ignored) {}
                     purchaseTotal = Math.max(0L, purchaseTotal - Math.round(evalAmt));
                     cashBalance += Math.round(evalAmt);
                 }
@@ -482,7 +497,14 @@ public class KisVtsTradeService {
                 cashBalance = Math.max(0L, cashBalance - estAmt);
                 heldCodes.add(code);
                 buyCount++;
-                actions.add(String.format("[AI매수·%s] %s %d주 (점수 %.1f)", assignedStyle, name, qty, score));
+                double ptScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 0)));
+                double smScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
+                String buyReason = String.format("[AI매수·%s] %s %d주 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f)",
+                        assignedStyle, name, qty, score, ptScore, smScore);
+                actions.add(buyReason);
+                try {
+                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "BUY", qty, refPrice, estAmt, 0L, 0L, buyReason);
+                } catch (Exception ignored) {}
             }
         }
 
@@ -490,6 +512,18 @@ public class KisVtsTradeService {
                 ? String.format("조건 충족 매매 없음 (현재 매입금 %,d원 / 한도 %,d원)", purchaseTotal, MAX_TOTAL_EXPOSURE_WON)
                 : String.join(" | ", actions);
         lastAutoAction = LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " · " + summaryMsg;
+
+        try {
+            List<String> topNames = new ArrayList<>();
+            for (int i = 0; i < Math.min(3, leaders.size()); i++) {
+                Map<String, Object> c = leaders.get(i);
+                topNames.add(String.format("%s(%.1f점)", c.get("stockName"), parseDouble(String.valueOf(c.getOrDefault("totalScore", 0)))));
+            }
+            String marketSummary = String.format("보유 %d종목 · 매입금 %,d원 / 한도 %,d원 · AI 상위후보: %s",
+                    holdings.size(), purchaseTotal, MAX_TOTAL_EXPOSURE_WON,
+                    topNames.isEmpty() ? "없음" : String.join(", ", topNames));
+            paperMapper.insertLog(KIS_LOG_USR_ID, marketSummary, summaryMsg);
+        } catch (Exception ignored) {}
 
         Map<String, Object> updated = getDashboard();
         updated.put("autoActionMessage", summaryMsg);
@@ -521,9 +555,19 @@ public class KisVtsTradeService {
                     Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
                         String tag = isStop ? "1분 자동손절(-3%)" : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct));
-                        lastAutoAction = String.format("%s · [%s/%s] %s %d주 (%.2f%%)",
+                        String actionStr = String.format("[%s/%s] %s %d주 (%.2f%%)", style, tag, name, ordQty, ret);
+                        lastAutoAction = String.format("%s · %s",
                                 LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
-                                style, tag, name, ordQty, ret);
+                                actionStr);
+                        try {
+                            double curPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
+                            long evalAmt = Math.round(parseDouble(String.valueOf(h.getOrDefault("evalAmount", 0))));
+                            long pnl = Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
+                            paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", ordQty, curPrice, evalAmt, 0L, pnl, actionStr);
+                            paperMapper.insertLog(KIS_LOG_USR_ID,
+                                    String.format("1분 실시간 감시 트리거 · %s 현재 수익률 %+.2f%%", name, ret),
+                                    actionStr);
+                        } catch (Exception ignored) {}
                     }
                 }
             }

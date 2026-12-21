@@ -1,6 +1,28 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.26) - 시황 홈 `증시·부동산 주요뉴스` 탭 전환형(8+8=16건) 연동 📰 🏢
+## 🚀 최신 업데이트 현황 (v17.28) - `KIS AI 모의투자 실계좌` 단일 메인 통합 & 자체 가상펀드 스케줄러 종료 🏦 🎯
+
+### 1. 백엔드 스케줄러 KIS 모의투자 단일화 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java#L202-L299))
+- 자체 1,000만 원 가상 펀드 30분 매매·1분 손절 스케줄러 호출을 중단하고, **KIS 모의투자(`KisVtsTradeService`) 스케줄러만 단독 실행**하도록 경량화.
+- `ai_paper_logs`, `ai_paper_trades` 테이블 및 매퍼는 KIS AI 판단 일지(`usr_id = 'KIS_VTS'`)용으로 그대로 유지.
+
+### 2. 프론트엔드 KIS 모의투자 단일 메인 UI 통합 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L38-L270))
+- 상단 2개 탭 스위처를 제거하고 **KIS AI 모의투자 실계좌(`50229315-01`)**를 단일 메인 화면으로 전면 배치.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.27) - KIS 모의투자 실계좌 AI 투자 판단 일지 & 매매 근거 히스토리 구축 🤖 📝
+
+### 1. KIS 모의투자 AI 판단 일지 DB 영구 기록 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L27-L38), [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml#L72-L101))
+- 기존 `ai_paper_logs`, `ai_paper_trades` 테이블에 `usr_id = 'KIS_VTS'`로 KIS 모의투자 AI 사이클 판단 근거(보유종목, 매입금/한도, AI 상위후보, 매매 사유)와 1분 손절/익절 내역을 영구 저장.
+- `GET /api/paper-trading/kis/dashboard` 응답에 `aiLogs`, `aiTrades` 포함.
+
+### 2. KIS 모의투자 탭 UI 일지·근거 히스토리 추가 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L696-L765))
+- `당일 KIS 주문·체결 내역` 하단에 **KIS AI 투자 판단 일지**와 **KIS AI 매매 근거 히스토리** 2열 섹션 신설.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.26) - 시황 홈 `증시·부동산 주요뉴스` 탭 전환형(8+8=16건) 연동 📰 🏢
 
 ### 1. 네이버 부동산 주요뉴스 API 연동 (Gemini 미사용 · 5분 캐시) ([NaverService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NaverService.java#L196-L256), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L261-L266))
 - 네이버 뉴스 검색 공식 API(`openapi.naver.com/v1/search/news.json`, `sort=date`)로 최신 부동산 뉴스 8건을 5분 캐시와 함께 조회(`/api/dashboard/naver-realestate-news`).

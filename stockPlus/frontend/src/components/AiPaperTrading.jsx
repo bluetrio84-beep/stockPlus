@@ -35,8 +35,8 @@ const AiPaperTrading = () => {
     const [depositAmount, setDepositAmount] = useState('5000000');
     const [depositing, setDepositing] = useState(false);
 
-    // KIS 모의투자 실계좌 상태
-    const [activeTab, setActiveTab] = useState('AI_FUND'); // 'AI_FUND' | 'KIS_VTS'
+    // KIS 모의투자 실계좌 단일 메인 모드
+    const [activeTab] = useState('KIS_VTS');
     const [kisData, setKisData] = useState(null);
     const [kisLoading, setKisLoading] = useState(false);
     const [kisOrderForm, setKisOrderForm] = useState({
@@ -242,85 +242,28 @@ const AiPaperTrading = () => {
 
                     <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                         <div className="space-y-1">
-                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">
-                                <Bot size={12} />
-                                AI Autonomous Paper Trading · Seed 1,000만원
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                <Building2 size={12} />
+                                KIS VTS Paper Trading · {kisData?.accountNo || '50229315-01'}
                             </div>
                             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                                AI 자율 모의투자 펀드
+                                KIS AI 모의투자 실계좌
                             </h1>
                             <p className="text-xs text-slate-400">
-                                30분 단위 AI 매매 + 1분 실시간 자동손절(-3%) · KIS 1~5호가 잔량 기반 체결 (매수 0.015% / 매도 0.195%)
+                                한국투자증권 모의투자 계좌 연동 · 30분 주기 AI 자동매매 + 1분 실시간 손절(-3%)·목표익절 감시 (한도 2,000만원)
                             </p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
-                                onClick={activeTab === 'KIS_VTS' ? loadKisData : loadData}
-                                disabled={activeTab === 'KIS_VTS' ? kisLoading : loading}
+                                onClick={loadKisData}
+                                disabled={kisLoading}
                                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)]/80 hover:bg-[var(--theme-bg)] text-xs font-semibold transition-all"
                             >
-                                <RefreshCw size={13} className={(activeTab === 'KIS_VTS' ? kisLoading : loading) ? 'animate-spin' : ''} />
+                                <RefreshCw size={13} className={kisLoading ? 'animate-spin' : ''} />
                                 새로고침
                             </button>
-                            {activeTab === 'AI_FUND' && (
-                                <>
-                            <button
-                                onClick={() => setIsDepositOpen(true)}
-                                disabled={running || depositing}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold transition-all disabled:opacity-50"
-                            >
-                                <PlusCircle size={13} />
-                                시드 추가
-                            </button>
-                            <button
-                                onClick={handleReset}
-                                disabled={resetting || running}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition-all disabled:opacity-50"
-                            >
-                                <RotateCcw size={13} />
-                                1,000만원 리셋
-                            </button>
-                            <button
-                                onClick={handleRunAi}
-                                disabled={running || !marketOpen}
-                                title={!marketOpen ? '정규장 투자 시간(평일 09:00~15:20)에만 실행 가능합니다.' : 'AI 장세 분석 및 매매 즉시 실행'}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/25 transition-all disabled:opacity-45 disabled:cursor-not-allowed"
-                            >
-                                <Play size={13} className={running ? 'animate-pulse' : ''} />
-                                {running ? 'AI 장세 분석 및 매매 중...' : (marketOpen ? '지금 AI 투자 실행' : '장 마감 (09:00~15:20만 실행)')}
-                            </button>
-                                </>
-                            )}
                         </div>
-                    </div>
-
-                    {/* 모드 전환 탭 스위처 (A안: 자체 AI 펀드 + KIS 모의투자 실계좌) */}
-                    <div className="relative mt-4 pt-3 border-t border-[var(--theme-border)]/70 flex flex-wrap gap-2">
-                        <button
-                            onClick={() => setActiveTab('AI_FUND')}
-                            className={classNames(
-                                'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border',
-                                activeTab === 'AI_FUND'
-                                    ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/25'
-                                    : 'bg-[var(--theme-bg)]/70 text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
-                            )}
-                        >
-                            <Bot size={14} />
-                            AI 자율 모의투자 (자체 1,000만)
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('KIS_VTS')}
-                            className={classNames(
-                                'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border',
-                                activeTab === 'KIS_VTS'
-                                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/25'
-                                    : 'bg-[var(--theme-bg)]/70 text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
-                            )}
-                        >
-                            <Building2 size={14} />
-                            KIS 모의투자 실계좌 {kisData?.accountNo ? `(${kisData.accountNo})` : '(1억)'}
-                        </button>
                     </div>
                 </div>
 
@@ -690,6 +633,76 @@ const AiPaperTrading = () => {
                                         )}
                                     </tbody>
                                 </table>
+                            </div>
+                        </div>
+
+                        {/* KIS AI 투자 판단 일지 & 매매 근거 히스토리 */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                            <div className="lg:col-span-6 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-3">
+                                <h2 className="text-sm font-bold flex items-center gap-1.5">
+                                    <Bot size={15} className="text-emerald-400" />
+                                    KIS AI 투자 판단 일지 ({(kisData?.aiLogs || []).length})
+                                </h2>
+                                {(kisData?.aiLogs || []).length === 0 ? (
+                                    <div className="py-10 text-center text-xs text-slate-500">
+                                        아직 KIS AI 판단 일지가 없습니다. (평일 09:00~15:30 30분 주기 또는 [KIS AI 매매 실행] 시 자동 기록)
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2.5 max-h-[340px] overflow-y-auto custom-scrollbar pr-1">
+                                        {(kisData?.aiLogs || []).map((log) => (
+                                            <div key={log.id} className="p-3 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/70 space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-semibold text-emerald-400 truncate">
+                                                        {log.actionSummary}
+                                                    </span>
+                                                    <span className="text-[10px] text-slate-500 shrink-0 flex items-center gap-1">
+                                                        <Clock size={10} />
+                                                        {log.createdAt}
+                                                    </span>
+                                                </div>
+                                                <p className="text-xs text-[var(--theme-text)]/85 leading-relaxed">
+                                                    {log.marketSummary}
+                                                </p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="lg:col-span-6 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-3">
+                                <h2 className="text-sm font-bold flex items-center gap-1.5">
+                                    <Sparkles size={15} className="text-indigo-400" />
+                                    KIS AI 매매 근거 히스토리 ({(kisData?.aiTrades || []).length})
+                                </h2>
+                                {(kisData?.aiTrades || []).length === 0 ? (
+                                    <div className="py-10 text-center text-xs text-slate-500">
+                                        아직 AI 매매 근거 기록이 없습니다.
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-1">
+                                        {(kisData?.aiTrades || []).map((t) => {
+                                            const isBuy = t.side === 'BUY';
+                                            return (
+                                                <div key={t.id} className="p-3 rounded-xl bg-[var(--theme-bg)]/45 border border-[var(--theme-border)]/60 space-y-1">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className={classNames(
+                                                                'inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold',
+                                                                isBuy ? 'bg-rose-500/15 text-rose-400' : 'bg-blue-500/15 text-blue-400'
+                                                            )}>
+                                                                {isBuy ? '매수' : '매도'}
+                                                            </span>
+                                                            <span className="font-bold text-xs">{t.stockName}</span>
+                                                            <span className="text-[10px] text-slate-500 font-mono">{t.stockCode}</span>
+                                                        </div>
+                                                        <span className="text-[10px] text-slate-500">{t.tradedAt}</span>
+                                                    </div>
+                                                    <p className="text-[11px] text-slate-400 leading-relaxed">{t.reason}</p>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>

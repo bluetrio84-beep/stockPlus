@@ -200,42 +200,12 @@ public class AiPaperTradingService {
     }
 
     /**
-     * 1분 단위 실시간 손절(-3%) 감시 (익절은 상방 열어둠, Gemini 호출 0회)
+     * 1분 단위 실시간 KIS 모의투자 손절(-3%)·목표익절 감시 (자체 가상 펀드 스케줄러 비활성화)
      */
     @Scheduled(cron = "0 * 9-15 * * MON-FRI")
     @Transactional
     public void monitorRealtimeTakeProfitStopLoss() {
         if (!isMarketOpenNow()) return;
-        String usrId = "bluetrio";
-        List<Map<String, Object>> holdings = paperMapper.findHoldings(usrId);
-        if (holdings == null || holdings.isEmpty()) return;
-
-        List<String> autoActions = new ArrayList<>();
-        for (Map<String, Object> h : holdings) {
-            String code = String.valueOf(h.get("stockCode"));
-            String name = String.valueOf(h.get("stockName"));
-            int qty = ((Number) h.get("quantity")).intValue();
-            double avg = ((Number) h.get("avgPrice")).doubleValue();
-            if (qty <= 0 || avg <= 0) continue;
-
-            double cur = fetchSafePrice(code, 0);
-            if (cur <= 0) continue;
-
-            Map<String, Object> ob = fetchSafeOrderBook(code);
-            OrderBookFill simSell = simulateOrderBookFill(ob, false, qty, cur);
-            double execSellPrice = simSell.avgPrice;
-            int fillQty = simSell.filledQty > 0 ? simSell.filledQty : qty;
-
-            double expectedNetPct = (((execSellPrice * (1.0 - SELL_FEE_TAX_RATE)) - avg) / avg) * 100.0;
-            if (expectedNetPct <= AUTO_STOP_LOSS_PCT) {
-                long realized = executeSell(usrId, code, name, fillQty, qty, avg, execSellPrice,
-                        String.format("[1분 실시간 자동손절] 손절선 %.1f%% 이탈 (순수익률 %+.2f%% · %s)", AUTO_STOP_LOSS_PCT, expectedNetPct, simSell.summary));
-                autoActions.add(String.format("자동손절 %s %d주 (%+,d원)", name, fillQty, realized));
-            }
-        }
-        if (!autoActions.isEmpty()) {
-            paperMapper.insertLog(usrId, "실시간 시세 감시 손절선(-3%) 이탈로 즉시 손절 청산되었습니다.", String.join(", ", autoActions));
-        }
         kisVtsTradeService.monitorKisStopLoss();
     }
 
@@ -285,15 +255,10 @@ public class AiPaperTradingService {
 
     private void runScheduledWrapper(String slot) {
         if (!isMarketOpenNow()) {
-            log.info("[AI Paper Trading] Market closed ({}). Skipping scheduled cycle.", slot);
+            log.info("[KIS VTS Auto-Trade] Market closed ({}). Skipping scheduled cycle.", slot);
             return;
         }
-        log.info("[AI Paper Trading] Scheduled cycle started ({})", slot);
-        try {
-            runAiTradingCycle("bluetrio");
-        } catch (Exception e) {
-            log.error("[AI Paper Trading] Scheduled cycle ({}) error: {}", slot, e.getMessage());
-        }
+        log.info("[KIS VTS Auto-Trade] Scheduled cycle started ({})", slot);
         try {
             kisVtsTradeService.runAutoTradeCycle(false);
         } catch (Exception e) {
