@@ -350,7 +350,7 @@ const AiPaperTrading = () => {
                                         </span>
                                     </div>
                                     <div className="text-[11px] text-slate-400">
-                                        30분 AI 매수(단타/스윙/중기/장기 자동 배정) + 1분 손절(-3%)·익절·상한가(+25%↑, 장기 제외) · 현재 매입금{' '}
+                                        운영시간: <span className="text-[var(--theme-text)] font-semibold">평일 09:00~15:30 (정규장 전용 · 장후매매 미지원)</span> · 30분 AI 매수 + 1분 손절(-3%)·익절·상한가(+25%↑, 장기 제외) · 매입금{' '}
                                         <span className="text-[var(--theme-text)] font-bold">
                                             {fmtWon(kisData?.summary?.purchaseTotal)}
                                         </span>{' '}

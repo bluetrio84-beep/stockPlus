@@ -134,7 +134,7 @@ public class KisVtsTradeService {
         DayOfWeek dow = now.getDayOfWeek();
         if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return false;
         LocalTime t = now.toLocalTime();
-        return !t.isBefore(LocalTime.of(9, 0)) && !t.isAfter(LocalTime.of(15, 20));
+        return !t.isBefore(LocalTime.of(9, 0)) && !t.isAfter(LocalTime.of(15, 30));
     }
 
     public synchronized String getAccessToken() {
@@ -396,7 +396,7 @@ public class KisVtsTradeService {
         if (!isMarketOpenNow()) {
             Map<String, Object> res = getDashboard();
             res.put("blocked", true);
-            res.put("autoActionMessage", "정규장 투자 시간(평일 09:00~15:20)에만 KIS 모의투자 주문을 실행할 수 있습니다.");
+            res.put("autoActionMessage", "정규장 운영 시간(평일 09:00~15:30)에만 실행됩니다. (장후매매 미지원)");
             return res;
         }
 

@@ -8,6 +8,7 @@
 
 ### 2. 보유종목별 전략 변경 드롭다운 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java))
 - `KIS 모의계좌 보유 종목` 테이블에 `전략(익절목표)` 드롭다운을 추가해 사용자가 특정 종목만 `⚡ 단타 / 🌊 스윙 / 🏔️ 중기 / 🦅 장기`로 즉시 전환 가능 (`POST /api/paper-trading/kis/stock-style`).
+- 운영시간을 `평일 09:00~15:30 (정규장 전용 · 장후매매 미지원)`으로 명시 및 동기화.
 
 ---
 
