@@ -21,6 +21,13 @@
         WHERE usr_id = #{usrId}
     </update>
 
+    <update id="addSeed">
+        UPDATE ai_paper_account
+        SET initial_cash = initial_cash + #{amount},
+            cash_balance = cash_balance + #{amount}
+        WHERE usr_id = #{usrId}
+    </update>
+
     <update id="updateAccountOnTrade">
         UPDATE ai_paper_account
         SET cash_balance = cash_balance + #{cashDelta},

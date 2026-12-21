@@ -28,6 +28,12 @@ public class AiPaperTradingController {
         return paperTradingService.resetAccount();
     }
 
+    @PostMapping("/deposit")
+    public Map<String, Object> depositSeed(@RequestBody Map<String, Object> payload) {
+        long amount = payload.get("amount") != null ? ((Number) payload.get("amount")).longValue() : 0L;
+        return paperTradingService.depositSeed(amount);
+    }
+
     @PostMapping("/sell/{stockCode}")
     public Map<String, Object> sellHoldingNow(@PathVariable String stockCode) {
         return paperTradingService.sellHoldingNow(stockCode);

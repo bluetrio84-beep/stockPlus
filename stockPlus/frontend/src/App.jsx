@@ -1,6 +1,7 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import Dashboard from './components/Dashboard';
+import MarketHome from './components/MarketHome';
 import WatchlistSummary from './components/WatchlistSummary';
 import AiKeywordManager from './components/AiKeywordManager';
 import AdminDataCollection from "./components/AdminDataCollection";
@@ -47,7 +48,8 @@ function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
       <Route element={<Layout />}>
-        <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+        <Route path="/" element={<ProtectedRoute><MarketHome /></ProtectedRoute>} />
+        <Route path="/trading" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/insight" element={<ProtectedRoute><AiInsightDetail /></ProtectedRoute>} />
         <Route path="/paper-trading" element={<ProtectedRoute><AiPaperTrading /></ProtectedRoute>} />
         <Route path="/stock/:stockCode" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />

@@ -2,13 +2,14 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     Bot, Play, RotateCcw, TrendingUp, TrendingDown, Wallet,
-    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw
+    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw, PlusCircle, X
 } from 'lucide-react';
 import {
     fetchPaperTradingDashboard,
     runAiPaperTrading,
     resetAiPaperTrading,
-    sellPaperTradingStock
+    sellPaperTradingStock,
+    depositAiPaperTrading
 } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -25,6 +26,9 @@ const AiPaperTrading = () => {
     const [resetting, setResetting] = useState(false);
     const [sellingCode, setSellingCode] = useState(null);
     const [noticeMsg, setNoticeMsg] = useState('');
+    const [isDepositOpen, setIsDepositOpen] = useState(false);
+    const [depositAmount, setDepositAmount] = useState('5000000');
+    const [depositing, setDepositing] = useState(false);
 
     const loadData = useCallback(async () => {
         setLoading(true);
@@ -86,6 +90,24 @@ const AiPaperTrading = () => {
         }
     };
 
+    const handleDeposit = async () => {
+        const amt = parseInt(String(depositAmount).replace(/,/g, ''), 10);
+        if (!amt || amt <= 0) {
+            alert('추가할 시드 금액(원)을 올바르게 입력해 주세요.');
+            return;
+        }
+        setDepositing(true);
+        try {
+            const res = await depositAiPaperTrading(amt);
+            if (res) {
+                setData(res);
+                setIsDepositOpen(false);
+            }
+        } finally {
+            setDepositing(false);
+        }
+    };
+
     const summary = data?.summary || {
         initialCash: 10000000,
         cashBalance: 10000000,
@@ -132,7 +154,7 @@ const AiPaperTrading = () => {
                                 AI 자율 모의투자 펀드
                             </h1>
                             <p className="text-xs text-slate-400">
-                                30분 단위 AI 매매 + 1분 단위 실시간 자동손절(-4%) 감시 (익절 상방 제한 없음 · 매수 0.015% / 매도 0.195%)
+                                30분 단위 AI 매매 + 1분 실시간 자동손절(-4%) · KIS 1~5호가 잔량 기반 체결 (매수 0.015% / 매도 0.195%)
                             </p>
                         </div>
 
@@ -144,6 +166,14 @@ const AiPaperTrading = () => {
                             >
                                 <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
                                 새로고침
+                            </button>
+                            <button
+                                onClick={() => setIsDepositOpen(true)}
+                                disabled={running || depositing}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold transition-all disabled:opacity-50"
+                            >
+                                <PlusCircle size={13} />
+                                시드 추가
                             </button>
                             <button
                                 onClick={handleReset}
@@ -400,6 +430,76 @@ const AiPaperTrading = () => {
                 </div>
 
             </div>
+
+            {/* 시드 추가 모달 */}
+            {isDepositOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-sm font-bold flex items-center gap-1.5">
+                                <PlusCircle size={16} className="text-emerald-400" />
+                                가상 시드 추가 입금
+                            </h3>
+                            <button onClick={() => setIsDepositOpen(false)} className="text-slate-400 hover:text-white">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                            추가한 금액만큼 가용 예수금과 투자 원금이 함께 늘어나 수익률 왜곡 없이 운용 자금을 확장할 수 있습니다.
+                        </p>
+                        <div className="grid grid-cols-4 gap-1.5">
+                            {[
+                                { label: '+100만', val: 1000000 },
+                                { label: '+300만', val: 3000000 },
+                                { label: '+500만', val: 5000000 },
+                                { label: '+1,000만', val: 10000000 },
+                            ].map((p) => (
+                                <button
+                                    key={p.val}
+                                    onClick={() => setDepositAmount(String(p.val))}
+                                    className={classNames(
+                                        'py-1.5 rounded-lg text-[11px] font-semibold border transition-colors',
+                                        Number(depositAmount) === p.val
+                                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                                            : 'bg-[var(--theme-bg)] border-[var(--theme-border)] text-slate-400 hover:text-white'
+                                    )}
+                                >
+                                    {p.label}
+                                </button>
+                            ))}
+                        </div>
+                        <div>
+                            <label className="block text-[11px] font-semibold text-slate-400 mb-1">입금 금액 (원)</label>
+                            <input
+                                type="number"
+                                value={depositAmount}
+                                onChange={(e) => setDepositAmount(e.target.value)}
+                                min="10000"
+                                step="100000"
+                                className="w-full px-3 py-2 rounded-xl bg-[var(--theme-bg)] border border-[var(--theme-border)] text-sm font-bold tabular-nums outline-none focus:border-emerald-500"
+                            />
+                            <div className="text-[11px] text-emerald-400 mt-1 text-right tabular-nums">
+                                {fmtWon(Number(depositAmount) || 0)}
+                            </div>
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                            <button
+                                onClick={() => setIsDepositOpen(false)}
+                                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+                            >
+                                취소
+                            </button>
+                            <button
+                                onClick={handleDeposit}
+                                disabled={depositing}
+                                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+                            >
+                                {depositing ? '입금 중...' : '시드 추가하기'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

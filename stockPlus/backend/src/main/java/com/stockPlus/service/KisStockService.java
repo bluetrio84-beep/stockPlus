@@ -168,14 +168,42 @@ public class KisStockService {
                 });
     }
 
+    private record YahooMacroSpec(String yahooSymbol, String displayName, String marketName, double multiplier) {}
+
+    private static final Map<String, YahooMacroSpec> YAHOO_MACRO_SPECS = Map.ofEntries(
+            Map.entry("CM_GOLD", new YahooMacroSpec("GC=F", "국제금 시세 (USD/OZS)", "COMMODITY", 1.0)),
+            Map.entry("CM_WTI", new YahooMacroSpec("CL=F", "WTI 원유 (USD/BBL)", "COMMODITY", 1.0)),
+            Map.entry("US_SP500", new YahooMacroSpec("^GSPC", "S&P 500", "US_IDX", 1.0)),
+            Map.entry("US_NASDAQ", new YahooMacroSpec("^IXIC", "나스닥 종합", "US_IDX", 1.0)),
+            Map.entry("US_DOW", new YahooMacroSpec("^DJI", "다우존스", "US_IDX", 1.0)),
+            Map.entry("US_SOX", new YahooMacroSpec("^SOX", "필라델피아 반도체", "US_IDX", 1.0)),
+            Map.entry("US_10Y", new YahooMacroSpec("^TNX", "미 국채 10년물 (%)", "BOND", 1.0)),
+            Map.entry("CR_BTC", new YahooMacroSpec("BTC-USD", "비트코인 (USD)", "CRYPTO", 1.0))
+    );
+
+    private static final Map<String, String> YAHOO_CHART_SYMBOLS = Map.ofEntries(
+            Map.entry("FX_USDKRW", "KRW=X"),
+            Map.entry("FX_JPYKRW", "JPYKRW=X"),
+            Map.entry("CM_GOLD", "GC=F"),
+            Map.entry("CM_WTI", "CL=F"),
+            Map.entry("US_SP500", "^GSPC"),
+            Map.entry("US_NASDAQ", "^IXIC"),
+            Map.entry("US_DOW", "^DJI"),
+            Map.entry("US_SOX", "^SOX"),
+            Map.entry("US_10Y", "^TNX"),
+            Map.entry("CR_BTC", "BTC-USD")
+    );
+
     public boolean isMacroSymbol(String stockCode) {
         if (stockCode == null) return false;
-        return stockCode.startsWith("FX_") || stockCode.startsWith("CM_") || "USDKRW".equals(stockCode) || "JPYKRW".equals(stockCode) || "GOLD".equals(stockCode);
+        return stockCode.startsWith("FX_") || stockCode.startsWith("CM_") || stockCode.startsWith("US_") || stockCode.startsWith("CR_")
+                || "USDKRW".equals(stockCode) || "JPYKRW".equals(stockCode) || "GOLD".equals(stockCode);
     }
 
     private Mono<StockPriceDto> fetchMacroCurrentPrice(String stockCode) {
-        if ("CM_GOLD".equals(stockCode)) {
-            return fetchYahooFinanceGoldPrice(stockCode);
+        YahooMacroSpec yahooSpec = YAHOO_MACRO_SPECS.get(stockCode);
+        if (yahooSpec != null) {
+            return fetchYahooFinancePrice(stockCode, yahooSpec);
         }
         String category = stockCode.startsWith("CM_") ? "metals" : "exchange";
         String reutersCode = "CM_GOLD".equals(stockCode) ? "GCcv1" : stockCode;
@@ -238,8 +266,8 @@ public class KisStockService {
                 .onErrorResume(e -> Mono.just(StockPriceDto.builder().stockCode(stockCode).currentPrice("0").build()));
     }
 
-    private Mono<StockPriceDto> fetchYahooFinanceGoldPrice(String stockCode) {
-        String uri = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=5d&interval=1d";
+    private Mono<StockPriceDto> fetchYahooFinancePrice(String stockCode, YahooMacroSpec spec) {
+        String uri = "https://query1.finance.yahoo.com/v8/finance/chart/" + spec.yahooSymbol() + "?range=5d&interval=1d";
 
         return webClientBuilder.build().get()
                 .uri(uri)
@@ -279,8 +307,8 @@ public class KisStockService {
                             String sign = diff > 0 ? "2" : (diff < 0 ? "5" : "3");
                             return StockPriceDto.builder()
                                     .stockCode(stockCode)
-                                    .stockName("국제금 시세 (USD/OZS)")
-                                    .marketName("COMMODITY")
+                                    .stockName(spec.displayName())
+                                    .marketName(spec.marketName())
                                     .currentPrice(String.format(Locale.US, "%.2f", price))
                                     .change(String.format(Locale.US, "%.2f", diff))
                                     .changeRate(String.format(Locale.US, "%.2f", rate))
@@ -289,24 +317,22 @@ public class KisStockService {
                                     .high(String.format(Locale.US, "%.2f", high))
                                     .low(String.format(Locale.US, "%.2f", low))
                                     .volume(meta.path("regularMarketVolume").asText("0"))
-                                    .exchangeCode("COMMODITY")
+                                    .exchangeCode(spec.marketName())
                                     .build();
                         }
                     } catch (Exception e) {
-                        log.error("Yahoo Gold Price Parse Error for {}: {}", stockCode, e.getMessage());
+                        log.error("Yahoo Price Parse Error for {}: {}", stockCode, e.getMessage());
                     }
-                    return StockPriceDto.builder().stockCode(stockCode).currentPrice("0").build();
+                    return StockPriceDto.builder().stockCode(stockCode).stockName(spec.displayName()).currentPrice("0").build();
                 })
                 .onErrorResume(e -> {
-                    log.warn("Yahoo Gold Price Fetch Failed for {}: {}", stockCode, e.getMessage());
-                    return Mono.just(StockPriceDto.builder().stockCode(stockCode).currentPrice("0").build());
+                    log.warn("Yahoo Price Fetch Failed for {}: {}", stockCode, e.getMessage());
+                    return Mono.just(StockPriceDto.builder().stockCode(stockCode).stockName(spec.displayName()).currentPrice("0").build());
                 });
     }
 
     private Mono<List<StockChartDto>> fetchYahooFinanceMacroChart(String stockCode) {
-        String symbol = "FX_USDKRW".equals(stockCode) ? "KRW=X"
-                : ("FX_JPYKRW".equals(stockCode) ? "JPYKRW=X"
-                : ("CM_GOLD".equals(stockCode) ? "GC=F" : null));
+        String symbol = YAHOO_CHART_SYMBOLS.get(stockCode);
         if (symbol == null) return Mono.empty();
 
         double multiplier = "FX_JPYKRW".equals(stockCode) ? 100.0 : 1.0;
@@ -437,7 +463,7 @@ public class KisStockService {
     }
 
     private Mono<List<StockChartDto>> fetchMacroHistoryChart(String stockCode, String period) {
-        if ("FX_USDKRW".equals(stockCode) || "FX_JPYKRW".equals(stockCode) || "CM_GOLD".equals(stockCode)) {
+        if (YAHOO_CHART_SYMBOLS.containsKey(stockCode)) {
             return fetchYahooFinanceMacroChart(stockCode)
                     .flatMap(list -> {
                         if (list != null && !list.isEmpty()) {
@@ -628,8 +654,8 @@ public class KisStockService {
             return Mono.just(cached.data);
         }
 
-        // [v16.76] 400개 대용량 데이터 확보: 일봉(1D)=4회(최대 400개), 주봉(1W)=3회(최대 300개), 월봉(1M)=2회(최대 200개)
-        int maxBatches = "1D".equalsIgnoreCase(period) ? 4 : ("1W".equalsIgnoreCase(period) ? 3 : 2);
+        // [v17.06] 일봉(1D)=8회(최대 800개, 약 3년+), 주봉(1W)=3회(최대 300개), 월봉(1M)=2회(최대 200개)
+        int maxBatches = "1D".equalsIgnoreCase(period) ? 8 : ("1W".equalsIgnoreCase(period) ? 3 : 2);
         return fetchMultiBatchHistoryChart(stockCode, marketDiv, period, null, 1, maxBatches, new TreeMap<>())
             .doOnNext(list -> {
                 if (list != null && !list.isEmpty()) {
@@ -709,7 +735,7 @@ public class KisStockService {
             return Mono.just(cached.data);
         }
 
-        int maxBatches = "1D".equalsIgnoreCase(period) ? 4 : ("1W".equalsIgnoreCase(period) ? 3 : 2);
+        int maxBatches = "1D".equalsIgnoreCase(period) ? 8 : ("1W".equalsIgnoreCase(period) ? 3 : 2);
         return fetchMultiBatchIndexHistoryChart(indexCode, period, null, 1, maxBatches, new TreeMap<>())
             .doOnNext(list -> {
                 if (list != null && !list.isEmpty()) {
@@ -1075,6 +1101,57 @@ public class KisStockService {
                 .onErrorResume(e -> {
                     log.error(">>> [KIS API] Master Detail Connection Error for {}: {}", stockCode, e.getMessage());
                     return Mono.just(new java.util.HashMap<String, Object>());
+                });
+    }
+
+    /**
+     * KIS 실시간 호가/잔량(매도·매수 1~5호가) 조회 (FHKST01010200)
+     */
+    public Mono<Map<String, Object>> fetchOrderBook(String stockCode) {
+        String token = kisAuthService.getAccessToken();
+        if (token == null || stockCode == null) return Mono.just(Collections.emptyMap());
+
+        String uri = kisAuthService.getBaseUrl() + "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn"
+                + "?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=" + stockCode;
+
+        return webClientBuilder.build().get()
+                .uri(uri)
+                .header("authorization", "Bearer " + token)
+                .header("appkey", kisAuthService.getAppKey())
+                .header("appsecret", kisAuthService.getAppSecret())
+                .header("tr_id", "FHKST01010200")
+                .header("content-type", "application/json")
+                .header("custtype", "P")
+                .retrieve()
+                .bodyToMono(JsonNode.class)
+                .map(root -> {
+                    Map<String, Object> res = new LinkedHashMap<>();
+                    JsonNode out = root.path("output1");
+                    if (out.isMissingNode()) return res;
+
+                    List<Map<String, Long>> asks = new ArrayList<>();
+                    List<Map<String, Long>> bids = new ArrayList<>();
+                    for (int i = 1; i <= 5; i++) {
+                        long ap = out.path("askp" + i).asLong(0);
+                        long aq = out.path("askp_rsqn" + i).asLong(0);
+                        if (ap > 0 && aq > 0) {
+                            asks.add(Map.of("price", ap, "qty", aq));
+                        }
+                        long bp = out.path("bidp" + i).asLong(0);
+                        long bq = out.path("bidp_rsqn" + i).asLong(0);
+                        if (bp > 0 && bq > 0) {
+                            bids.add(Map.of("price", bp, "qty", bq));
+                        }
+                    }
+                    res.put("asks", asks);
+                    res.put("bids", bids);
+                    res.put("totalAskpRsqn", out.path("total_askp_rsqn").asLong(0));
+                    res.put("totalBidpRsqn", out.path("total_bidp_rsqn").asLong(0));
+                    return res;
+                })
+                .onErrorResume(e -> {
+                    log.warn(">>> [KIS API] OrderBook Error for {}: {}", stockCode, e.getMessage());
+                    return Mono.just(Collections.emptyMap());
                 });
     }
 }

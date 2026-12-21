@@ -12,7 +12,8 @@ const LayoutDesktop = ({ logic }) => {
     } = logic;
 
     const navItems = [
-        { name: '대시보드', path: '/', icon: Home },
+        { name: '시황 홈', path: '/', icon: Home },
+        { name: '트레이딩', path: '/trading', icon: BarChart2 },
         { name: '관심종목 요약', path: '/summary', icon: Sparkles },
         { name: '증시 동향', path: '/market-cap', icon: TrendingUp },
         { name: '부동산 현황', path: '/real-estate', icon: Building2 },

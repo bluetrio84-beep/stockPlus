@@ -1,6 +1,60 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.03) - Gemini API 503 재시도(백오프) 및 AI 모의투자 Fallback 안전 관망 처리 보강 🛡️ 🔄 💎
+## 🚀 최신 업데이트 현황 (v17.08) - 글로벌 종합 시황 홈(PC·모바일) 신설 & 실시간 매크로/미국증시 API 확장 🌐 📈 💎
+
+### 1. 백엔드 글로벌 매크로·미국증시 API 통합 ([KisStockService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java))
+- `YAHOO_MACRO_SPECS` / `YAHOO_CHART_SYMBOLS` 매핑을 도입해 미국 지수(`US_SP500`, `US_NASDAQ`, `US_DOW`, `US_SOX`), 원자재(`CM_GOLD`, `CM_WTI`), 미 국채 10년물(`US_10Y`), 비트코인(`CR_BTC`), 환율(`FX_USDKRW`, `FX_JPYKRW`) 실시간 시세 및 3개월 일봉 차트 조회 통합.
+- `WebClient` 요청 시 `^` 기호 이중 인코딩(`%255E`) 이슈를 해결해 Yahoo Finance 지수·국채 조회 정상화.
+
+### 2. 실시간 폴링 단축 및 종합 시황 홈 UI (PC & 모바일 분리)
+- **15초 실시간 폴링**: [useLayout.js](file:///Projects/stockPlus/frontend/src/components/useLayout.js) 및 [useMarketHome.js](file:///Projects/stockPlus/frontend/src/components/useMarketHome.js)에서 지수·환율·국제금 갱신 주기를 `30초` → **`15초`**로 단축.
+- **PC/모바일 전용 뷰**: [MarketHome.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome.jsx), [MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx), [MarketHome_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Mobile.jsx), [MarketHomeChart.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHomeChart.jsx) 신설 (`lightweight-charts` 라인/캔들 전환, 국내외 지수 카드, 시총 주도주 TOP 5, AI Market Insight, KB 부동산 주간 동향, 실시간 속보 통합).
+- **A안 라우팅 전환**: [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx)에서 `/`를 `시황 홈`으로, `/trading`을 기존 `트레이딩` 대시보드로 연결.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.07) - 평일 장 마감 후 재무 데이터(`company_financials`) 자동 동기화 스케줄러 구축 📊 🔄 💎
+
+### 1. 일일 재무 자동 동기화 ([FinancialSyncScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/FinancialSyncScheduler.java), [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml#L192-L208))
+- **스케줄**: 평일 **16:30** (`@Scheduled(cron = "0 30 16 * * MON-FRI")`) 자동 실행.
+- **우선순위 타겟 (`findFinancialSyncTargets`)**: `holdings`, `ai_paper_holdings`, `watchlist`, 최근 3일 `ai_next_leaders` 종목 + 당해 연도(`YEAR(NOW())`) 재무 미수집 80개 종목 순차 보충 (`120ms` 스로틀링).
+- **수동 배치 API**: `POST /api/admin/intelligence/sync-financials/batch` 추가.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.06) - KIS 일봉(`1D`) 차트 조회 범위 400개 → 800개(약 3년+) 확장 📈 🔍 💎
+
+### 1. 일봉 차트 배치 상향 ([KisStockService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java#L631-L715))
+- 종목 일봉(`fetchHistoryChart`) 및 지수 일봉(`fetchIndexHistoryChart`)의 `1D` 배치 호출 횟수를 `4회(400개)` → **`8회(최대 800개 캔들, 약 3년+)`**로 확장. (주봉 300개·월봉 200개 및 60초 메모리 캐시 유지)
+- **배포**: `stockplus-backend-1` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.05) - KIS 실시간 1~5호가 잔량 연동 & 호가 소진(슬리피지/부분체결) 기반 AI 모의투자 체결 구축 📊 ⚡ 💎
+
+### 1. KIS 실시간 호가/잔량 API 연동 ([KisStockService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java#L1080-L1125))
+- `fetchOrderBook(stockCode)` 추가: KIS `FHKST01010200` 엔드포인트로 매도·매수 1~5호가 가격 및 잔량 실시간 조회.
+
+### 2. 호가 잔량 소진 체결 시뮬레이션 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java))
+- `simulateOrderBookFill`: 매수 시 매도 1~5호가 잔량을, 매도 시 매수 1~5호가 잔량을 순차 소진해 **가중평균 체결단가·부분체결** 산출.
+- AI 매매·1분 실시간 손절(-4%)·수동 즉시매도 모두 호가 잔량 기반으로 체결되며, AI 프롬프트에도 매도1/매수1호가 잔량 정보 제공.
+- **배포**: `backend`·`frontend` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.04) - AI 모의투자 가상 시드 추가 입금 기능 구축 💰 ➕ 💎
+
+### 1. 백엔드 시드 추가 API ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java))
+- `POST /api/paper-trading/deposit`: `initial_cash`와 `cash_balance`를 동시에 증액하여 수익률 왜곡 없이 운용 자금 확장 및 입금 이력(`DEPOSIT`) 기록.
+- 종목당 최대 비중(30%) 계산 기준을 고정 1,000만 원 대신 누적 `initialCash`에 연동.
+
+### 2. 프론트엔드 UI ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx), [stockApi.js](file:///Projects/stockPlus/frontend/src/api/stockApi.js))
+- 상단 액션 바에 **`시드 추가`** 버튼 및 입금 모달(`+100만`, `+300만`, `+500만`, `+1,000만` 빠른 선택 + 직접 입력) 추가.
+- **배포**: `backend`·`frontend` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.03) - Gemini API 503 재시도(백오프) 및 AI 모의투자 Fallback 안전 관망 처리 보강 🛡️ 🔄 💎
 
 ### 1. Gemini API 일시 지연(503) 대응 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L139-L216))
 - API 호출 재시도를 최대 3회(`1.5초`, `3.0초` 백오프)로 확장해 일시적 503 과부하 시 자동 복구율 향상.

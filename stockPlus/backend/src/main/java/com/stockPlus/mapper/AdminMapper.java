@@ -66,6 +66,7 @@ public interface AdminMapper {
     void updateNextLeaderFeedback(@Param("stockCode") String stockCode, @Param("date") String date, @Param("feedbackTag") String feedbackTag);
 
     void insertFinancials(Map<String, Object> data);
+    List<String> findFinancialSyncTargets();
 
     // [v17.7] AI 모델별 성적표 및 사후 복기 데이터 조회
     List<Map<String, Object>> getAiModelPerformance();

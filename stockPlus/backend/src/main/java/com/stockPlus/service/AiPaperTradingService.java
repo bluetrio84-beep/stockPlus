@@ -150,6 +150,27 @@ public class AiPaperTradingService {
     }
 
     /**
+     * 가상 계좌 시드 추가 입금
+     */
+    @Transactional
+    public Map<String, Object> depositSeed(long amount) {
+        if (amount <= 0 || amount > 1_000_000_000L) {
+            throw new IllegalArgumentException("시드 추가 금액은 1원 이상 10억 원 이하만 가능합니다.");
+        }
+        String usrId = getCurrentUsrId();
+        ensureAccount(usrId);
+        paperMapper.addSeed(usrId, amount);
+        Map<String, Object> updated = paperMapper.findAccount(usrId);
+        long newInitial = ((Number) updated.get("initialCash")).longValue();
+        paperMapper.insertLog(
+                usrId,
+                String.format("가상 시드 %,d원이 추가 입금되었습니다. (누적 투자 원금 %,d원)", amount, newInitial),
+                String.format("DEPOSIT (+%,d원)", amount)
+        );
+        return getDashboard();
+    }
+
+    /**
      * 1,000만 원 가상 계좌 초기화
      */
     @Transactional
@@ -199,11 +220,16 @@ public class AiPaperTradingService {
             double cur = fetchSafePrice(code, 0);
             if (cur <= 0) continue;
 
-            double expectedNetPct = (((cur * (1.0 - SELL_FEE_TAX_RATE)) - avg) / avg) * 100.0;
+            Map<String, Object> ob = fetchSafeOrderBook(code);
+            OrderBookFill simSell = simulateOrderBookFill(ob, false, qty, cur);
+            double execSellPrice = simSell.avgPrice;
+            int fillQty = simSell.filledQty > 0 ? simSell.filledQty : qty;
+
+            double expectedNetPct = (((execSellPrice * (1.0 - SELL_FEE_TAX_RATE)) - avg) / avg) * 100.0;
             if (expectedNetPct <= AUTO_STOP_LOSS_PCT) {
-                long realized = executeSell(usrId, code, name, qty, avg, cur,
-                        String.format("[1분 실시간 자동손절] 손절선 %.1f%% 이탈 (순수익률 %+.2f%%)", AUTO_STOP_LOSS_PCT, expectedNetPct));
-                autoActions.add(String.format("자동손절 %s %d주 (%+,d원)", name, qty, realized));
+                long realized = executeSell(usrId, code, name, fillQty, qty, avg, execSellPrice,
+                        String.format("[1분 실시간 자동손절] 손절선 %.1f%% 이탈 (순수익률 %+.2f%% · %s)", AUTO_STOP_LOSS_PCT, expectedNetPct, simSell.summary));
+                autoActions.add(String.format("자동손절 %s %d주 (%+,d원)", name, fillQty, realized));
             }
         }
         if (!autoActions.isEmpty()) {
@@ -212,7 +238,7 @@ public class AiPaperTradingService {
     }
 
     /**
-     * 화면에서 보유 종목 즉시 수동 매도
+     * 화면에서 보유 종목 즉시 수동 매도 (실시간 매수호가 잔량 반영)
      */
     @Transactional
     public Map<String, Object> sellHoldingNow(String stockCode) {
@@ -224,15 +250,20 @@ public class AiPaperTradingService {
             double avg = ((Number) existing.get("avgPrice")).doubleValue();
             double cur = fetchSafePrice(stockCode, avg);
             if (qty > 0 && cur > 0) {
-                long realized = executeSell(usrId, stockCode, name, qty, avg, cur, "사용자 수동 즉시 매도 요청");
-                paperMapper.insertLog(usrId, String.format("%s(%s) 수동 즉시 매도 완료", name, stockCode),
-                        String.format("수동매도 %s %d주 (%+,d원)", name, qty, realized));
+                Map<String, Object> ob = fetchSafeOrderBook(stockCode);
+                OrderBookFill simSell = simulateOrderBookFill(ob, false, qty, cur);
+                int fillQty = simSell.filledQty > 0 ? simSell.filledQty : qty;
+                double execPrice = simSell.avgPrice;
+                long realized = executeSell(usrId, stockCode, name, fillQty, qty, avg, execPrice,
+                        String.format("사용자 수동 즉시 매도 요청 (%s)", simSell.summary));
+                paperMapper.insertLog(usrId, String.format("%s(%s) 수동 즉시 매도 완료 (%s)", name, stockCode, simSell.summary),
+                        String.format("수동매도 %s %d주 (%+,d원)", name, fillQty, realized));
             }
         }
         return getDashboard();
     }
 
-    private long executeSell(String usrId, String code, String name, int sellQty, double avgPrice, double execPrice, String reason) {
+    private long executeSell(String usrId, String code, String name, int sellQty, int heldQty, double avgPrice, double execPrice, String reason) {
         long rawProceed = Math.round(sellQty * execPrice);
         long sellFeeTax = Math.round(rawProceed * SELL_FEE_TAX_RATE);
         long netProceed = rawProceed - sellFeeTax;
@@ -240,7 +271,11 @@ public class AiPaperTradingService {
         long realized = netProceed - costBasis;
         int isWin = realized > 0 ? 1 : 0;
 
-        paperMapper.deleteHolding(usrId, code);
+        if (sellQty >= heldQty) {
+            paperMapper.deleteHolding(usrId, code);
+        } else {
+            paperMapper.upsertHolding(usrId, code, name, heldQty - sellQty, avgPrice);
+        }
         paperMapper.updateAccountOnTrade(usrId, netProceed, realized, sellFeeTax, isWin);
         paperMapper.insertTrade(usrId, code, name, "SELL", sellQty, execPrice, netProceed, sellFeeTax, realized, reason);
         return realized;
@@ -278,6 +313,7 @@ public class AiPaperTradingService {
     public void runAiTradingCycle(String usrId) {
         Map<String, Object> account = ensureAccount(usrId);
         long cashBalance = ((Number) account.get("cashBalance")).longValue();
+        long initialCash = ((Number) account.get("initialCash")).longValue();
         List<Map<String, Object>> holdings = paperMapper.findHoldings(usrId);
 
         // 1. 보유 종목 현재가 조회
@@ -296,10 +332,11 @@ public class AiPaperTradingService {
         }
         if (holdingsText.length() == 0) holdingsText.append("보유 종목 없음\n");
 
-        // 2. 시장 후보 종목 & 현재가 수집
+        // 2. 시장 후보 종목 & 현재가 + 실시간 호가잔량 수집
         List<Map<String, Object>> candidates = paperMapper.findCandidateStocks();
         StringBuilder candidatesText = new StringBuilder();
         Map<String, String> codeToName = new HashMap<>();
+        Map<String, Map<String, Object>> orderBooks = new HashMap<>();
         for (Map<String, Object> c : candidates) {
             String code = String.valueOf(c.get("stockCode"));
             String name = String.valueOf(c.get("stockName"));
@@ -307,8 +344,10 @@ public class AiPaperTradingService {
             if (price <= 0) continue;
             livePrices.put(code, price);
             codeToName.put(code, name);
-            candidatesText.append(String.format("- %s(%s): 현재가 %.0f원, 외국인순매수 %s, 기관순매수 %s\n",
-                    name, code, price, c.get("foreignNetBuy"), c.get("institutionNetBuy")));
+            Map<String, Object> ob = fetchSafeOrderBook(code);
+            orderBooks.put(code, ob);
+            candidatesText.append(String.format("- %s(%s): 현재가 %.0f원, %s, 외국인순매수 %s, 기관순매수 %s\n",
+                    name, code, price, formatOrderBookSummary(ob), c.get("foreignNetBuy"), c.get("institutionNetBuy")));
         }
 
         // 3. 시장 브리핑 & 업종 분위기 (급락·약세장 매수 차단 가드 계산)
@@ -397,12 +436,16 @@ public class AiPaperTradingService {
                         }
                         Map<String, Object> accNow = paperMapper.findAccount(usrId);
                         long curCash = ((Number) accNow.get("cashBalance")).longValue();
-                        long budget = Math.min(curCash, Math.round(INITIAL_SEED * (allocPct / 100.0)));
-                        // 매수 수수료(0.015%)를 감안해 최대 매수 가능 수량 산출
-                        int qty = (int) Math.floor(budget / (execPrice * (1.0 + BUY_FEE_RATE)));
+                        long budget = Math.min(curCash, Math.round(initialCash * (allocPct / 100.0)));
+                        Map<String, Object> ob = orderBooks.computeIfAbsent(code, this::fetchSafeOrderBook);
+                        OrderBookFill simEst = simulateOrderBookFill(ob, true, Math.max(1, (int) Math.floor(budget / (execPrice * (1.0 + BUY_FEE_RATE)))), execPrice);
+                        double effectiveAskPrice = simEst.avgPrice;
+                        int targetQty = (int) Math.floor(budget / (effectiveAskPrice * (1.0 + BUY_FEE_RATE)));
+                        OrderBookFill simBuy = simulateOrderBookFill(ob, true, targetQty, execPrice);
+                        int qty = simBuy.filledQty;
                         if (qty <= 0) continue;
 
-                        long rawCost = Math.round(qty * execPrice);
+                        long rawCost = Math.round(qty * simBuy.avgPrice);
                         long buyFee = Math.round(rawCost * BUY_FEE_RATE);
                         long totalCost = rawCost + buyFee;
                         if (totalCost > curCash) continue;
@@ -420,8 +463,8 @@ public class AiPaperTradingService {
                         }
 
                         paperMapper.updateAccountOnTrade(usrId, -totalCost, 0, buyFee, 0);
-                        paperMapper.insertTrade(usrId, code, name, "BUY", qty, execPrice, totalCost, buyFee, 0, reason);
-                        actionsTaken.add(String.format("매수 %s %d주 (수수료 %,d원)", name, qty, buyFee));
+                        paperMapper.insertTrade(usrId, code, name, "BUY", qty, simBuy.avgPrice, totalCost, buyFee, 0, reason + " [" + simBuy.summary + "]");
+                        actionsTaken.add(String.format("매수 %s %d주 (%s · 수수료 %,d원)", name, qty, simBuy.summary, buyFee));
                     } else if ("SELL".equals(action)) {
                         Map<String, Object> existing = paperMapper.findHolding(usrId, code);
                         if (existing == null) continue;
@@ -429,18 +472,11 @@ public class AiPaperTradingService {
                         double oldAvg = ((Number) existing.get("avgPrice")).doubleValue();
                         if (oldQty <= 0) continue;
 
-                        int sellQty = oldQty;
-                        long rawProceed = Math.round(sellQty * execPrice);
-                        long sellFeeTax = Math.round(rawProceed * SELL_FEE_TAX_RATE);
-                        long netProceed = rawProceed - sellFeeTax;
-                        long costBasis = Math.round(sellQty * oldAvg);
-                        long realized = netProceed - costBasis;
-                        int isWin = realized > 0 ? 1 : 0;
-
-                        paperMapper.deleteHolding(usrId, code);
-                        paperMapper.updateAccountOnTrade(usrId, netProceed, realized, sellFeeTax, isWin);
-                        paperMapper.insertTrade(usrId, code, name, "SELL", sellQty, execPrice, netProceed, sellFeeTax, realized, reason);
-                        actionsTaken.add(String.format("매도 %s %d주 (%+,d원 / 제세·수수료 %,d원)", name, sellQty, realized, sellFeeTax));
+                        Map<String, Object> ob = orderBooks.computeIfAbsent(code, this::fetchSafeOrderBook);
+                        OrderBookFill simSell = simulateOrderBookFill(ob, false, oldQty, execPrice);
+                        int sellQty = simSell.filledQty > 0 ? simSell.filledQty : oldQty;
+                        long realized = executeSell(usrId, code, name, sellQty, oldQty, oldAvg, simSell.avgPrice, reason + " [" + simSell.summary + "]");
+                        actionsTaken.add(String.format("매도 %s %d주 (%+,d원 · %s)", name, sellQty, realized, simSell.summary));
                     }
                 }
             }
@@ -464,5 +500,74 @@ public class AiPaperTradingService {
             }
         } catch (Exception ignored) {}
         return fallback;
+    }
+
+    private Map<String, Object> fetchSafeOrderBook(String stockCode) {
+        try {
+            Map<String, Object> ob = kisStockService.fetchOrderBook(stockCode).block();
+            if (ob != null) return ob;
+        } catch (Exception ignored) {}
+        return Collections.emptyMap();
+    }
+
+    @SuppressWarnings("unchecked")
+    private String formatOrderBookSummary(Map<String, Object> ob) {
+        if (ob == null || ob.isEmpty()) return "호가정보없음";
+        List<Map<String, Long>> asks = (List<Map<String, Long>>) ob.get("asks");
+        List<Map<String, Long>> bids = (List<Map<String, Long>>) ob.get("bids");
+        String ask1 = (asks != null && !asks.isEmpty()) ? String.format("매도1호가 %,d원(%d주)", asks.get(0).get("price"), asks.get(0).get("qty")) : "매도호가없음";
+        String bid1 = (bids != null && !bids.isEmpty()) ? String.format("매수1호가 %,d원(%d주)", bids.get(0).get("price"), bids.get(0).get("qty")) : "매수호가없음";
+        return ask1 + " / " + bid1;
+    }
+
+    private static class OrderBookFill {
+        final int filledQty;
+        final double avgPrice;
+        final String summary;
+        OrderBookFill(int filledQty, double avgPrice, String summary) {
+            this.filledQty = filledQty;
+            this.avgPrice = avgPrice;
+            this.summary = summary;
+        }
+    }
+
+    /**
+     * KIS 매도/매수 1~5호가 잔량을 순차 소진해 실제 가중평균 체결단가와 체결 수량을 산출
+     */
+    @SuppressWarnings("unchecked")
+    private OrderBookFill simulateOrderBookFill(Map<String, Object> ob, boolean isBuy, int targetQty, double fallbackPrice) {
+        if (targetQty <= 0) return new OrderBookFill(0, fallbackPrice, "수량 0");
+        List<Map<String, Long>> levels = ob != null ? (List<Map<String, Long>>) ob.get(isBuy ? "asks" : "bids") : null;
+        if (levels == null || levels.isEmpty()) {
+            return new OrderBookFill(targetQty, fallbackPrice, String.format("현재가 체결 %,.0f원", fallbackPrice));
+        }
+
+        int remaining = targetQty;
+        long totalValue = 0L;
+        int totalFilled = 0;
+        int usedLevels = 0;
+
+        for (Map<String, Long> lvl : levels) {
+            if (remaining <= 0) break;
+            long lvlPrice = lvl.getOrDefault("price", 0L);
+            long lvlQty = lvl.getOrDefault("qty", 0L);
+            if (lvlPrice <= 0 || lvlQty <= 0) continue;
+
+            int take = (int) Math.min(remaining, lvlQty);
+            totalValue += (long) take * lvlPrice;
+            totalFilled += take;
+            remaining -= take;
+            usedLevels++;
+        }
+
+        if (totalFilled <= 0) {
+            return new OrderBookFill(targetQty, fallbackPrice, String.format("현재가 체결 %,.0f원", fallbackPrice));
+        }
+        double avgPrice = (double) totalValue / totalFilled;
+        String sideLabel = isBuy ? "매도호가" : "매수호가";
+        String note = totalFilled < targetQty
+                ? String.format("%s 1~%d호가 부분체결 %d/%d주 평단 %,.0f원", sideLabel, usedLevels, totalFilled, targetQty, avgPrice)
+                : String.format("%s 1~%d호가 잔량체결 평단 %,.0f원", sideLabel, usedLevels, avgPrice);
+        return new OrderBookFill(totalFilled, avgPrice, note);
     }
 }

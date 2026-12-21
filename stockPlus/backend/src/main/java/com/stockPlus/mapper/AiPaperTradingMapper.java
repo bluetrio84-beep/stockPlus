@@ -10,6 +10,7 @@ public interface AiPaperTradingMapper {
     Map<String, Object> findAccount(@Param("usrId") String usrId);
     void insertAccount(@Param("usrId") String usrId, @Param("initialCash") long initialCash);
     void resetAccount(@Param("usrId") String usrId, @Param("initialCash") long initialCash);
+    void addSeed(@Param("usrId") String usrId, @Param("amount") long amount);
     void updateAccountOnTrade(@Param("usrId") String usrId,
                               @Param("cashDelta") long cashDelta,
                               @Param("realizedDelta") long realizedDelta,

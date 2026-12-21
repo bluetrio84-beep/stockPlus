@@ -188,6 +188,25 @@
         ON DUPLICATE KEY UPDATE revenue = #{revenue}, op_profit = #{op_profit}, net_income = #{net_income}, roe = #{roe}, created_at = NOW()
     </insert>
 
+    <select id="findFinancialSyncTargets" resultType="string">
+        (SELECT DISTINCT stock_code FROM holdings WHERE LENGTH(stock_code) = 6)
+        UNION
+        (SELECT DISTINCT stock_code FROM ai_paper_holdings WHERE LENGTH(stock_code) = 6)
+        UNION
+        (SELECT DISTINCT stock_code FROM watchlist WHERE LENGTH(stock_code) = 6)
+        UNION
+        (SELECT DISTINCT stock_code FROM ai_next_leaders WHERE captured_at &gt;= DATE_SUB(NOW(), INTERVAL 3 DAY) AND LENGTH(stock_code) = 6)
+        UNION
+        (SELECT sm.stock_code
+         FROM stock_master sm
+         LEFT JOIN company_financials cf
+           ON sm.stock_code = cf.stock_code AND cf.report_year = YEAR(NOW())
+         WHERE LENGTH(sm.stock_code) = 6
+           AND sm.stock_code REGEXP '^[0-9]{6}$'
+           AND cf.stock_code IS NULL
+         LIMIT 80)
+    </select>
+
     <select id="getAiModelPerformance" resultType="map">
         SELECT 'LSTM' as model_name,
         COALESCE(ROUND(COUNT(CASE WHEN lstm_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN lstm_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as hit_rate,

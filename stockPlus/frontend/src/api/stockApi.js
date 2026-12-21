@@ -121,6 +121,14 @@ export async function sellPaperTradingStock(stockCode) {
     return await safeFetch(`api/paper-trading/sell/${stockCode}`, { method: 'POST' });
 }
 
+export async function depositAiPaperTrading(amount) {
+    return await safeFetch('api/paper-trading/deposit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount })
+    });
+}
+
 // 종합 시장 인사이트(AI 요약) 수동 갱신 (Gemini 3.5 Flash 호출)
 export async function refreshMarketInsight() {
     try {

@@ -74,12 +74,17 @@ export const useLayout = () => {
         loadMarketIndices();
         loadRankings();
         fetchNotifications();
-        const interval = setInterval(() => {
+        const indexInterval = setInterval(() => {
             loadMarketIndices();
+        }, 15000);
+        const interval = setInterval(() => {
             loadRankings();
             fetchNotifications();
-        }, 30000); 
-        return () => clearInterval(interval);
+        }, 30000);
+        return () => {
+            clearInterval(indexInterval);
+            clearInterval(interval);
+        };
     }, [loadMarketIndices, loadRankings, fetchNotifications]);
 
     // [복구] 누락된 핸들러 함수들

@@ -1,0 +1,256 @@
+import React, { useState } from 'react';
+import classNames from 'classnames';
+import {
+    ArrowUpRight, ArrowDownRight, Bot, Building2, CandlestickChart,
+    ChevronRight, Globe2, LineChart, Newspaper, RefreshCw, Sparkles, TrendingUp
+} from 'lucide-react';
+import { ALL_HOME_SYMBOLS, MARKET_HOME_SYMBOLS } from './useMarketHome';
+import MarketHomeChart from './MarketHomeChart';
+import { extractInsightHeadline, formatMacroValue, formatRateValue, getPriceTrend } from './marketHomeUtils';
+
+const MarketHomeMobile = ({ logic }) => {
+    const {
+        navigate, prices, selectedSymbol, setSelectedSymbol,
+        chartData, chartType, setChartType, isChartLoading,
+        insight, news, realEstateSummary, realEstateTop,
+        isRefreshing, handleManualRefresh
+    } = logic;
+
+    const [category, setCategory] = useState('all'); // 'all' | 'korea' | 'us' | 'macro'
+    const visibleSymbols = category === 'all' ? ALL_HOME_SYMBOLS : MARKET_HOME_SYMBOLS[category];
+    const selectedPrice = prices[selectedSymbol.code];
+    const selectedTrend = getPriceTrend(selectedPrice);
+
+    return (
+        <div className="px-3.5 py-4 pb-20 space-y-4">
+            {/* Mobile Hero Strip */}
+            <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-indigo-600/20 via-cyan-500/10 to-transparent border border-[var(--theme-border)] rounded-2xl p-3.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shrink-0">
+                        <Globe2 size={18} className="text-white" />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-black text-[var(--theme-text)] truncate">종합 시황 홈</span>
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                15s LIVE
+                            </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-medium truncate">글로벌 지수 · 환율 · 금 · 부동산</div>
+                    </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                        onClick={handleManualRefresh}
+                        className="p-2 rounded-xl bg-[var(--theme-header)] border border-[var(--theme-border)] active:scale-95"
+                    >
+                        <RefreshCw size={15} className={classNames('text-slate-400', { 'animate-spin': isRefreshing })} />
+                    </button>
+                    <button
+                        onClick={() => navigate('/trading')}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-[11px] font-black bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-md active:scale-95"
+                    >
+                        <TrendingUp size={13} />
+                        트레이딩
+                    </button>
+                </div>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {[
+                    { id: 'all', label: '전체' },
+                    { id: 'korea', label: '국내증시' },
+                    { id: 'us', label: '미국증시' },
+                    { id: 'macro', label: '환율·금·원자재' },
+                ].map((tab) => (
+                    <button
+                        key={tab.id}
+                        onClick={() => setCategory(tab.id)}
+                        className={classNames(
+                            'px-3 py-1.5 rounded-full text-xs font-black whitespace-nowrap border transition-all',
+                            category === tab.id
+                                ? 'bg-indigo-600 text-white border-indigo-500 shadow'
+                                : 'bg-[var(--theme-header)] text-slate-400 border-[var(--theme-border)]'
+                        )}
+                    >
+                        {tab.label}
+                    </button>
+                ))}
+            </div>
+
+            {/* 2-Col Compact Ticker Cards */}
+            <div className="grid grid-cols-2 gap-2.5">
+                {visibleSymbols.map((item) => {
+                    const priceObj = prices[item.code];
+                    const { isUp, isDown } = getPriceTrend(priceObj);
+                    const isSelected = selectedSymbol.code === item.code;
+                    return (
+                        <button
+                            key={item.code}
+                            onClick={() => setSelectedSymbol(item)}
+                            className={classNames(
+                                'text-left rounded-xl p-3 border transition-all active:scale-[0.98]',
+                                'bg-[var(--theme-header)]',
+                                isSelected
+                                    ? 'border-indigo-500 ring-1 ring-indigo-500/40 shadow-md'
+                                    : 'border-[var(--theme-border)]'
+                            )}
+                        >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                                <span className="text-[11px] font-black text-[var(--theme-text)] truncate">{item.label}</span>
+                                <span className={classNames(
+                                    'inline-flex items-center text-[10px] font-black tabular-nums shrink-0',
+                                    isUp ? 'text-rose-400' : isDown ? 'text-blue-400' : 'text-slate-400'
+                                )}>
+                                    {isUp && <ArrowUpRight size={11} />}
+                                    {isDown && <ArrowDownRight size={11} />}
+                                    {priceObj ? formatRateValue(priceObj.changeRate) : '--'}
+                                </span>
+                            </div>
+                            <div className="text-sm font-black tabular-nums text-[var(--theme-text)]">
+                                {priceObj ? formatMacroValue(priceObj.currentPrice, item.unit) : '로딩중'}
+                            </div>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* Interactive Chart Card */}
+            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-lg">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                    <div>
+                        <div className="text-[10px] font-black text-indigo-400 uppercase">{selectedSymbol.subLabel}</div>
+                        <div className="flex items-baseline gap-2">
+                            <span className="text-base font-black text-[var(--theme-text)]">{selectedSymbol.label}</span>
+                            <span className="text-sm font-black tabular-nums text-[var(--theme-text)]">
+                                {selectedPrice ? formatMacroValue(selectedPrice.currentPrice, selectedSymbol.unit) : '--'}
+                            </span>
+                        </div>
+                    </div>
+                    <div className="flex bg-[var(--theme-bg)] p-0.5 rounded-lg border border-[var(--theme-border)]">
+                        <button
+                            onClick={() => setChartType('area')}
+                            className={classNames('p-1.5 rounded-md', chartType === 'area' ? 'bg-indigo-600 text-white' : 'text-slate-400')}
+                        >
+                            <LineChart size={14} />
+                        </button>
+                        <button
+                            onClick={() => setChartType('candle')}
+                            className={classNames('p-1.5 rounded-md', chartType === 'candle' ? 'bg-indigo-600 text-white' : 'text-slate-400')}
+                        >
+                            <CandlestickChart size={14} />
+                        </button>
+                    </div>
+                </div>
+
+                {isChartLoading ? (
+                    <div className="h-[220px] flex items-center justify-center text-xs font-bold text-slate-400">차트 로딩중...</div>
+                ) : chartData.length === 0 ? (
+                    <div className="h-[220px] flex items-center justify-center text-xs font-bold text-slate-400">차트 데이터 없음</div>
+                ) : (
+                    <MarketHomeChart
+                        data={chartData}
+                        chartType={chartType}
+                        height={220}
+                        isPositive={!selectedTrend.isDown}
+                    />
+                )}
+            </div>
+
+            {/* AI Insight Card */}
+            <div
+                onClick={() => navigate('/insight')}
+                className="rounded-2xl p-4 bg-gradient-to-br from-indigo-600/20 via-[var(--theme-header)] to-cyan-500/10 border border-indigo-500/30 active:scale-[0.99] transition-all"
+            >
+                <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-black text-amber-400 flex items-center gap-1.5">
+                        <Sparkles size={14} /> AI MARKET INSIGHT
+                    </span>
+                    <span className="text-[11px] font-bold text-indigo-300 flex items-center">
+                        상세 <ChevronRight size={13} />
+                    </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--theme-text)]/90 font-medium">
+                    {extractInsightHeadline(insight)}
+                </p>
+            </div>
+
+            {/* Quick Action Buttons */}
+            <div className="grid grid-cols-2 gap-2.5">
+                <button
+                    onClick={() => navigate('/real-estate')}
+                    className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--theme-header)] border border-[var(--theme-border)] active:scale-[0.98]"
+                >
+                    <div className="flex items-center gap-2">
+                        <Building2 size={16} className="text-emerald-400" />
+                        <div className="text-left">
+                            <div className="text-xs font-black text-[var(--theme-text)]">부동산 동향</div>
+                            <div className="text-[10px] text-slate-400">
+                                서울 {realEstateSummary?.seoul_rate !== undefined ? `${Number(realEstateSummary.seoul_rate) > 0 ? '+' : ''}${Number(realEstateSummary.seoul_rate).toFixed(2)}%` : '-'}
+                            </div>
+                        </div>
+                    </div>
+                    <ChevronRight size={14} className="text-slate-500" />
+                </button>
+                <button
+                    onClick={() => navigate('/paper-trading')}
+                    className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--theme-header)] border border-[var(--theme-border)] active:scale-[0.98]"
+                >
+                    <div className="flex items-center gap-2">
+                        <Bot size={16} className="text-cyan-400" />
+                        <div className="text-left">
+                            <div className="text-xs font-black text-[var(--theme-text)]">AI 모의투자</div>
+                            <div className="text-[10px] text-slate-400">자율 펀드 현황</div>
+                        </div>
+                    </div>
+                    <ChevronRight size={14} className="text-slate-500" />
+                </button>
+            </div>
+
+            {/* Real Estate Top 3 */}
+            {realEstateTop.length > 0 && (
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4">
+                    <div className="text-xs font-black text-[var(--theme-text)] mb-2.5 flex items-center gap-1.5">
+                        <Building2 size={14} className="text-emerald-400" />
+                        주간 부동산 상승 Top 3
+                    </div>
+                    <div className="space-y-1.5">
+                        {realEstateTop.slice(0, 3).map((area, idx) => {
+                            const rate = Number(area.fluctuation_rate ?? area.changeRate ?? 0);
+                            return (
+                                <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-[var(--theme-border)]/40 last:border-0">
+                                    <span className="font-bold text-[var(--theme-text)]/90">{area.region_name || area.regionName || area.areaName}</span>
+                                    <span className="font-black text-rose-400 tabular-nums">+{rate.toFixed(2)}%</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
+            {/* News Feed */}
+            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4">
+                <div className="text-xs font-black text-[var(--theme-text)] mb-2.5 flex items-center gap-1.5">
+                    <Newspaper size={14} className="text-indigo-400" />
+                    실시간 시장 속보
+                </div>
+                <div className="space-y-2">
+                    {news.slice(0, 4).map((item, idx) => (
+                        <a
+                            key={idx}
+                            href={item.link || item.url || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block p-2.5 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/40"
+                        >
+                            <div className="text-xs font-bold text-[var(--theme-text)] line-clamp-2">{item.title}</div>
+                        </a>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default MarketHomeMobile;

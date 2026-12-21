@@ -24,6 +24,7 @@ public class AdminController {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final DailyInvestorScheduler dailyInvestorScheduler;
+    private final com.stockPlus.scheduler.FinancialSyncScheduler financialSyncScheduler;
     private final StockMasterService stockMasterService;
     private final com.stockPlus.service.StockAnalysisService stockAnalysisService;
     private final com.stockPlus.service.KisStockService kisStockService; // [추가] 실적 수집용 서비스
@@ -402,6 +403,13 @@ public class AdminController {
         } catch (Exception e) {
             return "ERROR: " + e.getMessage();
         }
+    }
+
+    @PostMapping("/intelligence/sync-financials/batch")
+    public Map<String, Object> syncFinancialsBatch(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        int synced = financialSyncScheduler.syncPriorityFinancials();
+        return Map.of("status", "SUCCESS", "syncedStocks", synced);
     }
 
     // [v23.5] 스마트머니 90점 돌파 종목 리스트 조회 (최근 30일)
