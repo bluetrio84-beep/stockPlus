@@ -131,8 +131,8 @@ const LayoutDesktop = ({ logic }) => {
                             {navItems.filter(item => !['데이터 수집 관리', '장애 관리', 'AI 사용량 관리', '시스템 관리'].includes(item.name)).map((item) => {
                                 const isActive = location.pathname === item.path;
                                 return (
-                                    <button key={item.path} onClick={() => navigate(item.path)} className={classNames("w-full text-left px-3 py-2 text-[12.5px] flex items-center gap-3 font-bold rounded-lg transition-all duration-200 transition-colors", isActive ? "text-white bg-[var(--theme-point)] shadow-md shadow-[var(--theme-point)]/20" : "text-slate-400 hover:bg-[var(--theme-bg)] hover:text-[var(--theme-text)]")}>
-                                        <item.icon size={16} className={classNames(isActive ? "text-white" : "text-slate-500")} />{item.name}
+                                    <button key={item.path} onClick={() => navigate(item.path)} className={classNames("w-full text-left px-3 py-2 text-[12.5px] flex items-center gap-3 font-bold rounded-lg transition-all duration-200 transition-colors", isActive ? "text-white bg-[var(--theme-point)] shadow-md shadow-[var(--theme-point)]/20" : "text-[var(--theme-text)]/80 hover:bg-[var(--theme-bg)] hover:text-[var(--theme-text)]")}>
+                                        <item.icon size={16} className={classNames(isActive ? "text-white" : "text-[var(--theme-text)]/65")} />{item.name}
                                     </button>
                                 );
                             })}
@@ -144,8 +144,8 @@ const LayoutDesktop = ({ logic }) => {
                                 {navItems.filter(item => ['데이터 수집 관리', '장애 관리', 'AI 사용량 관리', '시스템 관리'].includes(item.name)).map((item) => {
                                     const isActive = location.pathname === item.path;
                                     return (
-                                        <button key={item.path} onClick={() => navigate(item.path)} className={classNames("w-full text-left px-3 py-1.5 text-[11.5px] flex items-center gap-3 font-bold rounded-lg transition-all duration-200 transition-colors", isActive ? "text-[var(--theme-point)] bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20" : "text-slate-500 hover:bg-[var(--theme-bg)] hover:text-[var(--theme-text)]")}>
-                                            <item.icon size={14} className={classNames(isActive ? "text-[var(--theme-point)]" : "text-slate-500")} />{item.name}
+                                        <button key={item.path} onClick={() => navigate(item.path)} className={classNames("w-full text-left px-3 py-1.5 text-[11.5px] flex items-center gap-3 font-bold rounded-lg transition-all duration-200 transition-colors", isActive ? "text-[var(--theme-point)] bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20" : "text-[var(--theme-text)]/80 hover:bg-[var(--theme-bg)] hover:text-[var(--theme-text)]")}>
+                                            <item.icon size={14} className={classNames(isActive ? "text-[var(--theme-point)]" : "text-[var(--theme-text)]/65")} />{item.name}
                                         </button>
                                     );
                                 })}
@@ -157,10 +157,10 @@ const LayoutDesktop = ({ logic }) => {
                     <div className="mt-auto pt-2 border-t border-[var(--theme-border)]/60 relative transition-colors duration-500">
                         <button 
                             onClick={() => logic.setIsThemeOpen(!logic.isThemeOpen)}
-                            className={classNames("w-full text-left px-4 py-2 text-xs flex items-center justify-between font-black rounded-xl transition-all duration-200", logic.isThemeOpen ? "text-[var(--theme-point)] bg-[var(--theme-point)]/5" : "text-slate-500 hover:text-[var(--theme-text)]")}
+                            className={classNames("w-full text-left px-4 py-2 text-xs flex items-center justify-between font-black rounded-xl transition-all duration-200", logic.isThemeOpen ? "text-[var(--theme-point)] bg-[var(--theme-point)]/5" : "text-[var(--theme-text)]/80 hover:text-[var(--theme-text)]")}
                         >
                             <div className="flex items-center gap-4">
-                                <Palette size={16} className={classNames(logic.isThemeOpen ? "text-[var(--theme-point)]" : "text-slate-500")} />
+                                <Palette size={16} className={classNames(logic.isThemeOpen ? "text-[var(--theme-point)]" : "text-[var(--theme-text)]/65")} />
                                 <span className="uppercase tracking-widest">Style Theme</span>
                             </div>
                             <ChevronRight size={14} className={classNames("transition-transform duration-300", logic.isThemeOpen ? "rotate-180" : "")} />

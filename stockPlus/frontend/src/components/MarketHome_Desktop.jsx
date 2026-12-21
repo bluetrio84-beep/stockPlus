@@ -8,6 +8,19 @@ import { MARKET_HOME_SYMBOLS } from './useMarketHome';
 import MarketHomeChart from './MarketHomeChart';
 import { extractInsightHeadline, formatMacroValue, formatRateValue, getPriceTrend } from './marketHomeUtils';
 
+const renderInsightLines = (text) => {
+    if (!text) return null;
+    return String(text).split('\n').map((line, i) => (
+        <div key={i} className="mb-1.5 text-xs leading-relaxed text-[var(--theme-text)]/90 font-medium">
+            {line.split(/(\*\*.*?\*\*)/g).map((part, j) =>
+                part.startsWith('**') && part.endsWith('**')
+                    ? <strong key={j} className="text-[var(--theme-point)] font-bold">{part.slice(2, -2)}</strong>
+                    : part
+            )}
+        </div>
+    ));
+};
+
 const TickerCard = ({ item, priceObj, isSelected, onClick }) => {
     const { isUp, isDown } = getPriceTrend(priceObj);
     const rateText = priceObj ? formatRateValue(priceObj.changeRate) : '--';
@@ -53,7 +66,8 @@ const MarketHomeDesktop = ({ logic }) => {
         navigate, prices, selectedSymbol, setSelectedSymbol,
         chartData, chartType, setChartType, isChartLoading,
         insight, news, realEstateSummary, realEstateTop, topLeaders,
-        lastUpdated, isRefreshing, handleManualRefresh
+        lastUpdated, isRefreshing, handleManualRefresh,
+        isRefreshingInsight, handleRefreshInsight
     } = logic;
 
     const selectedPrice = prices[selectedSymbol.code];
@@ -263,22 +277,40 @@ const MarketHomeDesktop = ({ logic }) => {
                 {/* Right 4 Cols: AI Insight + Real Estate + News */}
                 <div className="col-span-4 space-y-6">
                     {/* AI Market Insight Card */}
-                    <div
-                        onClick={() => navigate('/insight')}
-                        className="group cursor-pointer rounded-2xl p-5 bg-gradient-to-br from-indigo-600/20 via-[var(--theme-header)] to-cyan-500/10 border border-indigo-500/30 hover:border-indigo-400/70 transition-all shadow-lg"
-                    >
-                        <div className="flex items-center justify-between mb-3">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-black text-amber-400">
-                                <Sparkles size={15} />
-                                AI MARKET INSIGHT
-                            </span>
-                            <span className="text-[11px] font-bold text-indigo-300 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5">
-                                상세 리포트 <ChevronRight size={14} />
-                            </span>
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[340px]">
+                        <div
+                            onClick={() => navigate('/insight')}
+                            className="relative p-3.5 border-b border-[var(--theme-border)] flex items-center justify-between cursor-pointer group overflow-hidden shrink-0"
+                        >
+                            <img src="/images/insight/insight_hero_bull.jpg" alt="" className="absolute inset-0 w-full h-full object-cover opacity-20 group-hover:opacity-30 group-hover:scale-105 transition-all duration-500" />
+                            <div className="absolute inset-0 bg-gradient-to-r from-[var(--theme-header)] via-[var(--theme-header)]/85 to-transparent" />
+                            <div className="relative flex items-center gap-2">
+                                <Sparkles className="text-amber-400" size={16} />
+                                <h3 className="font-bold text-[var(--theme-text)] text-sm tracking-tight">AI Market Insight</h3>
+                            </div>
+                            <div className="relative flex items-center gap-1.5">
+                                <button
+                                    onClick={(e) => { e.stopPropagation(); handleRefreshInsight(); }}
+                                    disabled={isRefreshingInsight}
+                                    title="AI 분석 즉시 새로고침"
+                                    className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/70 transition-all disabled:opacity-50"
+                                >
+                                    <RefreshCw size={13} className={isRefreshingInsight ? 'animate-spin text-amber-400' : ''} />
+                                </button>
+                                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--theme-point)] bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/25 px-2 py-0.5 rounded-md group-hover:bg-[var(--theme-point)]/20 transition-colors">
+                                    상세
+                                    <ArrowUpRight size={12} />
+                                </span>
+                            </div>
                         </div>
-                        <p className="text-xs leading-relaxed text-[var(--theme-text)]/90 font-medium">
-                            {extractInsightHeadline(insight)}
-                        </p>
+                        <div
+                            onClick={() => navigate('/insight')}
+                            className="p-3.5 overflow-y-auto custom-scrollbar flex-1 bg-[var(--theme-header)] cursor-pointer hover:bg-[var(--theme-bg)]/20 transition-colors"
+                        >
+                            {renderInsightLines(insight?.insightText) || (
+                                <div className="text-slate-500 text-xs italic">요약을 불러오는 중입니다...</div>
+                            )}
+                        </div>
                     </div>
 
                     {/* Real Estate Summary Card */}

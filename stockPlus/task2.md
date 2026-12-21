@@ -1,6 +1,34 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.23) - AI 핵심 시황 포인트(`MARKET_INSIGHT`) 조기 잘림 수정 ✨ 🔧
+## 🚀 최신 업데이트 현황 (v17.25) - 화이트(`pure-white`) 테마 가독성 전면 개선 🎨 ✨
+
+### 1. 화이트 테마 전역 회색 폰트 보정 ([index.css](file:///Projects/stockPlus/frontend/src/index.css#L62-L95))
+- `[data-theme='pure-white']`일 때 흐린 회색 유틸리티 클래스(`.text-slate-200` ~ `.text-slate-600`)가 진한 슬레이트(`#1e293b`, `#334155`, `#475569`)로 자동 전환되도록 보정 (다크 히어로 배너 `.insight-hero-dark` 내부 제외).
+- 라이트 테마의 진행 바·배지 배경(`.bg-slate-800`)을 연한 `#e2e8f0`로 조정.
+
+### 2. 레프트 사이드바 & 키워드 박스 색상 개선 ([Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx#L134-L165), [AiInsightDetail.jsx](file:///Projects/stockPlus/frontend/src/components/AiInsightDetail.jsx#L230-L290))
+- 데스크톱 레프트 메뉴 비활성 항목 및 `Style Theme` 텍스트·아이콘을 `text-[var(--theme-text)]/80` · `/65`로 통일해 화이트/다크 테마 모두 선명하게 표시.
+- `AI Market Intelligence` 키워드 네모박스(환율·엔화전망 등) 글자색을 `text-[var(--theme-text)]`로 변경해 흰색 배경 위 가독성 확보.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.24) - 네이버 증권 오늘의 주요뉴스 & 시황홈·트레이딩홈 카드 재배치 📰 🧹
+
+### 1. 네이버 증권 주요뉴스 API 연동 및 트레이딩 홈 뉴스 교체 ([NaverService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NaverService.java#L131-L189), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L254-L257), [NewsFeed.jsx](file:///Projects/stockPlus/frontend/src/components/NewsFeed.jsx))
+- 네이버 증권 주요뉴스 API(`m.stock.naver.com/api/news/list?category=mainnews`)를 5분 캐시와 함께 연동(`/api/dashboard/naver-main-news`, `/api/dashboard/market-insight/detail`).
+- 삼프로TV/유튜브 영상 섹션은 제외하고 순수 증시 주요뉴스(제목·요약·언론사·시각·썸네일·원문 링크)만 깔끔하게 제공.
+- 트레이딩 홈(`Dashboard`)의 기존 `실시간 주요 뉴스`를 네이버 증권 스타일 **오늘의 증시 주요뉴스**로 교체하고, AI 상세 리포트([AiInsightDetail.jsx](file:///Projects/stockPlus/frontend/src/components/AiInsightDetail.jsx#L434-L485)) 하단에도 동일 뉴스 섹션 추가.
+
+### 2. 시황홈 ↔ 트레이딩 홈 위젯 재배치 ([MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx), [MarketHome_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Mobile.jsx), [Dashboard_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Desktop.jsx), [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx))
+- **시황홈(`/`)**: 기존 한 줄 요약 대신 트레이딩 홈에 있던 **풀버전 `AI Market Insight` 카드**(배경 이미지·즉시 새로고침·상세 이동·`1.~4.` 포인트 마크다운 전체)로 업그레이드.
+- **트레이딩 홈(`/trading`)**: `AI Market Insight` 카드를 제거하고, 그 자리에 **KIS AI 모의투자 요약 카드**(`AUTO ON/OFF` 상태, 총 평가자산, 평가손익/수익률, 보유 종목 클릭 시 즉시 차트 연동)를 배치.
+
+### 3. Docker 찌꺼기 정리
+- `docker system prune -f` 및 `docker builder prune -f`로 미사용 중지 컨테이너 2건 및 빌드 캐시 `30.14GB` 회수 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.23) - AI 핵심 시황 포인트(`MARKET_INSIGHT`) 조기 잘림 수정 ✨ 🔧
 
 ### 1. Gemini `MARKET_INSIGHT` 모델 체인 및 잘림 방지 보강 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L126-L202))
 - `fastConfig`의 `maxOutputTokens`를 `700` → `2500`으로 상향해 Thinking 토큰으로 인한 출력 잘림 방지.

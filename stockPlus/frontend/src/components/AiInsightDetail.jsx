@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     ArrowLeft, Sparkles, RefreshCw, TrendingUp, TrendingDown,
-    Clock, Tag, BarChart3, Layers, Activity, X, Newspaper, Loader2
+    Clock, Tag, BarChart3, Layers, Activity, X, Newspaper, Loader2, ExternalLink
 } from 'lucide-react';
 import { fetchMarketInsightDetail, refreshMarketInsight, analyzeKeyword } from '../api/stockApi';
 import classNames from 'classnames';
@@ -173,6 +173,7 @@ const AiInsightDetail = () => {
     const topIndustries = detail?.topIndustries || [];
     const bottomIndustries = detail?.bottomIndustries || [];
     const keywords = detail?.keywords || [];
+    const mainNews = detail?.mainNews || [];
     const history = detail?.history || [];
     const points = parseInsightPoints(detail?.insightText);
 
@@ -199,7 +200,7 @@ const AiInsightDetail = () => {
             <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-6">
 
                 {/* 상단 히어로 배너 */}
-                <div className="relative rounded-2xl overflow-hidden border border-[var(--theme-border)] shadow-2xl min-h-[210px] sm:min-h-[240px] flex flex-col justify-between">
+                <div className="insight-hero-dark relative rounded-2xl overflow-hidden border border-[var(--theme-border)] shadow-2xl min-h-[210px] sm:min-h-[240px] flex flex-col justify-between">
                     <img
                         src={heroImage}
                         alt="AI Market Intelligence"
@@ -279,7 +280,7 @@ const AiInsightDetail = () => {
                                             type="button"
                                             onClick={() => handleKeywordClick(kw)}
                                             title={`${kw} AI 심층 분석 보기`}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--theme-header)] border border-[var(--theme-border)] text-slate-300 hover:border-[var(--theme-point)] hover:text-[var(--theme-point)] hover:bg-[var(--theme-point)]/10 active:scale-95 transition-all cursor-pointer shadow-sm"
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--theme-header)] border border-[var(--theme-border)] text-[var(--theme-text)] hover:border-[var(--theme-point)] hover:text-[var(--theme-point)] hover:bg-[var(--theme-point)]/10 active:scale-95 transition-all cursor-pointer shadow-sm"
                                         >
                                             <Tag size={10} className="text-[var(--theme-point)]" />
                                             {kw}
@@ -431,6 +432,67 @@ const AiInsightDetail = () => {
                                 </div>
                             </div>
                         </section>
+
+                        {/* 네이버 증권 스타일 오늘의 주요뉴스 */}
+                        {mainNews.length > 0 && (
+                            <section className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-5 shadow-sm space-y-4">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <Newspaper size={16} className="text-emerald-400" />
+                                        <h3 className="text-sm font-bold">오늘의 증시 주요뉴스</h3>
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                            네이버 증권
+                                        </span>
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">
+                                        {mainNews.length}건
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    {mainNews.map((news, idx) => (
+                                        <a
+                                            key={idx}
+                                            href={news.link}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="group flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--theme-bg)]/50 hover:bg-[var(--theme-bg)] border border-[var(--theme-border)]/70 hover:border-emerald-500/40 transition-all"
+                                        >
+                                            <div className="flex-1 min-w-0 space-y-1.5">
+                                                <div className="flex items-start gap-1.5">
+                                                    <h4 className="text-xs sm:text-[13px] font-bold text-[var(--theme-text)] group-hover:text-emerald-400 transition-colors line-clamp-2 leading-snug">
+                                                        {news.title}
+                                                    </h4>
+                                                    <ExternalLink size={11} className="shrink-0 mt-0.5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+                                                </div>
+                                                {news.summary && (
+                                                    <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
+                                                        {news.summary}
+                                                    </p>
+                                                )}
+                                                <div className="flex items-center gap-2 text-[10px] text-slate-500 font-medium">
+                                                    <span className="text-slate-300 font-semibold">{news.press}</span>
+                                                    {news.publishedAt && (
+                                                        <>
+                                                            <span>·</span>
+                                                            <span className="tabular-nums">{news.publishedAt}</span>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            {news.thumbUrl && (
+                                                <img
+                                                    src={news.thumbUrl}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    className="w-20 h-14 rounded-lg object-cover shrink-0 border border-[var(--theme-border)]/50 bg-slate-900"
+                                                />
+                                            )}
+                                        </a>
+                                    ))}
+                                </div>
+                            </section>
+                        )}
 
                         {/* 최근 브리핑 히스토리 */}
                         {history.length > 1 && (

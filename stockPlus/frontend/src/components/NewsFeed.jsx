@@ -1,64 +1,70 @@
 import React from 'react';
-import { Newspaper, ExternalLink, Sparkles } from 'lucide-react';
+import { Newspaper, ExternalLink } from 'lucide-react';
 
 /**
- * 실시간 주요 뉴스를 목록 형태로 보여주는 컴포넌트입니다.
- * AI 요약(AI Summary)이 있는 경우 이를 우선적으로 표시하고, 없으면 일반 요약문을 보여줍니다.
+ * 네이버 증권 오늘의 주요뉴스를 목록 형태로 보여주는 컴포넌트입니다.
  */
 const NewsFeed = ({ news }) => {
-    // 데이터 안전성 확보 (배열이 아닐 경우 빈 배열 처리)
     const safeNews = Array.isArray(news) ? news : [];
 
     return (
         <div className="flex flex-col h-full bg-[var(--theme-header)] overflow-hidden">
             {/* 헤더 섹션 */}
-            <div className="p-4 border-b border-[var(--theme-border)] bg-[var(--theme-header)] flex items-center gap-2 shrink-0">
-                <Newspaper className="text-[var(--theme-point)]" size={18} />
-                <h3 className="font-bold text-[var(--theme-text)] text-sm">실시간 주요 뉴스</h3>
+            <div className="p-3.5 border-b border-[var(--theme-border)] bg-[var(--theme-header)] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2">
+                    <Newspaper className="text-emerald-400" size={16} />
+                    <h3 className="font-bold text-[var(--theme-text)] text-sm">오늘의 증시 주요뉴스</h3>
+                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        네이버 증권
+                    </span>
+                </div>
+                {safeNews.length > 0 && (
+                    <span className="text-[10px] text-slate-400 tabular-nums">{safeNews.length}건</span>
+                )}
             </div>
-            
+
             {/* 뉴스 리스트 영역 */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar">
+            <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-[var(--theme-border)]/70">
                 {safeNews.length > 0 ? (
-                    safeNews.map((item) => (
-                        <div key={item.id || item.link} className="p-4 border-b border-[var(--theme-border)] hover:bg-[var(--theme-bg)]/50 transition-colors group">
-                            <a href={item.link} target="_blank" rel="noopener noreferrer" className="block">
-                                {/* 뉴스 제목 및 외부 링크 아이콘 */}
-                                <div className="flex justify-between items-start gap-2 mb-2">
-                                    <h4 className="text-sm font-bold text-[var(--theme-text)] leading-snug group-hover:text-[var(--theme-point)] transition-colors line-clamp-2">
+                    safeNews.map((item, idx) => (
+                        <a
+                            key={item.link || idx}
+                            href={item.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-start justify-between gap-3 p-3.5 hover:bg-[var(--theme-bg)]/50 transition-colors group"
+                        >
+                            <div className="flex-1 min-w-0 space-y-1.5">
+                                <div className="flex items-start gap-1.5">
+                                    <h4 className="text-xs font-bold text-[var(--theme-text)] leading-snug group-hover:text-emerald-400 transition-colors line-clamp-2">
                                         {item.title}
                                     </h4>
-                                    <ExternalLink size={12} className="text-slate-600 shrink-0 mt-1" />
+                                    <ExternalLink size={11} className="text-slate-500 group-hover:text-emerald-400 shrink-0 mt-0.5 transition-colors" />
                                 </div>
-                                
-                                {/* AI 요약이 있으면 강조하여 표시, 없으면 일반 본문 표시 */}
-                                {item.aiSummary ? (
-                                    <div className="bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20 rounded-lg p-2.5 mb-2">
-                                        <div className="flex items-center gap-1.5 mb-1">
-                                            <Sparkles size={10} className="text-[var(--theme-point)]" />
-                                            <span className="text-[10px] font-black text-[var(--theme-point)] uppercase tracking-tighter">AI Summary</span>
-                                        </div>
-                                        <p className="text-xs text-[var(--theme-text)]/80 leading-relaxed font-medium">
-                                            {item.aiSummary}
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <p className="text-xs text-slate-500 leading-relaxed line-clamp-2 mb-2">
-                                        {item.description}
+                                {item.summary && (
+                                    <p className="text-[11px] text-slate-400 leading-relaxed line-clamp-2">
+                                        {item.summary}
                                     </p>
                                 )}
-                                
-                                {/* 날짜/시간 정보 */}
-                                <div className="flex justify-between items-center text-xs text-slate-500 font-medium">
-                                    <span>{item.pubDate ? new Date(item.pubDate).toLocaleString('ko-KR', { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''}</span>
+                                <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-medium">
+                                    {item.press && <span className="text-slate-300 font-semibold">{item.press}</span>}
+                                    {item.press && item.publishedAt && <span>·</span>}
+                                    {item.publishedAt && <span className="tabular-nums">{item.publishedAt}</span>}
                                 </div>
-                            </a>
-                        </div>
+                            </div>
+                            {item.thumbUrl && (
+                                <img
+                                    src={item.thumbUrl}
+                                    alt=""
+                                    loading="lazy"
+                                    className="w-16 h-12 rounded-lg object-cover shrink-0 border border-[var(--theme-border)]/60 bg-slate-900"
+                                />
+                            )}
+                        </a>
                     ))
                 ) : (
-                    // 데이터가 없을 때 표시
                     <div className="flex flex-col items-center justify-center h-40 text-slate-600">
-                        <p className="text-xs">최신 뉴스가 없습니다.</p>
+                        <p className="text-xs">주요뉴스를 불러오는 중입니다...</p>
                     </div>
                 )}
             </div>

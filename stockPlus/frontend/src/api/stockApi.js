@@ -104,6 +104,10 @@ export async function fetchMarketInsightDetail() {
     return await safeFetch('api/dashboard/market-insight/detail');
 }
 
+export async function fetchNaverMainNews(limit = 15) {
+    return await safeFetch(`api/dashboard/naver-main-news?limit=${limit}`);
+}
+
 // 관심 키워드 AI 심층 분석 조회
 export async function analyzeKeyword(keyword, refresh = false) {
     return await safeFetch(`api/dashboard/keywords/analyze?keyword=${encodeURIComponent(keyword)}&refresh=${refresh}`);

@@ -68,6 +68,30 @@
   --theme-border: #e2e8f0;
 }
 
+/* [v17.25] pure-white 라이트 테마 전역 텍스트 가독성 보정 (다크 히어로 배너 내부 제외) */
+[data-theme='pure-white'] :not(.insight-hero-dark):not(.insight-hero-dark *) {
+  --tw-text-opacity: 1;
+}
+[data-theme='pure-white'] .text-slate-200:not(.insight-hero-dark *) {
+  color: #1e293b !important;
+}
+[data-theme='pure-white'] .text-slate-300:not(.insight-hero-dark *) {
+  color: #1e293b !important;
+}
+[data-theme='pure-white'] .text-slate-400:not(.insight-hero-dark *) {
+  color: #475569 !important;
+}
+[data-theme='pure-white'] .text-slate-500:not(.insight-hero-dark *) {
+  color: #475569 !important;
+}
+[data-theme='pure-white'] .text-slate-600:not(.insight-hero-dark *) {
+  color: #334155 !important;
+}
+[data-theme='pure-white'] .bg-slate-800,
+[data-theme='pure-white'] .bg-slate-800\/70 {
+  background-color: #e2e8f0 !important;
+}
+
 [data-theme='pitch-black'] {
   --theme-bg: #000000;
   --theme-header: #0a0a0a;

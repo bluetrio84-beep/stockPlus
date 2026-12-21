@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { fetchWatchlist, addToWatchlist, deleteFromWatchlist, deleteAllFromWatchlist, searchStocks, fetchStockChart, fetchStockPrice, fetchRecentNews, fetchMarketInsight, refreshMarketInsight, fetchSpecialReport, toggleFavorite, fetchTopRankings } from '../api/stockApi';
+import { fetchWatchlist, addToWatchlist, deleteFromWatchlist, deleteAllFromWatchlist, searchStocks, fetchStockChart, fetchStockPrice, fetchNaverMainNews, fetchKisVtsDashboard, fetchMarketInsight, refreshMarketInsight, fetchSpecialReport, toggleFavorite, fetchTopRankings } from '../api/stockApi';
 import classNames from 'classnames';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
@@ -16,6 +16,7 @@ function Dashboard() {
   // 모든 useState 상태 변수를 최상단에 선언하여 TDZ(Temporal Dead Zone) ReferenceError 방지
   const [displayStocks, setDisplayStocks] = useState([]);
   const [news, setNews] = useState([]);
+  const [kisVtsData, setKisVtsData] = useState(null);
   const [marketInsight, setMarketInsight] = useState('');
   const [isRefreshingInsight, setIsRefreshingInsight] = useState(false);
   const [specialReport, setSpecialReport] = useState('');
@@ -319,10 +320,13 @@ function Dashboard() {
 
   useEffect(() => {
     const loadData = () => {
-        fetchRecentNews().then(data => {
+        fetchNaverMainNews(15).then(data => {
             if (data && Array.isArray(data) && data.length > 0) {
                 setNews(data);
             }
+        }).catch(() => {});
+        fetchKisVtsDashboard().then(data => {
+            if (data) setKisVtsData(data);
         }).catch(() => {});
         fetchMarketInsight().then(data => {
             if (data) setMarketInsight(data);
@@ -420,7 +424,7 @@ function Dashboard() {
   return (
     <div className="flex flex-col w-full h-full relative overflow-hidden bg-[var(--theme-bg)] transition-colors duration-500">
         <Dashboard_Desktop 
-            displayStocks={displayStocks} selectedStock={selectedStock} marketInsight={marketInsight} news={news} rankings={rankings}
+            displayStocks={displayStocks} selectedStock={selectedStock} marketInsight={marketInsight} news={news} rankings={rankings} kisVtsData={kisVtsData}
             searchKeyword={searchKeyword} searchResults={searchResults} isEditMode={isEditMode} globalMarketMode={globalMarketMode}
             activeWatchlistTab={activeWatchlistTab} currentPeriod={currentPeriod} handleSearch={handleSearch}
             handleSearchResultClick={handleSearchResultClick} confirmDelete={confirmDelete} setGlobalMarketMode={setGlobalMarketMode}
@@ -433,7 +437,7 @@ function Dashboard() {
             marketInsight={marketInsight} displayStocks={displayStocks} rankings={rankings} isEditMode={isEditMode}
             searchKeyword={searchKeyword} searchResults={searchResults} showMobileSearch={showMobileSearch} setShowMobileSearch={setShowMobileSearch}
             selectedStock={selectedStock} currentPeriod={currentPeriod} showDetailPopup={showDetailPopup} setShowDetailPopup={setShowDetailPopup}
-            specialReport={specialReport} news={news} globalMarketMode={globalMarketMode} activeWatchlistTab={activeWatchlistTab}
+            specialReport={specialReport} news={news} kisVtsData={kisVtsData} globalMarketMode={globalMarketMode} activeWatchlistTab={activeWatchlistTab}
             stockCodeFromUrl={stockCodeFromUrl} handleSearch={handleSearch} handleSearchResultClick={handleSearchResultClick}
             confirmDelete={confirmDelete} setGlobalMarketMode={setGlobalMarketMode} setIsEditMode={setIsEditMode}
             setActiveWatchlistTab={setActiveWatchlistTab} setCurrentPeriod={setCurrentPeriod} navigate={navigate}

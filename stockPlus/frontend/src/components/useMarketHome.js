@@ -4,6 +4,7 @@ import {
     fetchStockPrice,
     fetchStockChart,
     fetchMarketInsightDetail,
+    refreshMarketInsight,
     fetchRecentNews,
     fetchRealEstateSummary,
     fetchRealEstateRankings,
@@ -51,6 +52,7 @@ export const useMarketHome = () => {
     const [topLeaders, setTopLeaders] = useState([]);
     const [lastUpdated, setLastUpdated] = useState(null);
     const [isRefreshing, setIsRefreshing] = useState(false);
+    const [isRefreshingInsight, setIsRefreshingInsight] = useState(false);
 
     const loadAllPrices = useCallback(async () => {
         try {
@@ -134,6 +136,20 @@ export const useMarketHome = () => {
         setIsRefreshing(false);
     };
 
+    const handleRefreshInsight = async () => {
+        if (isRefreshingInsight) return;
+        setIsRefreshingInsight(true);
+        try {
+            await refreshMarketInsight();
+            const detail = await fetchMarketInsightDetail();
+            if (detail) setInsight(detail);
+        } catch (e) {
+            console.error('MarketHome insight refresh error:', e);
+        } finally {
+            setIsRefreshingInsight(false);
+        }
+    };
+
     return {
         navigate,
         prices,
@@ -150,6 +166,8 @@ export const useMarketHome = () => {
         topLeaders,
         lastUpdated,
         isRefreshing,
-        handleManualRefresh
+        handleManualRefresh,
+        isRefreshingInsight,
+        handleRefreshInsight
     };
 };

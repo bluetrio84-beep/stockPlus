@@ -5,17 +5,21 @@ import NewsFeed from './NewsFeed';
 import MobileNav from './MobileNav';
 import { getSignSymbol, getColorClass, getMarketDisplay, getStockStatusBadge, isKosdaq } from '../utils/stockUtils';
 import classNames from 'classnames';
-import { X, Plus, Trash2, Repeat, Search, Sparkles, ArrowLeft, Brain, ChevronRight, Star, TrendingUp } from 'lucide-react';
+import { X, Plus, Trash2, Repeat, Search, Sparkles, ArrowLeft, Brain, ChevronRight, Star, Bot } from 'lucide-react';
 
 const Dashboard_Mobile = ({
-    activeTab, setActiveTab, watchlistSubTab, setWatchlistSubTab, marketInsight, displayStocks,
-    rankings, 
+    activeTab, setActiveTab, watchlistSubTab, setWatchlistSubTab, displayStocks,
     isEditMode, searchKeyword, searchResults, showMobileSearch, setShowMobileSearch, selectedStock,
-    currentPeriod, showDetailPopup, setShowDetailPopup, specialReport, news, globalMarketMode, activeWatchlistTab, stockCodeFromUrl,
+    currentPeriod, showDetailPopup, setShowDetailPopup, specialReport, news, kisVtsData, globalMarketMode, activeWatchlistTab, stockCodeFromUrl,
     handleSearch, handleSearchResultClick, handleDeleteStock, confirmDelete, setGlobalMarketMode, setIsEditMode,
     setActiveWatchlistTab, setCurrentPeriod, navigate, renderFormattedText, onToggleFavorite
 }) => {
     const marketInfo = getMarketDisplay(globalMarketMode);
+    const kisSummary = kisVtsData?.summary || {};
+    const kisHoldings = Array.isArray(kisVtsData?.holdings) ? kisVtsData.holdings : [];
+    const evalPnl = Number(kisSummary.evalPnl || 0);
+    const purchaseTotal = Number(kisSummary.purchaseTotal || 0);
+    const evalReturnPct = purchaseTotal > 0 ? (evalPnl / purchaseTotal) * 100 : 0;
 
     return (
         <div className="lg:hidden flex-1 overflow-hidden relative h-full"> 
@@ -46,18 +50,36 @@ const Dashboard_Mobile = ({
                         {watchlistSubTab === 'list' ? (
                             <div className="h-full p-4 overflow-y-auto custom-scrollbar transition-colors duration-500">
                                 <div
-                                    onClick={() => navigate('/insight')}
+                                    onClick={() => navigate('/paper-trading')}
                                     className="relative bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 mb-6 shadow-sm overflow-hidden cursor-pointer active:scale-[0.99] transition-all duration-300"
                                 >
                                     <div className="flex items-center justify-between mb-3">
                                         <h3 className="text-xs font-bold text-[var(--theme-text)] flex items-center gap-1.5">
-                                            <Sparkles size={14} className="text-amber-400"/> AI Market Insight
+                                            <Bot size={14} className="text-indigo-400" /> KIS AI 모의투자
+                                            <span className={classNames(
+                                                "px-1.5 py-0.5 rounded-full text-[9px] font-black border",
+                                                kisVtsData?.autoTradeEnabled
+                                                    ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                                                    : "bg-slate-600/20 text-slate-400 border-slate-500/30"
+                                            )}>
+                                                {kisVtsData?.autoTradeEnabled ? 'AUTO ON' : 'AUTO OFF'}
+                                            </span>
                                         </h3>
                                         <span className="text-[11px] font-semibold text-[var(--theme-point)] bg-[var(--theme-point)]/10 px-2 py-0.5 rounded-md">
-                                            상세 리포트 →
+                                            모의투자 →
                                         </span>
                                     </div>
-                                    {renderFormattedText(marketInsight)}
+                                    <div className="flex items-center justify-between text-xs tabular-nums">
+                                        <span className="text-slate-400">
+                                            보유 <strong className="text-[var(--theme-text)]">{kisHoldings.length}종목</strong>
+                                        </span>
+                                        <span className={classNames(
+                                            "font-black",
+                                            evalPnl > 0 ? "text-trade-up" : evalPnl < 0 ? "text-trade-down" : "text-slate-300"
+                                        )}>
+                                            {evalPnl > 0 ? `+${Math.round(evalPnl).toLocaleString()}` : Math.round(evalPnl).toLocaleString()}원 ({evalReturnPct >= 0 ? '+' : ''}{evalReturnPct.toFixed(2)}%)
+                                        </span>
+                                    </div>
                                 </div>
                                 <h3 className="font-black text-[var(--theme-text)] opacity-80 mb-3 px-1 flex items-center gap-2 transition-colors"><Star size={16} className="text-yellow-500 fill-yellow-500" /> 주요 관심 종목</h3>
                                 <div className="space-y-3">

@@ -300,8 +300,16 @@ public class StockDashboardService {
         res.put("topIndustries", topIndustries);
         res.put("bottomIndustries", bottomIndustries);
         res.put("keywords", keywords);
+        res.put("mainNews", naverService.fetchNaverFinanceMainNews(12));
         res.put("history", history != null ? history : Collections.emptyList());
         return res;
+    }
+
+    /**
+     * 네이버 증권 주요뉴스 목록을 조회합니다.
+     */
+    public List<Map<String, Object>> getNaverMainNews(int limit) {
+        return naverService.fetchNaverFinanceMainNews(limit);
     }
 
     /**

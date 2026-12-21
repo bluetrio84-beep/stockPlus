@@ -13,8 +13,11 @@ import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 네이버 검색 API(뉴스)를 연동하여 뉴스 데이터를 조회하는 서비스입니다.
@@ -33,6 +36,10 @@ public class NaverService {
 
     private final WebClient.Builder webClientBuilder;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private volatile List<Map<String, Object>> cachedMainNews = Collections.emptyList();
+    private volatile long mainNewsCachedAtMs = 0L;
+    private static final long MAIN_NEWS_CACHE_TTL_MS = 5 * 60 * 1000L;
 
     // 네이버 뉴스 pubDate 포맷 예시: "Tue, 04 Feb 2026 14:30:00 +0900" (RFC 1123)
     private static final DateTimeFormatter PUB_DATE_FORMATTER = DateTimeFormatter.RFC_1123_DATE_TIME;
@@ -116,6 +123,68 @@ public class NaverService {
             headlines.add(item.getTitle());
         }
         return headlines;
+    }
+
+    /**
+     * 네이버 증권 주요뉴스 목록을 조회합니다. (5분 메모리 캐시 적용)
+     */
+    public List<Map<String, Object>> fetchNaverFinanceMainNews(int pageSize) {
+        long now = System.currentTimeMillis();
+        if (!cachedMainNews.isEmpty() && (now - mainNewsCachedAtMs) < MAIN_NEWS_CACHE_TTL_MS) {
+            return cachedMainNews;
+        }
+        int safeSize = Math.max(1, Math.min(30, pageSize));
+        List<Map<String, Object>> list = new ArrayList<>();
+        try {
+            WebClient webClient = webClientBuilder.build();
+            String response = webClient.get()
+                    .uri("https://m.stock.naver.com/api/news/list?category=mainnews&pageSize=" + safeSize + "&page=1")
+                    .header("User-Agent", "Mozilla/5.0")
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
+
+            JsonNode root = objectMapper.readTree(response);
+            if (root != null && root.isArray()) {
+                for (JsonNode item : root) {
+                    String title = cleanText(item.path("tit").asText(""));
+                    if (title.isEmpty()) continue;
+                    String oid = item.path("oid").asText("");
+                    String aid = item.path("aid").asText("");
+                    if (oid.isEmpty() || aid.isEmpty()) continue;
+
+                    String summary = cleanText(item.path("subcontent").asText(""));
+                    String press = item.path("ohnm").asText("");
+                    String thumbUrl = item.path("thumbUrl").asText("");
+                    String dt = item.path("dt").asText("");
+                    String publishedAt = formatNaverDt(dt);
+                    String link = "https://n.news.naver.com/mnews/article/" + oid + "/" + aid;
+
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("title", title);
+                    row.put("summary", summary);
+                    row.put("press", press);
+                    row.put("thumbUrl", thumbUrl);
+                    row.put("publishedAt", publishedAt);
+                    row.put("link", link);
+                    list.add(row);
+                }
+            }
+            if (!list.isEmpty()) {
+                cachedMainNews = Collections.unmodifiableList(list);
+                mainNewsCachedAtMs = now;
+                return cachedMainNews;
+            }
+        } catch (Exception e) {
+            log.warn("Failed to fetch Naver Finance main news: {}", e.getMessage());
+        }
+        return cachedMainNews;
+    }
+
+    private String formatNaverDt(String dt) {
+        if (dt == null || dt.length() < 12) return "";
+        // yyyyMMddHHmmss -> MM.dd HH:mm
+        return dt.substring(4, 6) + "." + dt.substring(6, 8) + " " + dt.substring(8, 10) + ":" + dt.substring(10, 12);
     }
 
     /**

@@ -8,6 +8,19 @@ import { ALL_HOME_SYMBOLS, MARKET_HOME_SYMBOLS } from './useMarketHome';
 import MarketHomeChart from './MarketHomeChart';
 import { extractInsightHeadline, formatMacroValue, formatRateValue, getPriceTrend } from './marketHomeUtils';
 
+const renderInsightLinesMobile = (text) => {
+    if (!text) return null;
+    return String(text).split('\n').map((line, i) => (
+        <div key={i} className="mb-1.5 text-xs leading-relaxed text-[var(--theme-text)]/90 font-medium">
+            {line.split(/(\*\*.*?\*\*)/g).map((part, j) =>
+                part.startsWith('**') && part.endsWith('**')
+                    ? <strong key={j} className="text-[var(--theme-point)] font-bold">{part.slice(2, -2)}</strong>
+                    : part
+            )}
+        </div>
+    ));
+};
+
 const MarketHomeMobile = ({ logic }) => {
     const {
         navigate, prices, selectedSymbol, setSelectedSymbol,
@@ -161,19 +174,19 @@ const MarketHomeMobile = ({ logic }) => {
             {/* AI Insight Card */}
             <div
                 onClick={() => navigate('/insight')}
-                className="rounded-2xl p-4 bg-gradient-to-br from-indigo-600/20 via-[var(--theme-header)] to-cyan-500/10 border border-indigo-500/30 active:scale-[0.99] transition-all"
+                className="relative bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-sm overflow-hidden cursor-pointer active:scale-[0.99] transition-all"
             >
-                <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-black text-amber-400 flex items-center gap-1.5">
-                        <Sparkles size={14} /> AI MARKET INSIGHT
-                    </span>
-                    <span className="text-[11px] font-bold text-indigo-300 flex items-center">
-                        상세 <ChevronRight size={13} />
+                <div className="flex items-center justify-between mb-2.5">
+                    <h3 className="text-xs font-bold text-[var(--theme-text)] flex items-center gap-1.5">
+                        <Sparkles size={14} className="text-amber-400" /> AI Market Insight
+                    </h3>
+                    <span className="text-[11px] font-semibold text-[var(--theme-point)] bg-[var(--theme-point)]/10 px-2 py-0.5 rounded-md">
+                        상세 리포트 →
                     </span>
                 </div>
-                <p className="text-xs leading-relaxed text-[var(--theme-text)]/90 font-medium">
-                    {extractInsightHeadline(insight)}
-                </p>
+                {renderInsightLinesMobile(insight?.insightText) || (
+                    <p className="text-xs text-slate-500 italic">요약을 불러오는 중입니다...</p>
+                )}
             </div>
 
             {/* Quick Action Buttons */}
