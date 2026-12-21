@@ -377,46 +377,52 @@ public class StockDashboardService {
     }
 
     // [1] 종합 시장 분석 스케줄러 (하루 6회 실행: 08:05, 10:05, 12:05, 14:05, 16:05, 20:05)
-    // 공통된 주요 키워드 또는 사용자 맞춤 키워드로 뉴스를 검색하여 시장 전체 분위기를 요약합니다.
+    // Gemini 무료 API 할당량 절약을 위해 공용 시장 요약은 1회만 생성해 모든 활성 사용자에게 공유합니다.
     @Scheduled(cron = "0 5 8,10,12,14,16,20 * * *")
     @Transactional
     public void updateGeneralInsightScheduled() {
-        log.info("[Scheduler] General Market Insight Start...");
-        
-        List<String> activeUserIds = userMapper.findAllActiveUserIds(); // [v17.9] 활성 사용자만 처리 
-        for (String usrId : activeUserIds) {
-            try {
-                // 1. 키워드 수집 (사용자 맞춤 키워드 우선, 없으면 기본 시황 키워드 사용)
-                List<String> keywords = userKeywordMapper.findKeywordsByUsrId(usrId);
-                if (keywords.isEmpty()) {
-                    keywords = Arrays.asList("국내 증시 전망", "오늘의 주식 시황");
-                }
-                
-                Set<String> headlines = new LinkedHashSet<>();
-                for (String k : keywords) {
-                    List<String> res = naverService.searchNewsHeadlines(k);
-                    if (res != null) headlines.addAll(res);
-                }
-                
-                if (headlines.isEmpty()) continue;
-                
-                // 2. AI 요약 생성
-                String newInsight = geminiService.getGeneralMarketInsight(new ArrayList<>(headlines));
-                if (newInsight == null) continue;
+        log.info("[Scheduler] General Market Insight Start (Shared 1-Call Mode)...");
 
-                // 3. 내용 변경 감지 로직 제거 (사용자 요청: 매번 강제 업데이트)
-                // String prevInsight = userMarketInsightMapper.findLatestByType(usrId, "GENERAL");
-                
-                // if (!newInsight.equals(prevInsight)) { 
-                    userMarketInsightMapper.insert(usrId, "GENERAL", newInsight);
-                    notificationMapper.insertNotification(usrId, "📰 새로운 맞춤 시장 요약(Insight)이 업데이트되었습니다.", "MARKET_INSIGHT");
-                    log.info("[Scheduler] General Insight updated (Forced) for {}", usrId);
-                // }
+        List<String> activeUserIds = userMapper.findAllActiveUserIds();
+        if (activeUserIds == null || activeUserIds.isEmpty()) return;
+
+        Set<String> mergedKeywords = new LinkedHashSet<>();
+        for (String usrId : activeUserIds) {
+            List<String> kw = userKeywordMapper.findKeywordsByUsrId(usrId);
+            if (kw != null) mergedKeywords.addAll(kw);
+        }
+        if (mergedKeywords.isEmpty()) {
+            mergedKeywords.addAll(Arrays.asList("국내 증시 전망", "오늘의 주식 시황"));
+        }
+
+        Set<String> headlines = new LinkedHashSet<>();
+        for (String k : mergedKeywords) {
+            try {
+                List<String> res = naverService.searchNewsHeadlines(k);
+                if (res != null) headlines.addAll(res);
+                if (headlines.size() >= 15) break;
             } catch (Exception e) {
-                log.error("[Scheduler] Error updating insight for {}: {}", usrId, e.getMessage());
+                log.warn("[Scheduler] Headline search failed for {}: {}", k, e.getMessage());
             }
         }
-        log.info("[Scheduler] General Market Insight Batch Completed.");
+
+        if (headlines.isEmpty()) {
+            log.warn("[Scheduler] No headlines found for General Market Insight.");
+            return;
+        }
+
+        String newInsight = geminiService.getGeneralMarketInsight(new ArrayList<>(headlines));
+        if (newInsight == null) return;
+
+        for (String usrId : activeUserIds) {
+            try {
+                userMarketInsightMapper.insert(usrId, "GENERAL", newInsight);
+                notificationMapper.insertNotification(usrId, "📰 새로운 맞춤 시장 요약(Insight)이 업데이트되었습니다.", "MARKET_INSIGHT");
+            } catch (Exception e) {
+                log.error("[Scheduler] Error saving insight for {}: {}", usrId, e.getMessage());
+            }
+        }
+        log.info("[Scheduler] General Market Insight Batch Completed (1 Gemini call -> {} users).", activeUserIds.size());
     }
 
     /**

@@ -1,6 +1,13 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.12) - KIS 실시간 거래원 API(`FHKST01010600`) 전환 & 데이터 수집 관리 `데이터` 탭 정리 🏦 ⚡ 💎
+## 🚀 최신 업데이트 현황 (v17.13) - `MARKET_INSIGHT` 스케줄러 1회 공용 생성 최적화 (Gemini 할당량 절약) ⚡ 💡 💎
+
+### 1. 일반 시장 요약(`GENERAL`) 공용 1회 생성 ([StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java#L379-L426))
+- `08:05, 10:05, 12:05, 14:05, 16:05, 20:05` 스케줄 실행 시 활성 사용자 수만큼 Gemini API를 반복 호출하던 구조를 개선해, **키워드·뉴스 통합 조회 후 Gemini 1회만 호출하여 전체 활성 사용자에게 공유 저장**하도록 최적화(`429 Too Many Requests` 방지).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.12) - KIS 실시간 거래원 API(`FHKST01010600`) 전환 & 데이터 수집 관리 `데이터` 탭 정리 🏦 ⚡ 💎
 
 ### 1. 차트 `거래원` 탭 KIS 실시간 API 전환 ([KisStockService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java#L1163-L1220), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L65-L75))
 - 기존 DB(`stock_supply_demand`) 과거 데이터 조회 방식에서 KIS 실시간 거래원 API(`FHKST01010600`) 직접 호출로 전환해, 전 종목의 **실시간 매도·매수 상위 5대 증권사 및 외국계 합계**를 즉시 조회(장애 시에만 DB 폴백).
