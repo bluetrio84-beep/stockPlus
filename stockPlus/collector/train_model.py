@@ -21,10 +21,10 @@ def load_and_preprocess_data():
     - 피처 6종: 1일 수익률, 5일 이평 괴리율, 외인 순매수 비중, 기관 순매수 비중, 개인 순매수 비중, 거래량 서지
     - 타깃: 3일 후 미래 수익률(%)
     """
-    print(">>> [Train] Loading High-Quality Daily Investor Data from DB...")
+    print(">>> [Train] Loading Daily Investor + Stock Intraday History (5.5M+ rows) from DB...")
     conn = pymysql.connect(**DB_CONFIG)
     try:
-        query = """
+        query_investor = """
             SELECT d.stock_code, d.bsop_date, d.close_price, 
                    d.individual_net_buy, d.foreign_net_buy, d.institution_net_buy, d.volume 
             FROM daily_stock_investor d
@@ -33,11 +33,36 @@ def load_and_preprocess_data():
             WHERE (f.feedback_tag IS NULL OR f.feedback_tag NOT IN ('실패', '노이즈'))
             ORDER BY d.stock_code, d.bsop_date ASC
         """
-        df = pd.read_sql(query, conn)
-        
-        if len(df) < 500:
-            print(">>> [Error] Not enough data in daily_stock_investor to train.")
+        df_inv = pd.read_sql(query_investor, conn)
+
+        # 전 종목(1,863개+) 장중 스냅샷을 일봉으로 집계 (최근 180일, 558만건 원천 활용)
+        query_intraday = """
+            SELECT stock_code,
+                   DATE_FORMAT(captured_at, '%Y%m%d') AS bsop_date,
+                   SUBSTRING_INDEX(GROUP_CONCAT(price ORDER BY captured_at DESC), ',', 1) AS close_price,
+                   0.0 AS individual_net_buy,
+                   SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(program_net_buy, 0) ORDER BY captured_at DESC), ',', 1) AS foreign_net_buy,
+                   0.0 AS institution_net_buy,
+                   MAX(volume) AS volume
+            FROM stock_intraday_history
+            WHERE price > 0 AND volume > 0
+              AND captured_at >= DATE_SUB(NOW(), INTERVAL 180 DAY)
+            GROUP BY stock_code, bsop_date
+            ORDER BY stock_code, bsop_date ASC
+        """
+        df_intra = pd.read_sql(query_intraday, conn)
+
+        if len(df_inv) == 0 and len(df_intra) == 0:
+            print(">>> [Error] Not enough data to train.")
             return None, None, None, None, None
+
+        # daily_stock_investor(정밀 수급) 우선 유지, 나머지 종목/일자는 stock_intraday_history로 보충
+        df_inv['bsop_date'] = df_inv['bsop_date'].astype(str)
+        df_intra['bsop_date'] = df_intra['bsop_date'].astype(str)
+        df = pd.concat([df_inv, df_intra], ignore_index=True)
+        df = df.drop_duplicates(subset=['stock_code', 'bsop_date'], keep='first')
+        df = df.sort_values(['stock_code', 'bsop_date']).reset_index(drop=True)
+        print(f">>> [Merged Data] Investor rows: {len(df_inv)}, Intraday daily bars: {len(df_intra)}, Merged unique bars: {len(df)}")
 
         for col in ['close_price', 'individual_net_buy', 'foreign_net_buy', 'institution_net_buy', 'volume']:
             df[col] = df[col].astype(float)
@@ -113,6 +138,7 @@ def train():
         return
 
     input_size = 6
+    torch.set_num_threads(2)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f">>> [Device] Using {device} for Deep Learning Training")
 
@@ -123,16 +149,18 @@ def train():
 
     # 금융 데이터에 강건한 SmoothL1 (Huber) 손실 함수 적용
     criterion = nn.SmoothL1Loss(beta=1.0)
-    batch_size = 256
-    epochs = 80
+    is_large = len(X_train) > 40000
+    batch_size = 1024 if is_large else 256
+    epochs = 25 if is_large else 80
+    lr = 0.002 if is_large else 0.001
 
     train_dataset = torch.utils.data.TensorDataset(X_train_t, y_train_t)
     train_loader = torch.utils.data.DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
 
     # --- 1. LSTM Training ---
-    print("\n--- [1/3] Training LSTM (Expected Return Forecaster) ---")
+    print(f"\n--- [1/3] Training LSTM (Expected Return Forecaster, samples={len(X_train)}, epochs={epochs}) ---")
     lstm_model = StockLSTM(input_size=input_size, hidden_size=64, num_layers=2, output_size=1).to(device)
-    optimizer_lstm = optim.Adam(lstm_model.parameters(), lr=0.001, weight_decay=1e-5)
+    optimizer_lstm = optim.Adam(lstm_model.parameters(), lr=lr, weight_decay=1e-5)
 
     for epoch in range(epochs):
         lstm_model.train()
@@ -157,7 +185,7 @@ def train():
     # --- 2. TCN Training ---
     print("\n--- [2/3] Training TCN (Dilated Temporal Conv Network) ---")
     tcn_model = StockTCN(input_size=input_size, num_channels=[32, 64], kernel_size=2, dropout=0.2).to(device)
-    optimizer_tcn = optim.Adam(tcn_model.parameters(), lr=0.001, weight_decay=1e-5)
+    optimizer_tcn = optim.Adam(tcn_model.parameters(), lr=lr, weight_decay=1e-5)
 
     for epoch in range(epochs):
         tcn_model.train()
@@ -183,12 +211,18 @@ def train():
     print("\n--- [3/3] Training XGBoost Meta-Learner (Stacking) ---")
     lstm_model.eval()
     tcn_model.eval()
-    
-    with torch.no_grad():
-        train_lstm_pred = lstm_model(X_train_t).cpu().numpy().flatten()
-        train_tcn_pred = tcn_model(X_train_t).cpu().numpy().flatten()
-        val_lstm_pred = lstm_model(X_val_t).cpu().numpy().flatten()
-        val_tcn_pred = tcn_model(X_val_t).cpu().numpy().flatten()
+
+    def predict_batched(model, tensor_x, bs=2048):
+        preds = []
+        with torch.no_grad():
+            for i in range(0, len(tensor_x), bs):
+                preds.append(model(tensor_x[i:i+bs]).cpu().numpy().flatten())
+        return np.concatenate(preds)
+
+    train_lstm_pred = predict_batched(lstm_model, X_train_t)
+    train_tcn_pred = predict_batched(tcn_model, X_train_t)
+    val_lstm_pred = predict_batched(lstm_model, X_val_t)
+    val_tcn_pred = predict_batched(tcn_model, X_val_t)
 
     X_train_meta = np.column_stack([
         train_lstm_pred,
@@ -207,6 +241,7 @@ def train():
         learning_rate=0.05, 
         subsample=0.8,
         colsample_bytree=0.8,
+        n_jobs=2,
         objective='reg:squarederror',
         random_state=42
     )

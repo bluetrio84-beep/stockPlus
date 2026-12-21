@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.14) - Gemini 멀티 모델 폴백 체인(`3.5 Flash-Lite` 우선) & AI 사용량 관리 일일 초기화/정합성 개선 🤖 📊 💎
+## 🚀 최신 업데이트 현황 (v17.15) - 558만 건(`stock_intraday_history`) 통합 16만+ 샘플 딥러닝 재학습 & 히트율 초기화 🧠 📈 💎
+
+### 1. 전 종목(1,863개) 558만 건 기반 AI 앙상블 대규모 재학습 ([train_model.py](file:///Projects/stockPlus/collector/train_model.py))
+- 기존 `daily_stock_investor`(91종목, ~1.3만 샘플)만 학습하던 구조에서 `stock_intraday_history` 최근 180일 일봉 집계(166,041일봉)를 병합해 **177,854 일봉 / 163,550 시퀀스 샘플(Train 130,840, Val 32,710)**로 확장 재학습 완료.
+- **검증 성적**: `LSTM Rank IC +0.2793`, `TCN Rank IC +0.0923`, `XGBoost Rank IC +0.2787`, **`Ensemble Rank IC +0.2777`**, **`Direction Accuracy 59.32%`**.
+- CPU 과부하 방지를 위해 PyTorch `torch.set_num_threads(2)` 및 XGBoost `n_jobs=2` (4코어 중 최대 50% 사용) 제한 적용.
+
+### 2. `NEXT LEADERS` 적중률 이력 백업 및 초기화
+- 기존 `ai_next_leaders` 3,990건을 `ai_next_leaders_bak_20261221` 테이블에 백업 후 본 테이블(`ai_next_leaders`)을 `0`건으로 초기화하여, 신규 16만+ 샘플 모델 기준 적중률을 0부터 공정하게 재집계 시작.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.14) - Gemini 멀티 모델 폴백 체인(`3.5 Flash-Lite` 우선) & AI 사용량 관리 일일 초기화/정합성 개선 🤖 📊 💎
 
 ### 1. 멀티 모델 자동 폴백 체인 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L128-L215))
 - **모의투자 (`AI_PAPER_TRADING`)**: `gemini-3.5-flash-lite` → `gemini-flash-lite-latest` → `gemini-flash-latest` 순으로 자동 폴백.
