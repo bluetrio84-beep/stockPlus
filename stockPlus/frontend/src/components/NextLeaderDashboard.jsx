@@ -175,7 +175,7 @@ const NextLeaderDashboard = () => {
                             <th className="px-1 sm:px-3 lg:px-4 py-2 sm:py-3 text-[8.5px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest text-center bg-[var(--theme-header)] w-11 sm:w-16">Total</th>
                             <th className="px-1 sm:px-3 lg:px-5 py-2 sm:py-3 text-[8.5px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest bg-[var(--theme-header)] w-[68px] xs:w-[82px] sm:w-auto text-center sm:text-left">
                                 <span className="sm:hidden">점수(Q·L·T·X·S)</span>
-                                <span className="hidden sm:inline">Score Breakdown (Q / L / T / X / S)</span>
+                                <span className="hidden sm:inline">Score Breakdown (Q / L / T / P / X / S)</span>
                             </th>
                             <th className="px-1.5 sm:px-3 lg:px-5 py-2 sm:py-3 text-[8.5px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest bg-[var(--theme-header)] sm:min-w-[260px] lg:min-w-[340px]">
                                 <div className="flex items-center gap-1">
@@ -236,6 +236,7 @@ const NextLeaderDashboard = () => {
                                                 { label: 'Q', score: item.algo_score, color: 'bg-rose-500' },
                                                 { label: 'L', score: item.lstm_score, color: 'bg-indigo-500' },
                                                 { label: 'T', score: item.tcn_score, color: 'bg-pink-500' },
+                                                { label: 'P', score: item.patchtst_score, color: 'bg-violet-500' },
                                                 { label: 'X', score: item.xgb_score, color: 'bg-cyan-500' },
                                                 { label: 'S', score: item.smart_money_score, color: 'bg-orange-500' }
                                             ].map((m, i) => (
@@ -429,40 +430,44 @@ const NextLeaderDashboard = () => {
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                 {reviewData.modelPerformance.map((m, i) => {
-                    const color = m.model_name === 'LSTM' ? '#6366f1' : (m.model_name === 'TCN' ? '#f43f5e' : '#06b6d4');
-                    const textColor = m.model_name === 'LSTM' ? 'text-indigo-600' : (m.model_name === 'TCN' ? 'text-rose-600' : 'text-cyan-600');
+                    const color = m.model_name === 'LSTM' ? '#6366f1'
+                        : (m.model_name === 'TCN' ? '#f43f5e'
+                        : (m.model_name === 'PatchTST' ? '#8b5cf6' : '#06b6d4'));
+                    const textColor = m.model_name === 'LSTM' ? 'text-indigo-600'
+                        : (m.model_name === 'TCN' ? 'text-rose-600'
+                        : (m.model_name === 'PatchTST' ? 'text-violet-500' : 'text-cyan-600'));
                     const radius = 32;
                     const circumference = 2 * Math.PI * radius;
 
                     return (
-                        <div key={i} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-3xl p-6 shadow-xl flex flex-col items-center gap-6 group hover:border-indigo-500/30 transition-all">
+                        <div key={i} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-3xl p-5 shadow-xl flex flex-col items-center gap-4 group hover:border-indigo-500/30 transition-all overflow-hidden">
                             <div className="flex justify-center w-full items-center">
-                                <h4 className="text-[var(--theme-text)] font-black text-sm lg:text-base uppercase tracking-[0.2em] flex items-center gap-2 transition-colors">
-                                    <Brain size={18} style={{ color }} /> {m.model_name} Engine
+                                <h4 className="text-[var(--theme-text)] font-black text-xs lg:text-sm uppercase tracking-[0.15em] flex items-center gap-2 transition-colors">
+                                    <Brain size={16} style={{ color }} /> {m.model_name} Engine
                                 </h4>
                             </div>
                             
-                            <div className="flex items-center justify-around w-full gap-4">
-                                <div className="relative flex items-center justify-center flex-col gap-2">
+                            <div className="flex items-center justify-center w-full gap-3">
+                                <div className="relative flex items-center justify-center flex-col gap-1.5">
                                     <div className="relative flex items-center justify-center">
-                                        <svg className="w-40 h-40 lg:w-48 lg:h-48 transform -rotate-90">
-                                            <circle cx="50%" cy="50%" r="70" stroke="currentColor" strokeWidth="14" fill="transparent" className="text-slate-200/50 transition-colors" />
-                                            <circle cx="50%" cy="50%" r="70" stroke={color} strokeWidth="14" fill="transparent" strokeDasharray={2 * Math.PI * 70} strokeDashoffset={(2 * Math.PI * 70) - (m.hit_rate / 100) * (2 * Math.PI * 70)} strokeLinecap="round" className="transition-all duration-1000 ease-out" />
+                                        <svg viewBox="0 0 112 112" className="w-24 h-24 xl:w-28 xl:h-28 transform -rotate-90">
+                                            <circle cx="56" cy="56" r="44" stroke="currentColor" strokeWidth="10" fill="transparent" className="text-slate-200/50 transition-colors" />
+                                            <circle cx="56" cy="56" r="44" stroke={color} strokeWidth="10" fill="transparent" strokeDasharray={2 * Math.PI * 44} strokeDashoffset={(2 * Math.PI * 44) - (m.hit_rate / 100) * (2 * Math.PI * 44)} strokeLinecap="round" className="transition-all duration-1000 ease-out" />
                                         </svg>
-                                        <span className={classNames("absolute text-2xl lg:text-4xl font-black font-mono tracking-tighter transition-colors", textColor)}>{m.hit_rate}%</span>
+                                        <span className={classNames("absolute text-lg xl:text-xl font-black font-mono tracking-tighter transition-colors", textColor)}>{m.hit_rate}%</span>
                                     </div>
                                     <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest transition-colors">Hit Rate</span>
                                 </div>
-                                <div className="h-12 w-px bg-[var(--theme-border)] transition-colors"></div>
-                                <div className="relative flex items-center justify-center flex-col gap-2">
+                                <div className="h-10 w-px bg-[var(--theme-border)] transition-colors shrink-0"></div>
+                                <div className="relative flex items-center justify-center flex-col gap-1.5">
                                     <div className="relative flex items-center justify-center">
-                                        <svg className="w-40 h-40 lg:w-48 lg:h-48 transform -rotate-90">
-                                            <circle cx="50%" cy="50%" r="70" stroke="currentColor" strokeWidth="14" fill="transparent" className="text-slate-200/50 transition-colors" />
-                                            <circle cx="50%" cy="50%" r="70" stroke={color} strokeWidth="14" fill="transparent" strokeDasharray={2 * Math.PI * 70} strokeDashoffset={(2 * Math.PI * 70) - (m.weight / 100) * (2 * Math.PI * 70)} strokeLinecap="round" className="transition-all duration-1000 ease-out" opacity="0.6" />
+                                        <svg viewBox="0 0 112 112" className="w-24 h-24 xl:w-28 xl:h-28 transform -rotate-90">
+                                            <circle cx="56" cy="56" r="44" stroke="currentColor" strokeWidth="10" fill="transparent" className="text-slate-200/50 transition-colors" />
+                                            <circle cx="56" cy="56" r="44" stroke={color} strokeWidth="10" fill="transparent" strokeDasharray={2 * Math.PI * 44} strokeDashoffset={(2 * Math.PI * 44) - (m.weight / 100) * (2 * Math.PI * 44)} strokeLinecap="round" className="transition-all duration-1000 ease-out" opacity="0.6" />
                                         </svg>
-                                        <span className="absolute text-2xl lg:text-4xl font-black font-mono text-[var(--theme-text)] opacity-40 tracking-tighter transition-colors">{m.weight}%</span>
+                                        <span className="absolute text-lg xl:text-xl font-black font-mono text-[var(--theme-text)] opacity-50 tracking-tighter transition-colors">{m.weight}%</span>
                                     </div>
                                     <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest transition-colors">Weight</span>
                                 </div>
@@ -766,6 +771,10 @@ const NextLeaderDashboard = () => {
                                 <div className="transition-colors"><h4 className="text-[var(--theme-text)] font-black text-sm mb-1 uppercase transition-colors">XGBoost (Statistical Verdict)</h4><p className="text-slate-500 text-xs font-bold leading-relaxed transition-colors">과거 수만 개의 성공/실패 사례를 학습한 냉철한 통계학자입니다. 모든 지표를 종합하여 현재 시장에서의 '성공 확률' 최종 판정.</p></div>
                             </div>
                             <div className="flex gap-4 transition-colors">
+                                <div className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-500/30 flex items-center justify-center shrink-0 font-black text-violet-500 transition-colors">P</div>
+                                <div className="transition-colors"><h4 className="text-[var(--theme-text)] font-black text-sm mb-1 uppercase transition-colors">PatchTST (20D Transformer)</h4><p className="text-slate-500 text-xs font-bold leading-relaxed transition-colors">최근 20거래일 데이터를 5일 패치 단위로 묶어 어텐션으로 분석합니다. 중기 파동과 20일선 추세 전환을 포착하는 Transformer 엔진입니다.</p></div>
+                            </div>
+                            <div className="flex gap-4 transition-colors">
                                 <div className="w-10 h-10 rounded-xl bg-orange-500/20 border border-orange-500/30 flex items-center justify-center shrink-0 font-black text-orange-600 transition-colors">S</div>
                                 <div className="transition-colors"><h4 className="text-[var(--theme-text)] font-black text-sm mb-1 uppercase transition-colors">Smart Money (S-Power)</h4><p className="text-slate-500 text-xs font-bold leading-relaxed transition-colors">프로그램 매집 강도와 공매도 세력의 항복(숏스퀴즈) 에너지를 정밀 측정합니다. 세력이 대놓고 개입한 종목을 찾아내는 특급 엔진입니다.</p></div>
                             </div>
@@ -779,7 +788,7 @@ const NextLeaderDashboard = () => {
                                     Total = (Q × 0.6) + (AI Ensemble × 0.4)
                                 </p>
                                 <p className="text-slate-500 text-[10px] mt-1 font-bold leading-relaxed transition-colors">
-                                    AI 앙상블은 LSTM(20%), TCN(20%), XGBoost(60%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.
+                                    AI 앙상블은 LSTM(20%), TCN(10%), PatchTST(35%), XGBoost(35%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.
                                 </p>
                             </div>
                             <button onClick={() => setIsHelpModalOpen(false)} className="w-full py-3 bg-[var(--theme-point)] text-white font-black rounded-xl hover:bg-[var(--theme-point)]/80 transition-all shadow-lg shadow-[var(--theme-point)]/20 active:scale-95 transition-colors">이해했습니다</button>

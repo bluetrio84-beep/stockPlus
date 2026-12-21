@@ -8,7 +8,7 @@ from sklearn.preprocessing import StandardScaler
 from scipy.stats import spearmanr
 import joblib
 import xgboost as xgb
-from ai_engine import StockLSTM, StockTCN
+from ai_engine import StockLSTM, StockTCN, StockPatchTST
 
 # DB 설정
 DB_CONFIG = {
@@ -104,19 +104,26 @@ def load_and_preprocess_data():
         print(f">>> [Success] Scaler saved with {len(feat_cols)} stationary features.")
 
         window_size = 5
+        patch_window = 20
         X, y = [], []
+        X20, y20 = [], []
 
         for code, group in all_df.groupby('stock_code'):
             scaled_vals = scaler.transform(group[feat_cols].values.astype(np.float32))
             targs = group['target_3d'].values.astype(np.float32)
-            if len(scaled_vals) < window_size: continue
-            
-            for i in range(len(scaled_vals) - window_size):
-                X.append(scaled_vals[i:i + window_size])
-                y.append(targs[i + window_size - 1])
+            if len(scaled_vals) >= window_size:
+                for i in range(len(scaled_vals) - window_size):
+                    X.append(scaled_vals[i:i + window_size])
+                    y.append(targs[i + window_size - 1])
+            if len(scaled_vals) >= patch_window:
+                for i in range(len(scaled_vals) - patch_window):
+                    X20.append(scaled_vals[i:i + patch_window])
+                    y20.append(targs[i + patch_window - 1])
 
         X = np.array(X, dtype=np.float32)
         y = np.array(y, dtype=np.float32)
+        X20 = np.array(X20, dtype=np.float32)
+        y20 = np.array(y20, dtype=np.float32)
 
         # 80% Train, 20% Validation 분할
         split_idx = int(len(X) * 0.8)
@@ -126,16 +133,23 @@ def load_and_preprocess_data():
         X_train, y_train = X[train_idx], y[train_idx]
         X_val, y_val = X[val_idx], y[val_idx]
 
-        print(f">>> [Data Ready] Total samples: {len(X)} (Train: {len(X_train)}, Val: {len(X_val)})")
-        return X_train, y_train, X_val, y_val, scaler
+        split20 = int(len(X20) * 0.8)
+        idx20 = np.random.RandomState(42).permutation(len(X20))
+        tr20, va20 = idx20[:split20], idx20[split20:]
+        X20_train, y20_train = X20[tr20], y20[tr20]
+        X20_val, y20_val = X20[va20], y20[va20]
+
+        print(f">>> [Data Ready] Total 5D samples: {len(X)} | Total 20D PatchTST samples: {len(X20)}")
+        return X_train, y_train, X_val, y_val, X20_train, y20_train, X20_val, y20_val, scaler
     finally:
         conn.close()
 
 def train():
-    X_train, y_train, X_val, y_val, scaler = load_and_preprocess_data()
-    if X_train is None or len(X_train) == 0: 
+    data = load_and_preprocess_data()
+    if data[0] is None or len(data[0]) == 0: 
         print(">>> [Error] No training sequences generated.")
         return
+    X_train, y_train, X_val, y_val, X20_train, y20_train, X20_val, y20_val, scaler = data
 
     input_size = 6
     torch.set_num_threads(2)
@@ -267,9 +281,44 @@ def train():
     print(f"LSTM Rank IC       : {ic_lstm:+.4f}")
     print(f"TCN Rank IC        : {ic_tcn:+.4f}")
     print(f"XGBoost Rank IC    : {ic_xgb:+.4f}")
-    print(f"Ensemble Rank IC   : {ic_ens:+.4f}")
+    print(f"3-Model Rank IC    : {ic_ens:+.4f}")
     print(f"Direction Accuracy : {dir_acc:.2f}%")
-    print(">>> [Complete] LTX Triad Deep Learning Models Successfully Rebuilt!")
+
+    # --- 5. PatchTST (20-Day Transformer) Training ---
+    if len(X20_train) > 100:
+        print(f"\n--- [4/4] Training PatchTST (20D Transformer, samples={len(X20_train)}) ---")
+        X20_tr_t = torch.FloatTensor(X20_train).to(device)
+        y20_tr_t = torch.FloatTensor(y20_train).view(-1, 1).to(device)
+        X20_va_t = torch.FloatTensor(X20_val).to(device)
+        y20_va_t = torch.FloatTensor(y20_val).view(-1, 1).to(device)
+        patch_epochs = 20 if len(X20_train) > 40000 else 60
+        patch_loader = torch.utils.data.DataLoader(
+            torch.utils.data.TensorDataset(X20_tr_t, y20_tr_t), batch_size=batch_size, shuffle=True
+        )
+        patch_model = StockPatchTST(input_size=input_size, seq_len=20, patch_len=5).to(device)
+        opt_patch = optim.Adam(patch_model.parameters(), lr=0.0015, weight_decay=1e-5)
+        for epoch in range(patch_epochs):
+            patch_model.train()
+            ep_loss = 0.0
+            for b_x, b_y in patch_loader:
+                opt_patch.zero_grad()
+                loss = criterion(patch_model(b_x), b_y)
+                loss.backward()
+                opt_patch.step()
+                ep_loss += loss.item() * len(b_x)
+            if (epoch + 1) % 10 == 0:
+                patch_model.eval()
+                with torch.no_grad():
+                    v_loss = criterion(patch_model(X20_va_t[:4096]), y20_va_t[:4096]).item()
+                print(f"PatchTST Epoch [{epoch+1}/{patch_epochs}] Train Loss: {ep_loss/len(X20_train):.4f} | Val Loss: {v_loss:.4f}")
+        torch.save(patch_model.state_dict(), "stock_patchtst_v1.pth")
+        patch_model.eval()
+        val_patch_pred = predict_batched(patch_model, X20_va_t)
+        ic_patch, _ = spearmanr(val_patch_pred, y20_val)
+        dir_patch = np.mean(np.sign(val_patch_pred) == np.sign(y20_val)) * 100
+        print(f"PatchTST Rank IC   : {ic_patch:+.4f} | Dir Acc: {dir_patch:.2f}%")
+        print(">>> [Success] PatchTST saved as 'stock_patchtst_v1.pth'")
+    print(">>> [Complete] 4-Model Ensemble Successfully Rebuilt!")
 
 if __name__ == "__main__":
     train()

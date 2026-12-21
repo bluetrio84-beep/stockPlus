@@ -36,7 +36,7 @@ class BlackBoxAnalyst:
     def load_config(self):
         try:
             with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                cursor.execute("SELECT ai_strategy_mode, weight_lstm, weight_tcn, weight_xgb FROM collector_config WHERE id = 1")
+                cursor.execute("SELECT ai_strategy_mode, weight_lstm, weight_tcn, weight_patchtst, weight_xgb FROM collector_config WHERE id = 1")
                 cfg = cursor.fetchone()
                 if cfg:
                     mode = cfg['ai_strategy_mode'] or 'BALANCED'
@@ -44,10 +44,12 @@ class BlackBoxAnalyst:
                     if mode == 'STABLE': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.7, 0.3
                     elif mode == 'NEUTRAL': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.5, 0.5
                     elif mode == 'AGGRESSIVE': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.4, 0.6
+                    elif mode == 'DEEP_AI': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.3, 0.7
                     else: self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.6, 0.4 # BALANCED 기본 황금비율
                     
                     if cfg['weight_lstm'] is not None: self.strategy_config['w_l'] = float(cfg['weight_lstm'])
                     if cfg['weight_tcn'] is not None: self.strategy_config['w_t'] = float(cfg['weight_tcn'])
+                    self.strategy_config['w_p'] = float(cfg['weight_patchtst']) if cfg.get('weight_patchtst') is not None else 0.35
                     if cfg['weight_xgb'] is not None: self.strategy_config['w_x'] = float(cfg['weight_xgb'])
             print(f">>> [BlackBox] Mode: {self.strategy_config['mode']} | Weights: Algo({int(self.strategy_config['w_algo']*100)}%) AI({int(self.strategy_config['w_ai']*100)}%) | L({int(self.strategy_config['w_l']*100)}%) T({int(self.strategy_config['w_t']*100)}%) X({int(self.strategy_config['w_x']*100)}%)")
         except Exception as e:
@@ -149,16 +151,17 @@ class BlackBoxAnalyst:
                 elif s_score >= 65: algo_boost += 4.0
                 data["quant"] = round(max(0.0, min(100.0, q_base + algo_boost)), 1)
 
-                # 8. AI 모델 점수 (L, T, X) - v60.0 순수 시계열 예측치 + 펀더멘털 실적 가점(f_boost)
+                # 8. AI 모델 점수 (L, T, P, X)
                 scores = self.ai.get_ensemble_score_details(clean_code, price, 0, vol)
                 data["lstm"] = round(max(0.0, min(100.0, float(scores["lstm"]) + f_boost)), 1)
                 data["tcn"] = round(max(0.0, min(100.0, float(scores["tcn"]) + f_boost)), 1)
+                data["patchtst"] = round(max(0.0, min(100.0, float(scores.get("patchtst", 50.0)) + f_boost)), 1)
                 data["xgb"] = round(max(0.0, min(100.0, float(scores["xgb"]) + f_boost)), 1)
 
                 # 9. 동적 가중치 가중합 산출
                 w_algo, w_ai = self.strategy_config["w_algo"], self.strategy_config["w_ai"]
-                w_l, w_t, w_x = self.strategy_config["w_l"], self.strategy_config["w_t"], self.strategy_config["w_x"]
-                e_score = (data["lstm"] * w_l) + (data["tcn"] * w_t) + (data["xgb"] * w_x)
+                w_l, w_t, w_p, w_x = self.strategy_config["w_l"], self.strategy_config["w_t"], self.strategy_config.get("w_p", 0.35), self.strategy_config["w_x"]
+                e_score = (data["lstm"] * w_l) + (data["tcn"] * w_t) + (data["patchtst"] * w_p) + (data["xgb"] * w_x)
                 final_score = (data["quant"] * w_algo) + (e_score * w_ai)
 
                 # 10. 52주 고점 기준 과열 필터링 (눌림목 구제)
@@ -188,11 +191,12 @@ class BlackBoxAnalyst:
                 data["total_score"] = round(max(0.0, min(100.0, final_score)), 1)
                 data["ai_probability"] = round((data["total_score"] * 0.7) + 15.0, 1)
 
-                # 5대 레이더 구성 (Q, L, T, X, S)
+                # 6대 레이더 구성 (Q, L, T, P, X, S)
                 data["radar"] = {
                     "quant": data["quant"],
                     "lstm": data["lstm"],
                     "tcn": data["tcn"],
+                    "patchtst": data["patchtst"],
                     "xgb": data["xgb"],
                     "smart": data["smart_money"]
                 }

@@ -356,17 +356,18 @@ class NextLeaderEngine(AIEngine):
             """
             df_raw = pd.read_sql(query, self.conn)
             if df_raw.empty: return 0
-            # 2. [v20.1] AI 전략 및 동적 가중치 로드 (코드 최적화)
+            # 2. [v20.1] AI 전략 및 동적 가중치 로드 (4각 앙상블)
             strategy_mode = 'BALANCED'
-            w_l, w_t, w_x = 0.2, 0.2, 0.6 # 기본 황금 비율
+            w_l, w_t, w_p, w_x = 0.20, 0.10, 0.35, 0.35
             try:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                    cursor.execute("SELECT ai_strategy_mode, weight_lstm, weight_tcn, weight_xgb FROM collector_config WHERE id = 1")
+                    cursor.execute("SELECT ai_strategy_mode, weight_lstm, weight_tcn, weight_patchtst, weight_xgb FROM collector_config WHERE id = 1")
                     cfg = cursor.fetchone()
                     if cfg:
                         strategy_mode = cfg['ai_strategy_mode'] or 'BALANCED'
                         if cfg['weight_lstm'] is not None: w_l = float(cfg['weight_lstm'])
                         if cfg['weight_tcn'] is not None: w_t = float(cfg['weight_tcn'])
+                        if cfg.get('weight_patchtst') is not None: w_p = float(cfg['weight_patchtst'])
                         if cfg['weight_xgb'] is not None: w_x = float(cfg['weight_xgb'])
             except Exception as e:
                 print(f">>> [Warning] Failed to load dynamic weights: {e}")
@@ -375,9 +376,10 @@ class NextLeaderEngine(AIEngine):
             if strategy_mode == 'STABLE': weight_algo, weight_ai, min_threshold = 0.7, 0.3, 80.0
             elif strategy_mode == 'NEUTRAL': weight_algo, weight_ai, min_threshold = 0.5, 0.5, 60.0
             elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, min_threshold = 0.4, 0.6, 55.0
+            elif strategy_mode == 'DEEP_AI': weight_algo, weight_ai, min_threshold = 0.3, 0.7, 55.0
             else: weight_algo, weight_ai, min_threshold = 0.6, 0.4, 65.0
 
-            print(f">>> [NextLeader] Mode: {strategy_mode} | Dynamic Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) X({int(w_x*100)}%)")
+            print(f">>> [NextLeader] Mode: {strategy_mode} | Dynamic Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%)")
 
             # 3. [복구] 사용자 피드백(Human 직관) 로드 (v19.0)
             feedback_map = {}
@@ -455,12 +457,13 @@ class NextLeaderEngine(AIEngine):
                 elif s_score >= 65: algo_boost += 4.0
                 algo_score = max(0, min(100, algo_score + algo_boost))
 
-                # AI 모델(L, T, X)은 순수 시계열 예측력 보존 + 펀더멘털 실적 가점(f_boost)만 연계
+                # AI 모델(L, T, P, X)은 순수 시계열 예측력 보존 + 펀더멘털 실적 가점(f_boost)만 연계
                 lstm_f = max(0, min(100, e_data['lstm'] + f_boost))
                 tcn_f = max(0, min(100, e_data['tcn'] + f_boost))
+                patch_f = max(0, min(100, e_data.get('patchtst', 50.0) + f_boost))
                 xgb_f = max(0, min(100, e_data['xgb'] + f_boost))
                 
-                e_score = (lstm_f * w_l) + (tcn_f * w_t) + (xgb_f * w_x)
+                e_score = (lstm_f * w_l) + (tcn_f * w_t) + (patch_f * w_p) + (xgb_f * w_x)
                 total_score = (algo_score * weight_algo) + (e_score * weight_ai)
                 # 최종 합산 및 직관 보너스 적용
                 total_score = max(0, min(100, total_score + intuition_bonus))
@@ -508,7 +511,7 @@ class NextLeaderEngine(AIEngine):
                         'code': code, 'name': curr['stock_name'],
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
-                        'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
+                        'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
                         'price_at': float(curr['price']), 'reason': final_reason,
                         'smart_score': s_score
                     })
@@ -526,12 +529,12 @@ class NextLeaderEngine(AIEngine):
                     is_top10 = 'Y' if idx < 10 else 'N' # [v28.9.17] TOP 10 종목 별도 표시
                     sql = """INSERT INTO ai_next_leaders 
                              (stock_code, stock_name, total_score, algo_score, 
-                              lstm_score, tcn_score, xgb_score, ensemble_score, 
+                              lstm_score, tcn_score, xgb_score, patchtst_score, ensemble_score, 
                               reason, price_at_recom, is_top10, smart_money_score, captured_at) 
-                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
+                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
                     cursor.execute(sql, (
                         item['code'], item['name'], item['total'], item['algo'], 
-                        item['lstm'], item['tcn'], item['xgb'], item['ensemble'], 
+                        item['lstm'], item['tcn'], item['xgb'], item['patchtst'], item['ensemble'], 
                         item['reason'], item['price_at'], is_top10, item['smart_score']
                     ))
             self.conn.commit()
@@ -557,6 +560,7 @@ class NextLeaderEngine(AIEngine):
                     SELECT 
                         COALESCE(ROUND(COUNT(CASE WHEN lstm_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN lstm_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as lstm_hr,
                         COALESCE(ROUND(COUNT(CASE WHEN tcn_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN tcn_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as tcn_hr,
+                        COALESCE(ROUND(COUNT(CASE WHEN patchtst_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN patchtst_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as patchtst_hr,
                         COALESCE(ROUND(COUNT(CASE WHEN xgb_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN xgb_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as xgb_hr
                     FROM ai_next_leaders
                     WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
@@ -568,39 +572,43 @@ class NextLeaderEngine(AIEngine):
                 hit_rates = {
                     'lstm': float(hr['lstm_hr']),
                     'tcn': float(hr['tcn_hr']),
+                    'patchtst': float(hr['patchtst_hr']),
                     'xgb': float(hr['xgb_hr'])
                 }
                 
-                # 2. 가중치 계산 (적중률 비례 분배, 최소 20% 보장)
+                # 2. 가중치 계산 (적중률 비례 분배, 최소 10% 보장)
                 total_hr = sum(hit_rates.values())
                 if total_hr > 0:
-                    new_l = max(20, round((hit_rates['lstm'] / total_hr) * 100))
-                    new_t = max(20, round((hit_rates['tcn'] / total_hr) * 100))
-                    new_x = 100 - new_l - new_t
+                    new_l = max(15, round((hit_rates['lstm'] / total_hr) * 100))
+                    new_t = max(10, round((hit_rates['tcn'] / total_hr) * 100))
+                    new_p = max(15, round((hit_rates['patchtst'] / total_hr) * 100))
+                    new_x = max(20, 100 - new_l - new_t - new_p)
                 else:
-                    new_l, new_t, new_x = 20, 20, 60 # 데이터 부족 시 기본 비율
+                    new_l, new_t, new_p, new_x = 25, 10, 25, 40
 
                 # [v23.1] 고도화된 가중치 최적화 사유 생성
                 best_model = max(hit_rates, key=hit_rates.get).upper()
-                hr_info = f"L({hit_rates['lstm']}%), T({hit_rates['tcn']}%), X({hit_rates['xgb']}%)"
+                hr_info = f"L({hit_rates['lstm']}%), T({hit_rates['tcn']}%), P({hit_rates['patchtst']}%), X({hit_rates['xgb']}%)"
                 
                 if best_model == 'LSTM':
                     analysis = "시계열 추세의 연속성이 뚜렷한 장세가 이어짐에 따라, 장기 기억 기반의 LSTM 모델이 탁월한 수익 궤적을 그려냈습니다. 안정적인 추세 추종을 위해 비중을 상향했습니다."
                 elif best_model == 'TCN':
                     analysis = "순간적인 거래량 폭발과 미세한 패턴 변동이 잦은 변동성 장세입니다. 파동 포착에 능한 TCN 모델의 민감도를 극대화하여 단기 슈팅 종목 발굴력을 보강했습니다."
+                elif best_model == 'PATCHTST':
+                    analysis = "20거래일 중기 파동과 추세 어텐션이 강하게 작용하는 장세입니다. PatchTST Transformer의 중기 패턴 판별력을 중심으로 비중을 최적화했습니다."
                 else:
                     analysis = "시장의 통계적 신뢰도가 중요한 변곡점입니다. 수만 개의 학습 데이터를 기반으로 냉철한 확률을 계산하는 XGBoost(Meta-Learner)의 의사결정 권한을 강화하여 판정의 무결성을 높였습니다."
 
-                tuning_reason = f"[{best_model} 강세 분석] {analysis} (최근 적중률: {hr_info} | 조정 비중: L:{new_l}% T:{new_t}% X:{new_x}%)"
+                tuning_reason = f"[{best_model} 강세 분석] {analysis} (최근 적중률: {hr_info} | 조정 비중: L:{new_l}% T:{new_t}% P:{new_p}% X:{new_x}%)"
                 
                 # 3. DB 업데이트 (한글 깨짐 방지 강제 적용)
                 with self.conn.cursor() as cursor:
                     cursor.execute("SET NAMES utf8mb4")
                     cursor.execute("""
                         UPDATE collector_config 
-                        SET weight_lstm = %s, weight_tcn = %s, weight_xgb = %s, tuning_reason = %s
+                        SET weight_lstm = %s, weight_tcn = %s, weight_patchtst = %s, weight_xgb = %s, tuning_reason = %s
                         WHERE id = 1
-                    """, (new_l / 100.0, new_t / 100.0, new_x / 100.0, tuning_reason))
+                    """, (new_l / 100.0, new_t / 100.0, new_p / 100.0, new_x / 100.0, tuning_reason))
                     
                     # 로그 기록
                     log_msg = f"[가중치최적화] {tuning_reason}"

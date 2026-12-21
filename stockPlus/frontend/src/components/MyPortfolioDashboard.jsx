@@ -14,6 +14,7 @@ const RADAR_KEYS = [
     { key: 'quant', label: 'QUANT (Q)', color: 'bg-amber-600', stroke: '#f59e0b', text: 'text-amber-600' },
     { key: 'lstm', label: 'LSTM (L)', color: 'bg-indigo-600', stroke: '#6366f1', text: 'text-indigo-600' },
     { key: 'tcn', label: 'TCN (T)', color: 'bg-rose-600', stroke: '#f43f5e', text: 'text-rose-600' },
+    { key: 'patchtst', label: 'PATCH (P)', color: 'bg-violet-600', stroke: '#8b5cf6', text: 'text-violet-500' },
     { key: 'xgb', label: 'XGB (X)', color: 'bg-emerald-600', stroke: '#10b981', text: 'text-emerald-600' },
     { key: 'smart', label: 'SMART (S)', color: 'bg-orange-600', stroke: '#f97316', text: 'text-orange-600' },
 ];

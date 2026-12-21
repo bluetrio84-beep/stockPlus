@@ -1,6 +1,22 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.16) - `next_leader_engine.py` 558만 건 풀스캔·N+1 쿼리 제거 (8배 속도 개선) ⚡ 🚀 💎
+## 🚀 최신 업데이트 현황 (v17.17) - `PatchTST` 20일 Transformer 4각 앙상블 구축 & `AI 주도형(DEEP_AI)` 전략 추가 🧠 ⚡ 💎
+
+### 1. 경량 `StockPatchTST` 모델 설계·학습·추론 통합 ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [train_model.py](file:///Projects/stockPlus/collector/train_model.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py))
+- 최근 20거래일을 5일 단위 4패치로 인코딩하는 2레이어 Transformer(`StockPatchTST`, `stock_patchtst_v1.pth`)를 추가하고 137,174개 20D 시퀀스 학습 완료.
+- **검증 성적**: **`PatchTST Rank IC +0.3931` / 방향성 적중률 `62.82%`** (Val Loss `3.5484`, 4개 모델 중 1위).
+- DB 스키마 확장(`ai_next_leaders.patchtst_score`, `collector_config.weight_patchtst`) 및 주말 자동 가중치 최적화(`optimize_weights`) 4각 연동.
+
+### 2. `AI 주도형 (DEEP_AI)` 전략 & 가중치 최적화 ([AdminDataCollection.jsx](file:///Projects/stockPlus/frontend/src/components/AdminDataCollection.jsx))
+- `Q(0.3) : AI(0.7)` 비중의 **`AI 주도형 (DEEP_AI)`** 전략 모드를 신설하고, AI 앙상블 내부 가중치를 **`LSTM 20% / TCN 10% / PatchTST 35% / XGBoost 35%`**로 적용.
+
+### 3. `AI REVIEW` 4열 원형 차트 & `My-Dashboard` `PATCH (P)` 반영 ([NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx), [MyPortfolioDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/MyPortfolioDashboard.jsx), [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml#L211-L233), [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py))
+- `NEXT LEADERS` `AI REVIEW` 탭에 `XGB` 다음 순서로 `PatchTST Engine` 차트 카드를 추가하고 4열 레이아웃에 맞춰 원형 차트 크기(`w-24 h-24 xl:w-28 xl:h-28`) 최적화 및 `Score Breakdown (Q / L / T / P / X / S)` 문구 반영.
+- `My-Dashboard` 레이더 차트·백엔드 매퍼(`PortfolioDashboardMapper.xml`, `PortfolioDashboardService.java`) 및 `blackbox_analyst.py`에 `PATCH (P)` + `DEEP_AI` 가중치 동기화 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.16) - `next_leader_engine.py` 558만 건 풀스캔·N+1 쿼리 제거 (8배 속도 개선) ⚡ 🚀 💎
 
 ### 1. 추론 파이프라인 대폭 경량화 ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py#L350-L475))
 - **풀스캔 제거**: `ROW_NUMBER()` 서브쿼리에 `WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)` 조건을 추가해 558만 건 전체 정렬 제거.

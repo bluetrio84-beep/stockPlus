@@ -438,7 +438,7 @@ def main():
                 # [v53.0] 일요일 20:30 ~ 20:35 주간 축적 데이터 기반 AI 3대 모델(LSTM, TCN, XGBoost) 전면 재학습 (Self-Evolution)
                 if now_weekday == 6 and now_hour == 20 and 30 <= now_min <= 35:
                     mega.log_to_db("INFO", "[지능진화] 주말 3대 AI 앙상블 모델 정기 딥러닝 재학습 시작 (train_model.py)")
-                    run_subtask(["python3", "train_model.py"], timeout_sec=900, label="AI모델재학습", mega=mega)
+                    run_subtask(["python3", "train_model.py"], timeout_sec=1800, label="AI모델재학습", mega=mega)
                     mega.log_to_db("INFO", "[지능진화] 주말 3대 AI 앙상블 모델 재학습 완료 및 가중치 파일 갱신 성공")
                     time.sleep(360) # 중복 실행 방지 (6분 휴식)
 

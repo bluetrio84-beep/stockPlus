@@ -56,6 +56,7 @@ public class PortfolioDashboardService {
                         if (radar != null) {
                             h.put("lstmScore", radar.get("lstm"));
                             h.put("tcnScore", radar.get("tcn"));
+                            h.put("patchtstScore", radar.get("patchtst"));
                             h.put("xgbScore", radar.get("xgb"));
                             h.put("smartMoneyScore", radar.get("smart"));
                             h.put("quantScore", radar.get("quant"));
