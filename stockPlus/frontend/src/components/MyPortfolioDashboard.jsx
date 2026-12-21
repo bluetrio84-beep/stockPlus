@@ -215,10 +215,16 @@ const MyPortfolioDashboard = () => {
                                             <Target size={18} className="text-indigo-600 transition-colors" /> {insight.stockName}
                                         </h5>
                                         <div className="flex flex-col items-end scale-100 leading-none transition-colors">
-                                            <span className="text-[11px] font-black font-mono text-indigo-600 transition-colors" title="향후 3거래일 단기 상승 모멘텀 기대 확률">3D PROB {insight.hitRate}%</span>
-                                            <div className="flex gap-0.5 mt-1 transition-colors">
-                                                {[1,2,3,4,5].map(s => <div key={s} className={`w-1 h-1 rounded-full transition-colors ${s <= (insight.hitRate/20) ? 'bg-indigo-600' : 'bg-slate-300'}`}></div>)}
-                                            </div>
+                                            <span className={classNames(
+                                                "text-[10px] font-black px-2 py-1 rounded-lg border transition-colors",
+                                                (insight.total_score || 0) >= 65
+                                                    ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
+                                                    : (insight.total_score || 0) >= 52
+                                                        ? "bg-indigo-500/15 text-indigo-400 border-indigo-500/30"
+                                                        : "bg-slate-500/15 text-slate-400 border-slate-500/30"
+                                            )}>
+                                                {insight.signalLabel || ((insight.total_score || 0) >= 65 ? '모멘텀 강세' : (insight.total_score || 0) >= 50 ? '중립·관망' : '약세·주의')}
+                                            </span>
                                         </div>
                                     </div>
                                     <div className="space-y-1.5 transition-colors">
@@ -238,14 +244,11 @@ const MyPortfolioDashboard = () => {
                                             );
                                         })}
                                     </div>
-                                    <p className="mt-2 text-[12px] text-slate-500 font-black leading-tight break-keep italic opacity-90 transition-colors">
-                                        "{insight.radar.interpretation}"
-                                    </p>
                                 </div>
                                 <div className="flex-1 flex flex-col gap-2 justify-center transition-colors">
                                     <div className="bg-indigo-600/10 p-3 rounded-lg border border-indigo-500/20 transition-colors">
-                                        <span className="text-[10px] text-indigo-600 font-black uppercase tracking-widest block mb-1 leading-none transition-colors">Prediction</span>
-                                        <p className="text-[var(--theme-text)] text-[13px] font-black leading-tight tracking-tight transition-colors">{insight.scenario}</p>
+                                        <span className="text-[10px] text-indigo-400 font-black uppercase tracking-widest block mb-1 leading-none transition-colors">AI Tactical Verdict</span>
+                                        <p className="text-[var(--theme-text)] text-[12px] font-bold leading-snug tracking-tight transition-colors">{insight.scenario}</p>
                                     </div>
                                     <div className="flex flex-wrap gap-1.5 justify-start transition-colors">
                                         <span className="px-2 py-0.5 text-[10px] font-black rounded border bg-indigo-500/20 text-indigo-600 border-indigo-500/30 leading-none h-6 flex items-center justify-center transition-colors">TOTAL {insight.total_score || 0}점</span>
@@ -373,7 +376,7 @@ const MyPortfolioDashboard = () => {
                             <button onClick={() => setIsModalOpen(false)} className="p-3 bg-[var(--theme-bg)] hover:bg-rose-600 text-slate-500 hover:text-white rounded-2xl transition-all shadow-lg active:scale-95 transition-colors"><X size={28} /></button>
                         </div>
                         <div className="flex-1 overflow-y-auto p-6 lg:p-10 space-y-10 custom-scrollbar text-[var(--theme-text)] transition-colors">
-                            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 transition-colors">
+                            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 transition-colors">
                                 {RADAR_KEYS.map(({ key, label, stroke }) => {
                                     const val = selectedInsight.radar?.[key] ?? 0;
                                     return (
@@ -393,7 +396,6 @@ const MyPortfolioDashboard = () => {
                             <div className="bg-indigo-600/10 border border-indigo-500/20 rounded-[2rem] p-8 space-y-4 transition-colors">
                                 <h3 className="font-black text-sm uppercase tracking-widest flex items-center gap-2 transition-colors"><Activity size={20} className="text-indigo-600" /> Tactical Scenario</h3>
                                 <p className="text-xl lg:text-2xl font-black leading-snug tracking-tight transition-colors">{selectedInsight.scenario}</p>
-                                <p className="text-slate-500 text-base lg:text-lg font-black leading-relaxed italic border-l-4 border-indigo-600 pl-6 py-2 mt-6 transition-colors">"{selectedInsight.radar.interpretation}"</p>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 transition-colors">
                                 <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 border border-amber-500/20 rounded-[2rem] p-6 space-y-4 transition-colors shadow-inner">

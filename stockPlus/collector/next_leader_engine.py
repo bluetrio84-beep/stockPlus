@@ -176,7 +176,7 @@ class NextLeaderEngine(AIEngine):
                     # B. 연속 순매수 가점
                     df_pgm = pd.DataFrame(pgm_rows)
                     df_pgm['date'] = pd.to_datetime(df_pgm['captured_at']).dt.date
-                    daily_pgm = df_pgm.groupby('date')['program_net_buy'].sum().reset_index()
+                    daily_pgm = df_pgm.sort_values('captured_at').groupby('date')['program_net_buy'].last().reset_index()
                     consecutive_days = 0
                     for val in daily_pgm.sort_values('date', ascending=False)['program_net_buy']:
                         if val > 0: consecutive_days += 1

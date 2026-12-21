@@ -285,17 +285,40 @@ class BlackBoxAnalyst:
                 sentiment, ns_score, news_list = self.scrape_realtime_news(name)
                 interpretation = self.generate_intelligent_narrative(data, name, industry, hist)
                 data['radar']['interpretation'] = interpretation
-                
-                prob_val = data['ai_probability']
+
+                tot = data['total_score']
+                p_sc = data['patchtst']
+                s_sc = data['smart_money']
+                rsi_val = float(data.get('rsi', 50))
+                f5d = int(data.get('multiWhale', {}).get('foreigner', {}).get('vol5d', 0) or 0)
+                i5d = int(data.get('multiWhale', {}).get('institution', {}).get('vol5d', 0) or 0)
+
+                if tot >= 70:
+                    signal_label = "강력 매수 우위"
+                elif tot >= 58:
+                    signal_label = "모멘텀 양호 · 보유"
+                elif tot >= 48:
+                    signal_label = "중립 · 관망"
+                else:
+                    signal_label = "약세 · 주의"
+
+                flow_msg = "외인·기관 동반 순매수 유입" if (f5d > 0 and i5d > 0) else ("외국인 중심 수급 유입" if f5d > 0 else ("기관 중심 수급 유입" if i5d > 0 else "외인·기관 순매도 우위"))
+                if tot >= 62:
+                    scenario_msg = f"20일 추세(PatchTST {p_sc}점)와 종합 점수({tot}점)가 강세권입니다. {flow_msg} 흐름 속에 보유·눌림목 대응이 유효합니다."
+                elif tot >= 50:
+                    scenario_msg = f"종합 {tot}점 중립 구간으로 {flow_msg} 상태입니다. RSI {rsi_val:.0f} 기준 추세 강화 여부(60점 돌파)를 확인하며 대응하세요."
+                else:
+                    scenario_msg = f"AI 종합({tot}점)이 50점 미만 약세 구간이며 {flow_msg}입니다. 수급 회복 확인 전까지 추격 매수는 자제하세요."
+
                 insight_obj = {
                     "stockCode": code, "stockName": name, "industry": industry,
-                    "total_score": data['total_score'], "ai_probability": prob_val,
-                    "radar": data['radar'], "reasoning": data['reason'] + [f"News: {sentiment}", f"상승신뢰도: {prob_val}%"],
-                    "hitRate": prob_val, "scenario": f"종합 분석 결과, 향후 3거래일 내 단기 상승 모멘텀 확률 {prob_val}%로 산출됨.",
+                    "total_score": tot, "signalLabel": signal_label,
+                    "radar": data['radar'], "reasoning": data['reason'] + [f"뉴스: {sentiment}"],
+                    "hitRate": tot, "scenario": scenario_msg,
                     "deep": { "news": news_list[:6], "supply": data['supply'], "whale": data['whale'], "sector": data['sector'], "multiWhale": data['multiWhale'], "earnings": data['earnings'] }
                 }
                 user_insights[uid].append(insight_obj)
-                print(f" - [Analyzed] {name} ({code}) => Total: {data['total_score']} | Radar: Q({data['radar']['quant']}) L({data['radar']['lstm']}) T({data['radar']['tcn']}) X({data['radar']['xgb']}) S({data['radar']['smart']})")
+                print(f" - [Analyzed] {name} ({code}) => Total: {data['total_score']} [{signal_label}] | Radar: Q({data['radar']['quant']}) L({data['radar']['lstm']}) T({data['radar']['tcn']}) P({data['radar']['patchtst']}) X({data['radar']['xgb']}) S({data['radar']['smart']})")
                 
             with self.conn.cursor() as cursor:
                 for uid, insights in user_insights.items():

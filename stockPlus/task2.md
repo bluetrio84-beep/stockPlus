@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.17) - `PatchTST` 20일 Transformer 4각 앙상블 구축 & `AI 주도형(DEEP_AI)` 전략 추가 🧠 ⚡ 💎
+## 🚀 최신 업데이트 현황 (v17.18) - `My-Dashboard` 동적 `AI Tactical Verdict` 개편 & 스마트머니 일별 프로그램 수급 정밀화 💎 ⚡
+
+### 1. `My-Dashboard` 카드·모달 개편 ([MyPortfolioDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/MyPortfolioDashboard.jsx), [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py))
+- 의미가 불명확하던 `3D PROB`(`total*0.7+15`)과 `상승신뢰도` 태그, 중복 장문 서사(`interpretation`)를 카드·모달에서 제거.
+- `PatchTST(20일)` · `AI 종합 점수` · `외인/기관 5일 수급` · `RSI`를 조합한 실시간 **`AI Tactical Verdict`** 및 상태 배지(`강력 매수 우위` / `모멘텀 양호 · 보유` / `중립 · 관망` / `약세 · 주의`) 적용.
+- 상세 모달 레이더 카드를 6열(`Q / L / T / P / X / S`)로 정비하고 `blackbox_analyst.py` 즉시 동기화 완료.
+
+### 2. 스마트머니 연속 순매수 계산 정밀화 ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py#L177-L180))
+- 장중 누적치인 `program_net_buy`를 일별로 `.sum()`하던 부분을 `sort_values('captured_at').groupby('date')['program_net_buy'].last()`로 수정해 일별 최종 마감 수급 기준으로 정확히 판정하도록 개선.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.17) - `PatchTST` 20일 Transformer 4각 앙상블 구축 & `AI 주도형(DEEP_AI)` 전략 추가 🧠 ⚡ 💎
 
 ### 1. 경량 `StockPatchTST` 모델 설계·학습·추론 통합 ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [train_model.py](file:///Projects/stockPlus/collector/train_model.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py))
 - 최근 20거래일을 5일 단위 4패치로 인코딩하는 2레이어 Transformer(`StockPatchTST`, `stock_patchtst_v1.pth`)를 추가하고 137,174개 20D 시퀀스 학습 완료.
