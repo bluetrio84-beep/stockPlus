@@ -128,7 +128,9 @@
     <select id="findTopAiLeadersForKis" resultType="map">
         SELECT nl.stock_code as stockCode, nl.stock_name as stockName,
                nl.total_score as totalScore, nl.price_at_recom as priceAtRecom,
-               nl.smart_money_score as smartMoneyScore
+               nl.smart_money_score as smartMoneyScore,
+               nl.lstm_score as lstmScore, nl.tcn_score as tcnScore,
+               nl.patchtst_score as patchtstScore, nl.xgb_score as xgbScore
         FROM ai_next_leaders nl
         INNER JOIN (
             SELECT MAX(DATE(captured_at)) as latest_date FROM ai_next_leaders

@@ -159,11 +159,11 @@ export async function runKisVtsAutoTradeNow() {
     return await safeFetch('api/paper-trading/kis/run', { method: 'POST' });
 }
 
-export async function setKisVtsTradeStyle(style) {
-    return await safeFetch('api/paper-trading/kis/style', {
+export async function setKisVtsStockStyle(stockCode, style) {
+    return await safeFetch('api/paper-trading/kis/stock-style', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ style })
+        body: JSON.stringify({ stockCode, style })
     });
 }
 

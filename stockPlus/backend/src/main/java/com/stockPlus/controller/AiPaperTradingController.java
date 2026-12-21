@@ -67,9 +67,10 @@ public class AiPaperTradingController {
         return kisVtsTradeService.runAutoTradeCycle(true);
     }
 
-    @PostMapping("/kis/style")
-    public Map<String, Object> changeKisTradeStyle(@RequestBody Map<String, Object> payload) {
+    @PostMapping("/kis/stock-style")
+    public Map<String, Object> changeKisStockStyle(@RequestBody Map<String, Object> payload) {
+        String stockCode = payload.get("stockCode") != null ? String.valueOf(payload.get("stockCode")) : "";
         String style = payload.get("style") != null ? String.valueOf(payload.get("style")) : "SWING";
-        return kisVtsTradeService.setTradeStyle(style);
+        return kisVtsTradeService.setStockStyle(stockCode, style);
     }
 }

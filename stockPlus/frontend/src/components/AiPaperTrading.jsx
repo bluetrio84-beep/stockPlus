@@ -14,7 +14,7 @@ import {
     placeKisVtsOrder,
     toggleKisVtsAutoTrade,
     runKisVtsAutoTradeNow,
-    setKisVtsTradeStyle
+    setKisVtsStockStyle
 } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -53,11 +53,11 @@ const AiPaperTrading = () => {
     const [kisAutoMsg, setKisAutoMsg] = useState('');
     const [kisStyleSaving, setKisStyleSaving] = useState(false);
 
-    const handleChangeKisStyle = async (style) => {
-        if (kisStyleSaving || kisData?.tradeStyle === style) return;
+    const handleChangeKisStockStyle = async (stockCode, style) => {
+        if (kisStyleSaving) return;
         setKisStyleSaving(true);
         try {
-            const res = await setKisVtsTradeStyle(style);
+            const res = await setKisVtsStockStyle(stockCode, style);
             if (res) setKisData(res);
         } finally {
             setKisStyleSaving(false);
@@ -338,7 +338,7 @@ const AiPaperTrading = () => {
                                 <div className="space-y-1 flex-1">
                                     <div className="flex items-center gap-2">
                                         <span className="text-xs font-bold">
-                                            KIS AI 자동매매 (한도 2,000만원 / 종목당 {fmtWon(kisData?.maxPerOrderLimit || 5000000)})
+                                            KIS AI 자동매매 (한도 2,000만원 / 종목별 AI 전략 자동 배정)
                                         </span>
                                         <span className={classNames(
                                             'px-2 py-0.5 rounded-full text-[10px] font-bold border',
@@ -350,7 +350,7 @@ const AiPaperTrading = () => {
                                         </span>
                                     </div>
                                     <div className="text-[11px] text-slate-400">
-                                        30분 AI 매수·추세청산 + 1분 실시간 손절(-3%)·익절(+{Number(kisData?.takeProfitPct || 7).toFixed(1)}%) · 현재 매입금{' '}
+                                        30분 AI 매수(단타/스윙/중기/장기 자동 배정) + 1분 손절(-3%)·익절·상한가(+25%↑, 장기 제외) · 현재 매입금{' '}
                                         <span className="text-[var(--theme-text)] font-bold">
                                             {fmtWon(kisData?.summary?.purchaseTotal)}
                                         </span>{' '}
@@ -393,35 +393,6 @@ const AiPaperTrading = () => {
                                         {kisAiRunning ? 'AI 매매 실행 중...' : '지금 KIS AI 매매 실행'}
                                     </button>
                                 </div>
-                            </div>
-
-                            {/* 단타 / 스윙 / 중기 전략 모드 선택 */}
-                            <div className="pt-2.5 border-t border-[var(--theme-border)]/60 flex flex-wrap items-center gap-2">
-                                <span className="text-[11px] font-semibold text-slate-400 mr-1">매매 전략:</span>
-                                {[
-                                    { key: 'SCALP', label: '⚡ 단타', desc: '종목당 400만 · 익절 +3.5% · 손절 -3%' },
-                                    { key: 'SWING', label: '🌊 스윙', desc: '종목당 500만 · 익절 +7.0% · 손절 -3%' },
-                                    { key: 'MID', label: '🏔️ 중기', desc: '종목당 650만 · 익절 +15.0% · 손절 -3%' },
-                                    { key: 'LONG', label: '🦅 장기', desc: '종목당 700만 · 익절 +66.0% · 손절 -3%' }
-                                ].map((m) => {
-                                    const active = (kisData?.tradeStyle || 'SWING') === m.key;
-                                    return (
-                                        <button
-                                            key={m.key}
-                                            onClick={() => handleChangeKisStyle(m.key)}
-                                            disabled={kisStyleSaving}
-                                            title={m.desc}
-                                            className={classNames(
-                                                'px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all',
-                                                active
-                                                    ? 'bg-indigo-600 text-white border-indigo-400 shadow-sm'
-                                                    : 'bg-[var(--theme-bg)]/70 text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
-                                            )}
-                                        >
-                                            {m.label} <span className="opacity-75 font-normal hidden sm:inline">({m.desc})</span>
-                                        </button>
-                                    );
-                                })}
                             </div>
                         </div>
 
@@ -593,13 +564,14 @@ const AiPaperTrading = () => {
                                             <th className="text-right px-3 py-2.5 font-semibold">현재가</th>
                                             <th className="text-right px-3 py-2.5 font-semibold">평가금액</th>
                                             <th className="text-right px-4 py-2.5 font-semibold">평가손익(수익률)</th>
+                                            <th className="text-center px-3 py-2.5 font-semibold">전략(익절목표)</th>
                                             <th className="text-right px-4 py-2.5 font-semibold">주문</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-[var(--theme-border)]">
                                         {(kisData?.holdings || []).length === 0 ? (
                                             <tr>
-                                                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                                                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                                                     보유 중인 KIS 모의투자 종목이 없습니다. 위 주문 테스트로 매수해 보세요.
                                                 </td>
                                             </tr>
@@ -624,6 +596,19 @@ const AiPaperTrading = () => {
                                                         <td className="px-3 py-2.5 text-right tabular-nums">{fmtWon(h.evalAmount)}</td>
                                                         <td className={classNames('px-4 py-2.5 text-right tabular-nums font-bold', up ? 'text-emerald-400' : 'text-rose-400')}>
                                                             {up ? '+' : ''}{fmtWon(h.pnl)} ({up ? '+' : ''}{Number(h.returnRate).toFixed(2)}%)
+                                                        </td>
+                                                        <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                                                            <select
+                                                                value={h.tradeStyle || 'SWING'}
+                                                                onChange={(e) => handleChangeKisStockStyle(h.stockCode, e.target.value)}
+                                                                disabled={kisStyleSaving}
+                                                                className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px] font-bold outline-none focus:border-indigo-500"
+                                                            >
+                                                                <option value="SCALP">⚡ 단타 (+3.5%)</option>
+                                                                <option value="SWING">🌊 스윙 (+7%)</option>
+                                                                <option value="MID">🏔️ 중기 (+15%)</option>
+                                                                <option value="LONG">🦅 장기 (+66%)</option>
+                                                            </select>
                                                         </td>
                                                         <td className="px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                                                             <div className="inline-flex items-center justify-end gap-1.5">

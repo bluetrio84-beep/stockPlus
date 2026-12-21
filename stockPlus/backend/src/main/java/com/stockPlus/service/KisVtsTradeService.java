@@ -18,6 +18,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
@@ -32,7 +33,7 @@ public class KisVtsTradeService {
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicBoolean autoTradeEnabled = new AtomicBoolean(false);
-    private volatile String tradeStyle = "SWING"; // SCALP(단타) | SWING(스윙) | MID(중기) | LONG(장기)
+    private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
     private volatile String lastAutoAction = "";
 
     @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
@@ -69,18 +70,40 @@ public class KisVtsTradeService {
         return getDashboard();
     }
 
-    public Map<String, Object> setTradeStyle(String style) {
-        String s = style == null ? "SWING" : style.trim().toUpperCase();
-        if (!"SCALP".equals(s) && !"SWING".equals(s) && !"MID".equals(s) && !"LONG".equals(s)) {
-            s = "SWING";
+    public Map<String, Object> setStockStyle(String stockCode, String style) {
+        String code = stockCode == null ? "" : stockCode.trim();
+        String s = normalizeStyle(style);
+        if (!code.isEmpty()) {
+            stockStyles.put(code, s);
+            log.info(">>> [KIS VTS] Stock {} style changed to: {}", code, s);
         }
-        this.tradeStyle = s;
-        log.info(">>> [KIS VTS] Trade style changed to: {}", s);
         return getDashboard();
     }
 
-    private long getMaxPerOrderWon() {
-        return switch (tradeStyle) {
+    private String normalizeStyle(String style) {
+        String s = style == null ? "SWING" : style.trim().toUpperCase();
+        if (!"SCALP".equals(s) && !"SWING".equals(s) && !"MID".equals(s) && !"LONG".equals(s)) {
+            return "SWING";
+        }
+        return s;
+    }
+
+    private String getStyleForStock(String stockCode) {
+        return stockStyles.getOrDefault(stockCode, "SWING");
+    }
+
+    private String determineAiStyleForCandidate(Map<String, Object> cand) {
+        double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
+        double pScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 50)));
+        double sScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
+        if (score >= 66.0 && pScore >= 60.0 && sScore >= 50.0) return "LONG";
+        if (pScore >= 62.0 || score >= 65.0) return "MID";
+        if (score >= 62.0) return "SWING";
+        return "SCALP";
+    }
+
+    private long getMaxPerOrderWon(String style) {
+        return switch (normalizeStyle(style)) {
             case "SCALP" -> 4_000_000L;
             case "MID" -> 6_500_000L;
             case "LONG" -> 7_000_000L;
@@ -88,8 +111,8 @@ public class KisVtsTradeService {
         };
     }
 
-    private double getTakeProfitPct() {
-        return switch (tradeStyle) {
+    private double getTakeProfitPct(String style) {
+        return switch (normalizeStyle(style)) {
             case "SCALP" -> 3.5;
             case "MID" -> 15.0;
             case "LONG" -> 66.0;
@@ -97,21 +120,12 @@ public class KisVtsTradeService {
         };
     }
 
-    private double getSellScoreThreshold() {
-        return switch (tradeStyle) {
+    private double getSellScoreThreshold(String style) {
+        return switch (normalizeStyle(style)) {
             case "SCALP" -> 55.0;
             case "MID" -> 45.0;
             case "LONG" -> 40.0;
             default -> 50.0;
-        };
-    }
-
-    private double getBuyScoreThreshold() {
-        return switch (tradeStyle) {
-            case "SCALP" -> 60.0;
-            case "MID" -> 64.0;
-            case "LONG" -> 66.0;
-            default -> 62.0;
         };
     }
 
@@ -188,11 +202,8 @@ public class KisVtsTradeService {
         result.put("configured", isConfigured());
         result.put("accountNo", isConfigured() ? (cano + "-" + acntPrdtCd) : "");
         result.put("autoTradeEnabled", autoTradeEnabled.get());
-        result.put("tradeStyle", tradeStyle);
         result.put("stopLossPct", AUTO_STOP_LOSS_PCT);
-        result.put("takeProfitPct", getTakeProfitPct());
         result.put("maxExposureLimit", MAX_TOTAL_EXPOSURE_WON);
-        result.put("maxPerOrderLimit", getMaxPerOrderWon());
         result.put("marketOpen", isMarketOpenNow());
         result.put("lastAutoAction", lastAutoAction);
         if (!isConfigured()) {
@@ -242,8 +253,12 @@ public class KisVtsTradeService {
                     int qty = (int) parseDouble(item.path("hldg_qty").asText("0"));
                     if (qty <= 0) continue;
                     Map<String, Object> h = new HashMap<>();
-                    h.put("stockCode", item.path("pdno").asText(""));
+                    String code = item.path("pdno").asText("");
+                    String style = getStyleForStock(code);
+                    h.put("stockCode", code);
                     h.put("stockName", item.path("prdt_name").asText(""));
+                    h.put("tradeStyle", style);
+                    h.put("takeProfitPct", getTakeProfitPct(style));
                     h.put("quantity", qty);
                     h.put("orderableQty", (int) parseDouble(item.path("ord_psbl_qty").asText("0")));
                     h.put("avgPrice", parseDouble(item.path("pchs_avg_pric").asText("0")));
@@ -408,10 +423,12 @@ public class KisVtsTradeService {
         List<String> actions = new ArrayList<>();
         Set<String> heldCodes = new HashSet<>();
 
-        // 1. 보유 종목 익절/손절/약세전환 매도 체크
+        // 1. 보유 종목별 익절/손절/추세전환 매도 체크
         for (Map<String, Object> h : holdings) {
             String code = String.valueOf(h.get("stockCode"));
             String name = String.valueOf(h.get("stockName"));
+            String style = getStyleForStock(code);
+            double tpPct = getTakeProfitPct(style);
             int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
             double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
             double evalAmt = parseDouble(String.valueOf(h.getOrDefault("evalAmount", 0)));
@@ -420,25 +437,23 @@ public class KisVtsTradeService {
             if (ordQty <= 0) continue;
 
             boolean stopLoss = ret <= AUTO_STOP_LOSS_PCT;
-            boolean limitUpTake = !"LONG".equals(tradeStyle) && ret >= 25.0;
-            boolean takeProfit = ret >= getTakeProfitPct() || limitUpTake;
-            boolean scoreDrop = leaderScores.containsKey(code) && leaderScores.get(code) < getSellScoreThreshold();
+            boolean limitUpTake = !"LONG".equals(style) && ret >= 25.0;
+            boolean takeProfit = ret >= tpPct || limitUpTake;
+            boolean scoreDrop = leaderScores.containsKey(code) && leaderScores.get(code) < getSellScoreThreshold(style);
 
             if (stopLoss || takeProfit || scoreDrop) {
                 Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
-                    String tag = stopLoss ? "손절(-3%)" : (limitUpTake ? "상한가권익절(+25%↑)" : (takeProfit ? String.format("익절(%+.1f%%)", getTakeProfitPct()) : "추세이탈"));
-                    actions.add(String.format("[%s] %s %d주 (수익률 %+.2f%%)", tag, name, ordQty, ret));
+                    String tag = stopLoss ? "손절(-3%)" : (limitUpTake ? "상한가권익절(+25%↑)" : (takeProfit ? String.format("익절(%+.1f%%)", tpPct) : "추세이탈"));
+                    actions.add(String.format("[%s/%s] %s %d주 (수익률 %+.2f%%)", style, tag, name, ordQty, ret));
                     purchaseTotal = Math.max(0L, purchaseTotal - Math.round(evalAmt));
                     cashBalance += Math.round(evalAmt);
                 }
             }
         }
 
-        // 2. 최대 매수 한도(2,000만원) 내 AI 상위 종목 신규 매수
+        // 2. 최대 매수 한도(2,000만원) 내 AI 상위 종목 신규 매수 (AI가 종목별 전략 자동 배정)
         long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
-        long maxPerOrder = getMaxPerOrderWon();
-        double minBuyScore = getBuyScoreThreshold();
         int buyCount = 0;
         for (Map<String, Object> cand : leaders) {
             if (remainingLimit < 100_000L || cashBalance < 100_000L || buyCount >= 2) break;
@@ -447,20 +462,22 @@ public class KisVtsTradeService {
             double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
             double refPrice = parseDouble(String.valueOf(cand.getOrDefault("priceAtRecom", 0)));
 
-            if (heldCodes.contains(code) || score < minBuyScore || refPrice <= 0) continue;
+            if (heldCodes.contains(code) || score < 60.0 || refPrice <= 0) continue;
 
-            long budget = Math.min(maxPerOrder, Math.min(remainingLimit, cashBalance));
+            String assignedStyle = determineAiStyleForCandidate(cand);
+            long budget = Math.min(getMaxPerOrderWon(assignedStyle), Math.min(remainingLimit, cashBalance));
             int qty = (int) Math.floor(budget / refPrice);
             if (qty <= 0) continue;
 
             Map<String, Object> ordRes = placeOrder(code, "BUY", qty, 0L, "01");
             if (Boolean.TRUE.equals(ordRes.get("success"))) {
+                stockStyles.put(code, assignedStyle);
                 long estAmt = Math.round(qty * refPrice);
                 remainingLimit = Math.max(0L, remainingLimit - estAmt);
                 cashBalance = Math.max(0L, cashBalance - estAmt);
                 heldCodes.add(code);
                 buyCount++;
-                actions.add(String.format("[AI매수] %s %d주 (점수 %.1f)", name, qty, score));
+                actions.add(String.format("[AI매수·%s] %s %d주 (점수 %.1f)", assignedStyle, name, qty, score));
             }
         }
 
@@ -475,7 +492,7 @@ public class KisVtsTradeService {
     }
 
     /**
-     * 1분 실시간 KIS 보유종목 손절(-3%) & 목표 익절(모드별 + 상한가권 급등) 감시
+     * 1분 실시간 KIS 보유종목별 손절(-3%) & 목표 익절(종목별 전략 + 상한가권 급등, LONG 제외) 감시
      */
     public void monitorKisStopLoss() {
         if (!isConfigured() || !autoTradeEnabled.get() || !isMarketOpenNow()) return;
@@ -483,24 +500,25 @@ public class KisVtsTradeService {
             Map<String, Object> dash = getDashboard();
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", Collections.emptyList());
-            double tpPct = getTakeProfitPct();
             for (Map<String, Object> h : holdings) {
                 String code = String.valueOf(h.get("stockCode"));
                 String name = String.valueOf(h.get("stockName"));
+                String style = getStyleForStock(code);
+                double tpPct = getTakeProfitPct(style);
                 int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
                 double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
                 if (ordQty <= 0) continue;
 
                 boolean isStop = ret <= AUTO_STOP_LOSS_PCT;
-                boolean isLimitUpTake = !"LONG".equals(tradeStyle) && ret >= 25.0;
+                boolean isLimitUpTake = !"LONG".equals(style) && ret >= 25.0;
                 boolean isTake = ret >= tpPct || isLimitUpTake;
                 if (isStop || isTake) {
                     Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
                         String tag = isStop ? "1분 자동손절(-3%)" : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct));
-                        lastAutoAction = String.format("%s · [%s] %s %d주 (%.2f%%)",
+                        lastAutoAction = String.format("%s · [%s/%s] %s %d주 (%.2f%%)",
                                 LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
-                                tag, name, ordQty, ret);
+                                style, tag, name, ordQty, ret);
                     }
                 }
             }

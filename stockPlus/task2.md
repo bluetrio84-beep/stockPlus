@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.21) - KIS 모의투자 실계좌(`50229315-01`) 연동 & AI 자율매매(단타·스윙·중기 / -3% 손절) 구축 🏦 ⚡
+## 🚀 최신 업데이트 현황 (v17.22) - KIS 모의투자 종목별 AI 자동 전략 배정 & 개별 전략 드롭다운 🎯 ⚡
+
+### 1. AI 종목별 전략 자동 배정 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml))
+- 상단 전역 전략 버튼을 제거하고, AI가 매수 시 종목별 종합점수·`PatchTST`·스마트머니에 따라 `SCALP(단타 +3.5%)` / `SWING(스윙 +7%)` / `MID(중기 +15%)` / `LONG(장기 +66%)`를 자동 배정하도록 고도화.
+- 1분 실시간 감시 및 30분 주기 매도 모두 **보유 종목별 개별 전략** 기준으로 익절/손절(`-3%`)/상한가권(`+25%↑`, `LONG` 제외)을 독립 판정.
+
+### 2. 보유종목별 전략 변경 드롭다운 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java))
+- `KIS 모의계좌 보유 종목` 테이블에 `전략(익절목표)` 드롭다운을 추가해 사용자가 특정 종목만 `⚡ 단타 / 🌊 스윙 / 🏔️ 중기 / 🦅 장기`로 즉시 전환 가능 (`POST /api/paper-trading/kis/stock-style`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.21) - KIS 모의투자 실계좌(`50229315-01`) 연동 & AI 자율매매(단타·스윙·중기 / -3% 손절) 구축 🏦 ⚡
 
 ### 1. KIS 모의투자 전용 주문·잔고 서비스 구축 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [application.yml](file:///Projects/stockPlus/backend/src/main/resources/application.yml#L51-L60))
 - KIS 모의투자 서버(`https://openapivts.koreainvestment.com:29443`) 전용 OAuth 토큰 캐싱(23h), `hashkey` 발급, 잔고(`VTTC8434R`)·당일 체결(`VTTC8001R`)·현금 매수(`VTTC0802U`)·매도(`VTTC0801U`) 연동.
