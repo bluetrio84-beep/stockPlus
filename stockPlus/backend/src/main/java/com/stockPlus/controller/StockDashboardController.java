@@ -260,6 +260,14 @@ public class StockDashboardController {
     }
 
     /**
+     * 네이버 부동산 오늘의 주요뉴스 목록을 조회합니다.
+     */
+    @GetMapping("/naver-realestate-news")
+    public List<Map<String, Object>> getNaverRealEstateNews(@RequestParam(defaultValue = "8") int limit) {
+        return dashboardService.getNaverRealEstateNews(limit);
+    }
+
+    /**
      * AI 시장 분석 리포트를 즉시 수동 갱신합니다. (Gemini 3.5 Flash 호출)
      */
     @PostMapping("/market-insight/refresh")

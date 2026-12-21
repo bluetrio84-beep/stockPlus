@@ -25,7 +25,7 @@ const MarketHomeMobile = ({ logic }) => {
     const {
         navigate, prices, selectedSymbol, setSelectedSymbol,
         chartData, chartType, setChartType, isChartLoading,
-        insight, news, realEstateSummary, realEstateTop,
+        insight, news, realEstateNews, newsTab, setNewsTab, realEstateSummary, realEstateTop,
         isRefreshing, handleManualRefresh
     } = logic;
 
@@ -242,19 +242,38 @@ const MarketHomeMobile = ({ logic }) => {
                 </div>
             )}
 
-            {/* Naver Finance Main News */}
+            {/* Naver Finance & Real Estate Main News (Tab Switch) */}
             <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4">
-                <div className="flex items-center justify-between mb-2.5">
-                    <div className="text-xs font-black text-[var(--theme-text)] flex items-center gap-1.5">
-                        <Newspaper size={14} className="text-emerald-400" />
-                        오늘의 증시 주요뉴스
-                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                            네이버 증권
-                        </span>
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <div className="text-xs font-black text-[var(--theme-text)] flex items-center gap-1.5 min-w-0">
+                        <Newspaper size={14} className="text-emerald-400 shrink-0" />
+                        <span className="truncate">증시·부동산 주요뉴스</span>
+                    </div>
+                    <div className="inline-flex rounded-lg bg-[var(--theme-bg)] p-0.5 border border-[var(--theme-border)] shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => setNewsTab('stock')}
+                            className={classNames(
+                                'px-2 py-0.5 rounded-md text-[10px] font-black transition-all',
+                                newsTab === 'stock' ? 'bg-emerald-500 text-white' : 'text-slate-400'
+                            )}
+                        >
+                            증시 {news.length}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setNewsTab('realestate')}
+                            className={classNames(
+                                'px-2 py-0.5 rounded-md text-[10px] font-black transition-all',
+                                newsTab === 'realestate' ? 'bg-indigo-500 text-white' : 'text-slate-400'
+                            )}
+                        >
+                            부동산 {realEstateNews.length}
+                        </button>
                     </div>
                 </div>
                 <div className="space-y-2">
-                    {news.slice(0, 6).map((item, idx) => (
+                    {(newsTab === 'stock' ? news : realEstateNews).slice(0, 8).map((item, idx) => (
                         <a
                             key={item.link || idx}
                             href={item.link || '#'}

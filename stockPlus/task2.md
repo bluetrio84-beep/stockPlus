@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.25) - 화이트(`pure-white`) 테마 가독성 전면 개선 🎨 ✨
+## 🚀 최신 업데이트 현황 (v17.26) - 시황 홈 `증시·부동산 주요뉴스` 탭 전환형(8+8=16건) 연동 📰 🏢
+
+### 1. 네이버 부동산 주요뉴스 API 연동 (Gemini 미사용 · 5분 캐시) ([NaverService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NaverService.java#L196-L256), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L261-L266))
+- 네이버 뉴스 검색 공식 API(`openapi.naver.com/v1/search/news.json`, `sort=date`)로 최신 부동산 뉴스 8건을 5분 캐시와 함께 조회(`/api/dashboard/naver-realestate-news`).
+- Gemini API를 전혀 호출하지 않아 AI 토큰/비용 소모 없이 5분 주기로 자동 최신화.
+
+### 2. 시황 홈(`MarketHome`) 탭 전환형 뉴스 UI ([useMarketHome.js](file:///Projects/stockPlus/frontend/src/components/useMarketHome.js), [MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx#L365-L433), [MarketHome_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Mobile.jsx#L245-L311))
+- 카드 제목을 **오늘의 증시·부동산 주요뉴스**로 변경하고 `[증시 8] [부동산 8]` 탭 전환 UI 구현 (총 16건).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.25) - 화이트(`pure-white`) 테마 가독성 전면 개선 🎨 ✨
 
 ### 1. 화이트 테마 전역 회색 폰트 보정 ([index.css](file:///Projects/stockPlus/frontend/src/index.css#L62-L95))
 - `[data-theme='pure-white']`일 때 흐린 회색 유틸리티 클래스(`.text-slate-200` ~ `.text-slate-600`)가 진한 슬레이트(`#1e293b`, `#334155`, `#475569`)로 자동 전환되도록 보정 (다크 히어로 배너 `.insight-hero-dark` 내부 제외).

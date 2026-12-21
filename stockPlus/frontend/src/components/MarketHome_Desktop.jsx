@@ -65,7 +65,8 @@ const MarketHomeDesktop = ({ logic }) => {
     const {
         navigate, prices, selectedSymbol, setSelectedSymbol,
         chartData, chartType, setChartType, isChartLoading,
-        insight, news, realEstateSummary, realEstateTop, topLeaders,
+        insight, news, realEstateNews, newsTab, setNewsTab,
+        realEstateSummary, realEstateTop, topLeaders,
         lastUpdated, isRefreshing, handleManualRefresh,
         isRefreshingInsight, handleRefreshInsight
     } = logic;
@@ -362,20 +363,42 @@ const MarketHomeDesktop = ({ logic }) => {
                         </div>
                     </div>
 
-                    {/* Naver Finance Main News */}
+                    {/* Naver Finance & Real Estate Main News (Tab Switch) */}
                     <div className="bg-[var(--theme-header)]/95 border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg">
-                        <div className="flex items-center justify-between mb-3">
-                            <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2">
-                                <Newspaper size={16} className="text-emerald-400" />
-                                오늘의 증시 주요뉴스
-                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                                    네이버 증권
-                                </span>
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                            <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2 min-w-0">
+                                <Newspaper size={16} className="text-emerald-400 shrink-0" />
+                                <span className="truncate">오늘의 증시·부동산 주요뉴스</span>
                             </h3>
-                            <span className="text-[11px] text-slate-400 tabular-nums">{news.length}건</span>
+                            <div className="inline-flex rounded-lg bg-[var(--theme-bg)] p-0.5 border border-[var(--theme-border)] shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setNewsTab('stock')}
+                                    className={classNames(
+                                        'px-2.5 py-1 rounded-md text-[11px] font-black transition-all cursor-pointer',
+                                        newsTab === 'stock'
+                                            ? 'bg-emerald-500 text-white shadow'
+                                            : 'text-slate-400 hover:text-[var(--theme-text)]'
+                                    )}
+                                >
+                                    증시 {news.length}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setNewsTab('realestate')}
+                                    className={classNames(
+                                        'px-2.5 py-1 rounded-md text-[11px] font-black transition-all cursor-pointer',
+                                        newsTab === 'realestate'
+                                            ? 'bg-indigo-500 text-white shadow'
+                                            : 'text-slate-400 hover:text-[var(--theme-text)]'
+                                    )}
+                                >
+                                    부동산 {realEstateNews.length}
+                                </button>
+                            </div>
                         </div>
                         <div className="space-y-2.5 max-h-[420px] overflow-y-auto custom-scrollbar pr-0.5">
-                            {news.length > 0 ? news.map((item, idx) => (
+                            {(newsTab === 'stock' ? news : realEstateNews).length > 0 ? (newsTab === 'stock' ? news : realEstateNews).map((item, idx) => (
                                 <a
                                     key={item.link || idx}
                                     href={item.link || '#'}

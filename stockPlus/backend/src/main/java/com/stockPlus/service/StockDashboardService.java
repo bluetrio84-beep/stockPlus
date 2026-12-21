@@ -313,6 +313,13 @@ public class StockDashboardService {
     }
 
     /**
+     * 네이버 부동산 주요뉴스 목록을 조회합니다.
+     */
+    public List<Map<String, Object>> getNaverRealEstateNews(int limit) {
+        return naverService.fetchNaverRealEstateNews(limit);
+    }
+
+    /**
      * 최신 맞춤형 특별 리포트를 조회합니다.
      * @return 리포트 내용
      */

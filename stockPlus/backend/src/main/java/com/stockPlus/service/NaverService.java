@@ -39,6 +39,8 @@ public class NaverService {
 
     private volatile List<Map<String, Object>> cachedMainNews = Collections.emptyList();
     private volatile long mainNewsCachedAtMs = 0L;
+    private volatile List<Map<String, Object>> cachedRealEstateNews = Collections.emptyList();
+    private volatile long realEstateNewsCachedAtMs = 0L;
     private static final long MAIN_NEWS_CACHE_TTL_MS = 5 * 60 * 1000L;
 
     // 네이버 뉴스 pubDate 포맷 예시: "Tue, 04 Feb 2026 14:30:00 +0900" (RFC 1123)
@@ -185,6 +187,70 @@ public class NaverService {
         if (dt == null || dt.length() < 12) return "";
         // yyyyMMddHHmmss -> MM.dd HH:mm
         return dt.substring(4, 6) + "." + dt.substring(6, 8) + " " + dt.substring(8, 10) + ":" + dt.substring(10, 12);
+    }
+
+    /**
+     * 네이버 뉴스 검색 API로 최신 부동산 주요뉴스 목록을 조회합니다. (Gemini 미사용, 5분 메모리 캐시)
+     */
+    public List<Map<String, Object>> fetchNaverRealEstateNews(int limit) {
+        long now = System.currentTimeMillis();
+        if (!cachedRealEstateNews.isEmpty() && (now - realEstateNewsCachedAtMs) < MAIN_NEWS_CACHE_TTL_MS) {
+            return cachedRealEstateNews;
+        }
+        int safeSize = Math.max(1, Math.min(20, limit));
+        List<Map<String, Object>> list = new ArrayList<>();
+        try {
+            WebClient webClient = webClientBuilder.build();
+            String response = webClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .scheme("https")
+                            .host("openapi.naver.com")
+                            .path("/v1/search/news.json")
+                            .queryParam("query", "부동산 아파트 집값")
+                            .queryParam("display", safeSize)
+                            .queryParam("sort", "date")
+                            .build())
+                    .header("X-Naver-Client-Id", clientId)
+                    .header("X-Naver-Client-Secret", clientSecret)
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
+
+            JsonNode root = objectMapper.readTree(response);
+            JsonNode items = root.path("items");
+            if (items != null && items.isArray()) {
+                DateTimeFormatter outFmt = DateTimeFormatter.ofPattern("MM.dd HH:mm");
+                for (JsonNode item : items) {
+                    String title = cleanText(item.path("title").asText(""));
+                    String link = item.path("link").asText("");
+                    if (title.isEmpty() || link.isEmpty()) continue;
+
+                    String summary = cleanText(item.path("description").asText(""));
+                    String pubDateStr = item.path("pubDate").asText("");
+                    String publishedAt = "";
+                    try {
+                        publishedAt = ZonedDateTime.parse(pubDateStr, PUB_DATE_FORMATTER).toLocalDateTime().format(outFmt);
+                    } catch (Exception ignored) {}
+
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("title", title);
+                    row.put("summary", summary);
+                    row.put("press", "네이버 부동산 뉴스");
+                    row.put("thumbUrl", "");
+                    row.put("publishedAt", publishedAt);
+                    row.put("link", link);
+                    list.add(row);
+                }
+            }
+            if (!list.isEmpty()) {
+                cachedRealEstateNews = Collections.unmodifiableList(list);
+                realEstateNewsCachedAtMs = now;
+                return cachedRealEstateNews;
+            }
+        } catch (Exception e) {
+            log.warn("Failed to fetch Naver real estate news: {}", e.getMessage());
+        }
+        return cachedRealEstateNews;
     }
 
     /**

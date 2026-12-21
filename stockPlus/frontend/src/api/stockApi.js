@@ -108,6 +108,10 @@ export async function fetchNaverMainNews(limit = 15) {
     return await safeFetch(`api/dashboard/naver-main-news?limit=${limit}`);
 }
 
+export async function fetchNaverRealEstateNews(limit = 8) {
+    return await safeFetch(`api/dashboard/naver-realestate-news?limit=${limit}`);
+}
+
 // 관심 키워드 AI 심층 분석 조회
 export async function analyzeKeyword(keyword, refresh = false) {
     return await safeFetch(`api/dashboard/keywords/analyze?keyword=${encodeURIComponent(keyword)}&refresh=${refresh}`);

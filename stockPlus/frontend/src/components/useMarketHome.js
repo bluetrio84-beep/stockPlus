@@ -6,6 +6,7 @@ import {
     fetchMarketInsightDetail,
     refreshMarketInsight,
     fetchNaverMainNews,
+    fetchNaverRealEstateNews,
     fetchRealEstateSummary,
     fetchRealEstateRankings,
     fetchMarketCapRankings
@@ -47,6 +48,8 @@ export const useMarketHome = () => {
     const [isChartLoading, setIsChartLoading] = useState(true);
     const [insight, setInsight] = useState(null);
     const [news, setNews] = useState([]);
+    const [realEstateNews, setRealEstateNews] = useState([]);
+    const [newsTab, setNewsTab] = useState('stock'); // 'stock' | 'realestate'
     const [realEstateSummary, setRealEstateSummary] = useState(null);
     const [realEstateTop, setRealEstateTop] = useState([]);
     const [topLeaders, setTopLeaders] = useState([]);
@@ -95,9 +98,10 @@ export const useMarketHome = () => {
 
     const loadContextPanels = useCallback(async () => {
         try {
-            const [insightRes, newsRes, reSummaryRes, reRankRes, capRes] = await Promise.allSettled([
+            const [insightRes, newsRes, reNewsRes, reSummaryRes, reRankRes, capRes] = await Promise.allSettled([
                 fetchMarketInsightDetail(),
                 fetchNaverMainNews(8),
+                fetchNaverRealEstateNews(8),
                 fetchRealEstateSummary('KB', 'WEEKLY', ''),
                 fetchRealEstateRankings('KB', 'WEEKLY', '', 'ALL', 'UP', 5),
                 fetchMarketCapRankings('KOSPI', 'marketValue', 1, 5, true)
@@ -105,6 +109,7 @@ export const useMarketHome = () => {
 
             if (insightRes.status === 'fulfilled' && insightRes.value) setInsight(insightRes.value);
             if (newsRes.status === 'fulfilled' && Array.isArray(newsRes.value)) setNews(newsRes.value.slice(0, 8));
+            if (reNewsRes.status === 'fulfilled' && Array.isArray(reNewsRes.value)) setRealEstateNews(reNewsRes.value.slice(0, 8));
             if (reSummaryRes.status === 'fulfilled' && reSummaryRes.value) setRealEstateSummary(reSummaryRes.value);
             if (reRankRes.status === 'fulfilled' && Array.isArray(reRankRes.value)) setRealEstateTop(reRankRes.value);
             if (capRes.status === 'fulfilled' && Array.isArray(capRes.value?.stocks)) {
@@ -161,6 +166,9 @@ export const useMarketHome = () => {
         isChartLoading,
         insight,
         news,
+        realEstateNews,
+        newsTab,
+        setNewsTab,
         realEstateSummary,
         realEstateTop,
         topLeaders,
