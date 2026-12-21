@@ -125,4 +125,19 @@
         LIMIT 12
     </select>
 
+    <select id="findTopAiLeadersForKis" resultType="map">
+        SELECT nl.stock_code as stockCode, nl.stock_name as stockName,
+               nl.total_score as totalScore, nl.price_at_recom as priceAtRecom,
+               nl.smart_money_score as smartMoneyScore
+        FROM ai_next_leaders nl
+        INNER JOIN (
+            SELECT MAX(DATE(captured_at)) as latest_date FROM ai_next_leaders
+        ) d ON DATE(nl.captured_at) = d.latest_date
+        WHERE LENGTH(nl.stock_code) = 6
+          AND nl.stock_code REGEXP '^[0-9]{6}$'
+          AND nl.price_at_recom &gt; 0
+        ORDER BY nl.total_score DESC
+        LIMIT 30
+    </select>
+
 </mapper>

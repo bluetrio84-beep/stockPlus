@@ -1,6 +1,7 @@
 package com.stockPlus.controller;
 
 import com.stockPlus.service.AiPaperTradingService;
+import com.stockPlus.service.KisVtsTradeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,6 +13,7 @@ import java.util.Map;
 public class AiPaperTradingController {
 
     private final AiPaperTradingService paperTradingService;
+    private final KisVtsTradeService kisVtsTradeService;
 
     @GetMapping("/dashboard")
     public Map<String, Object> getDashboard() {
@@ -37,5 +39,37 @@ public class AiPaperTradingController {
     @PostMapping("/sell/{stockCode}")
     public Map<String, Object> sellHoldingNow(@PathVariable String stockCode) {
         return paperTradingService.sellHoldingNow(stockCode);
+    }
+
+    @GetMapping("/kis/dashboard")
+    public Map<String, Object> getKisVtsDashboard() {
+        return kisVtsTradeService.getDashboard();
+    }
+
+    @PostMapping("/kis/order")
+    public Map<String, Object> placeKisVtsOrder(@RequestBody Map<String, Object> payload) {
+        String stockCode = payload.get("stockCode") != null ? String.valueOf(payload.get("stockCode")) : "";
+        String side = payload.get("side") != null ? String.valueOf(payload.get("side")) : "BUY";
+        int qty = payload.get("qty") != null ? ((Number) payload.get("qty")).intValue() : 0;
+        long price = payload.get("price") != null ? ((Number) payload.get("price")).longValue() : 0L;
+        String ordDvsn = payload.get("ordDvsn") != null ? String.valueOf(payload.get("ordDvsn")) : "01";
+        return kisVtsTradeService.placeOrder(stockCode, side, qty, price, ordDvsn);
+    }
+
+    @PostMapping("/kis/auto-toggle")
+    public Map<String, Object> toggleKisAutoTrade(@RequestBody Map<String, Object> payload) {
+        boolean enabled = Boolean.TRUE.equals(payload.get("enabled"));
+        return kisVtsTradeService.setAutoTradeEnabled(enabled);
+    }
+
+    @PostMapping("/kis/run")
+    public Map<String, Object> runKisAutoTradeNow() {
+        return kisVtsTradeService.runAutoTradeCycle(true);
+    }
+
+    @PostMapping("/kis/style")
+    public Map<String, Object> changeKisTradeStyle(@RequestBody Map<String, Object> payload) {
+        String style = payload.get("style") != null ? String.valueOf(payload.get("style")) : "SWING";
+        return kisVtsTradeService.setTradeStyle(style);
     }
 }

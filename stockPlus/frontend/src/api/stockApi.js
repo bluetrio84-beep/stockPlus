@@ -134,6 +134,39 @@ export async function depositAiPaperTrading(amount) {
     });
 }
 
+// --- KIS 모의투자 실계좌 연동 API ---
+export async function fetchKisVtsDashboard() {
+    return await safeFetch('api/paper-trading/kis/dashboard');
+}
+
+export async function placeKisVtsOrder(orderPayload) {
+    return await safeFetch('api/paper-trading/kis/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orderPayload)
+    });
+}
+
+export async function toggleKisVtsAutoTrade(enabled) {
+    return await safeFetch('api/paper-trading/kis/auto-toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+    });
+}
+
+export async function runKisVtsAutoTradeNow() {
+    return await safeFetch('api/paper-trading/kis/run', { method: 'POST' });
+}
+
+export async function setKisVtsTradeStyle(style) {
+    return await safeFetch('api/paper-trading/kis/style', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ style })
+    });
+}
+
 // 종합 시장 인사이트(AI 요약) 수동 갱신 (Gemini 3.5 Flash 호출)
 export async function refreshMarketInsight() {
     try {

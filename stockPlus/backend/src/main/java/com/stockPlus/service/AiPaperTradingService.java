@@ -29,12 +29,13 @@ public class AiPaperTradingService {
     private static final long INITIAL_SEED = 10_000_000L;
     private static final double BUY_FEE_RATE = 0.00015;      // 매수 위탁수수료 0.015%
     private static final double SELL_FEE_TAX_RATE = 0.00195; // 매도 수수료 0.015% + 증권거래세 0.18% = 0.195%
-    private static final double AUTO_STOP_LOSS_PCT = -4.0;   // 1분 감시 자동 손절 기준 (-4.0%)
+    private static final double AUTO_STOP_LOSS_PCT = -3.0;   // 1분 감시 자동 손절 기준 (-3.0%)
 
     private final AiPaperTradingMapper paperMapper;
     private final AdminMapper adminMapper;
     private final UserMarketInsightMapper insightMapper;
     private final KisStockService kisStockService;
+    private final KisVtsTradeService kisVtsTradeService;
     private final GeminiService geminiService;
     private final ObjectMapper objectMapper;
 
@@ -233,8 +234,9 @@ public class AiPaperTradingService {
             }
         }
         if (!autoActions.isEmpty()) {
-            paperMapper.insertLog(usrId, "실시간 시세 감시 손절선(-4%) 이탈로 즉시 손절 청산되었습니다.", String.join(", ", autoActions));
+            paperMapper.insertLog(usrId, "실시간 시세 감시 손절선(-3%) 이탈로 즉시 손절 청산되었습니다.", String.join(", ", autoActions));
         }
+        kisVtsTradeService.monitorKisStopLoss();
     }
 
     /**
@@ -291,6 +293,11 @@ public class AiPaperTradingService {
             runAiTradingCycle("bluetrio");
         } catch (Exception e) {
             log.error("[AI Paper Trading] Scheduled cycle ({}) error: {}", slot, e.getMessage());
+        }
+        try {
+            kisVtsTradeService.runAutoTradeCycle(false);
+        } catch (Exception e) {
+            log.error("[KIS VTS Auto-Trade] Scheduled cycle ({}) error: {}", slot, e.getMessage());
         }
     }
 

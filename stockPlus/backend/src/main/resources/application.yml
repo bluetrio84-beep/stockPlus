@@ -53,6 +53,12 @@ kis:
     base-url: https://openapi.koreainvestment.com:9443
     key: ${KIS_APP_KEY}
     secret: ${KIS_APP_SECRET}
+  vts:
+    base-url: https://openapivts.koreainvestment.com:29443
+    key: ${KIS_VTS_APP_KEY:}
+    secret: ${KIS_VTS_APP_SECRET:}
+    cano: ${KIS_VTS_CANO:}
+    acnt-prdt-cd: ${KIS_VTS_ACNT_PRDT_CD:01}
 
 gemini:
   api:

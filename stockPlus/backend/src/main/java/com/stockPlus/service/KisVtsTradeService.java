@@ -1,0 +1,507 @@
+package com.stockPlus.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stockPlus.mapper.AiPaperTradingMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class KisVtsTradeService {
+
+    private static final long MAX_TOTAL_EXPOSURE_WON = 20_000_000L; // 1억 중 최대 매수 한도 2,000만원
+    private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
+
+    private final AiPaperTradingMapper paperMapper;
+    private final RestTemplate restTemplate = new RestTemplate();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final AtomicBoolean autoTradeEnabled = new AtomicBoolean(false);
+    private volatile String tradeStyle = "SWING"; // SCALP(단타) | SWING(스윙) | MID(중기)
+    private volatile String lastAutoAction = "";
+
+    @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
+    private String baseUrl;
+
+    @Value("${kis.vts.key:}")
+    private String appKey;
+
+    @Value("${kis.vts.secret:}")
+    private String appSecret;
+
+    @Value("${kis.vts.cano:}")
+    private String cano;
+
+    @Value("${kis.vts.acnt-prdt-cd:01}")
+    private String acntPrdtCd;
+
+    private String cachedToken;
+    private LocalDateTime tokenExpiry;
+
+    public boolean isConfigured() {
+        return appKey != null && !appKey.isBlank()
+                && appSecret != null && !appSecret.isBlank()
+                && cano != null && !cano.isBlank();
+    }
+
+    public boolean isAutoTradeEnabled() {
+        return autoTradeEnabled.get();
+    }
+
+    public Map<String, Object> setAutoTradeEnabled(boolean enabled) {
+        autoTradeEnabled.set(enabled);
+        log.info(">>> [KIS VTS] Auto-trade toggled to: {}", enabled);
+        return getDashboard();
+    }
+
+    public Map<String, Object> setTradeStyle(String style) {
+        String s = style == null ? "SWING" : style.trim().toUpperCase();
+        if (!"SCALP".equals(s) && !"SWING".equals(s) && !"MID".equals(s)) {
+            s = "SWING";
+        }
+        this.tradeStyle = s;
+        log.info(">>> [KIS VTS] Trade style changed to: {}", s);
+        return getDashboard();
+    }
+
+    private long getMaxPerOrderWon() {
+        return switch (tradeStyle) {
+            case "SCALP" -> 4_000_000L;
+            case "MID" -> 6_500_000L;
+            default -> 5_000_000L;
+        };
+    }
+
+    private double getTakeProfitPct() {
+        return switch (tradeStyle) {
+            case "SCALP" -> 3.5;
+            case "MID" -> 15.0;
+            default -> 7.0;
+        };
+    }
+
+    private double getSellScoreThreshold() {
+        return switch (tradeStyle) {
+            case "SCALP" -> 55.0;
+            case "MID" -> 45.0;
+            default -> 50.0;
+        };
+    }
+
+    private double getBuyScoreThreshold() {
+        return switch (tradeStyle) {
+            case "SCALP" -> 60.0;
+            case "MID" -> 64.0;
+            default -> 62.0;
+        };
+    }
+
+    private boolean isMarketOpenNow() {
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        DayOfWeek dow = now.getDayOfWeek();
+        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return false;
+        LocalTime t = now.toLocalTime();
+        return !t.isBefore(LocalTime.of(9, 0)) && !t.isAfter(LocalTime.of(15, 20));
+    }
+
+    public synchronized String getAccessToken() {
+        if (!isConfigured()) {
+            throw new IllegalStateException("KIS 모의투자 키/계좌(.env KIS_VTS_*)가 설정되지 않았습니다.");
+        }
+        if (cachedToken != null && tokenExpiry != null && LocalDateTime.now().isBefore(tokenExpiry)) {
+            return cachedToken;
+        }
+        String url = baseUrl + "/oauth2/tokenP";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, String> body = new HashMap<>();
+        body.put("grant_type", "client_credentials");
+        body.put("appkey", appKey);
+        body.put("appsecret", appSecret);
+
+        ResponseEntity<String> res = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+        try {
+            JsonNode root = objectMapper.readTree(res.getBody());
+            String token = root.path("access_token").asText("");
+            if (token.isEmpty()) {
+                throw new RuntimeException("KIS VTS 토큰 발급 실패: " + res.getBody());
+            }
+            cachedToken = token;
+            tokenExpiry = LocalDateTime.now().plusHours(23);
+            log.info(">>> [KIS VTS] Access token refreshed for account {}-{}", cano, acntPrdtCd);
+            return cachedToken;
+        } catch (Exception e) {
+            throw new RuntimeException("KIS VTS 토큰 파싱 실패: " + e.getMessage(), e);
+        }
+    }
+
+    private HttpHeaders createAuthHeaders(String trId) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("authorization", "Bearer " + getAccessToken());
+        headers.set("appkey", appKey);
+        headers.set("appsecret", appSecret);
+        headers.set("tr_id", trId);
+        headers.set("custtype", "P");
+        return headers;
+    }
+
+    private String issueHashKey(Map<String, Object> payload) {
+        String url = baseUrl + "/uapi/hashkey";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("appkey", appKey);
+        headers.set("appsecret", appSecret);
+
+        ResponseEntity<String> res = restTemplate.postForEntity(url, new HttpEntity<>(payload, headers), String.class);
+        try {
+            JsonNode root = objectMapper.readTree(res.getBody());
+            return root.path("HASH").asText("");
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] Hashkey issue failed: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    public Map<String, Object> getDashboard() {
+        Map<String, Object> result = new HashMap<>();
+        result.put("configured", isConfigured());
+        result.put("accountNo", isConfigured() ? (cano + "-" + acntPrdtCd) : "");
+        result.put("autoTradeEnabled", autoTradeEnabled.get());
+        result.put("tradeStyle", tradeStyle);
+        result.put("stopLossPct", AUTO_STOP_LOSS_PCT);
+        result.put("takeProfitPct", getTakeProfitPct());
+        result.put("maxExposureLimit", MAX_TOTAL_EXPOSURE_WON);
+        result.put("maxPerOrderLimit", getMaxPerOrderWon());
+        result.put("marketOpen", isMarketOpenNow());
+        result.put("lastAutoAction", lastAutoAction);
+        if (!isConfigured()) {
+            result.put("error", "KIS 모의투자 계좌 설정(.env KIS_VTS_*)이 없습니다.");
+            return result;
+        }
+
+        try {
+            // 1. 잔고 조회 (VTTC8434R)
+            String balUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-balance")
+                    .queryParam("CANO", cano)
+                    .queryParam("ACNT_PRDT_CD", acntPrdtCd)
+                    .queryParam("AFHR_FLPR_YN", "N")
+                    .queryParam("OFL_YN", "")
+                    .queryParam("INQR_DVSN", "02")
+                    .queryParam("UNPR_DVSN", "01")
+                    .queryParam("FUND_STTL_ICLD_YN", "N")
+                    .queryParam("FNCG_AMT_AUTO_RDPT_YN", "N")
+                    .queryParam("PRCS_DVSN", "01")
+                    .queryParam("CTX_AREA_FK100", "")
+                    .queryParam("CTX_AREA_NK100", "")
+                    .toUriString();
+
+            ResponseEntity<String> balRes = restTemplate.exchange(
+                    balUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8434R")), String.class);
+            JsonNode balRoot = objectMapper.readTree(balRes.getBody());
+
+            Map<String, Object> summary = new HashMap<>();
+            JsonNode output2 = balRoot.path("output2");
+            if (output2.isArray() && output2.size() > 0) {
+                JsonNode s = output2.get(0);
+                summary.put("cashBalance", parseDouble(s.path("dnca_tot_amt").asText("0")));
+                summary.put("orderableCash", parseDouble(s.path("nxdy_excc_amt").asText("0")));
+                summary.put("stockEvalTotal", parseDouble(s.path("scts_evlu_amt").asText("0")));
+                summary.put("totalAssets", parseDouble(s.path("tot_evlu_amt").asText("0")));
+                summary.put("purchaseTotal", parseDouble(s.path("pchs_amt_smtl_amt").asText("0")));
+                summary.put("evalPnl", parseDouble(s.path("evlu_pfls_smtl_amt").asText("0")));
+                summary.put("dailyPnl", parseDouble(s.path("asst_icdc_amt").asText("0")));
+                summary.put("dailyReturnRate", parseDouble(s.path("asst_icdc_erng_rt").asText("0")));
+            }
+            result.put("summary", summary);
+
+            List<Map<String, Object>> holdings = new ArrayList<>();
+            JsonNode output1 = balRoot.path("output1");
+            if (output1.isArray()) {
+                for (JsonNode item : output1) {
+                    int qty = (int) parseDouble(item.path("hldg_qty").asText("0"));
+                    if (qty <= 0) continue;
+                    Map<String, Object> h = new HashMap<>();
+                    h.put("stockCode", item.path("pdno").asText(""));
+                    h.put("stockName", item.path("prdt_name").asText(""));
+                    h.put("quantity", qty);
+                    h.put("orderableQty", (int) parseDouble(item.path("ord_psbl_qty").asText("0")));
+                    h.put("avgPrice", parseDouble(item.path("pchs_avg_pric").asText("0")));
+                    h.put("currentPrice", parseDouble(item.path("prpr").asText("0")));
+                    h.put("evalAmount", parseDouble(item.path("evlu_amt").asText("0")));
+                    h.put("pnl", parseDouble(item.path("evlu_pfls_amt").asText("0")));
+                    h.put("returnRate", parseDouble(item.path("evlu_pfls_rt").asText("0")));
+                    holdings.add(h);
+                }
+            }
+            result.put("holdings", holdings);
+            result.put("rtCd", balRoot.path("rt_cd").asText(""));
+            result.put("message", balRoot.path("msg1").asText("").trim());
+
+            // 2. 당일 주문/체결 내역 조회 (VTTC8001R)
+            String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
+            String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
+                    .queryParam("CANO", cano)
+                    .queryParam("ACNT_PRDT_CD", acntPrdtCd)
+                    .queryParam("INQR_STRT_DT", today)
+                    .queryParam("INQR_END_DT", today)
+                    .queryParam("SLL_BUY_DVSN_CD", "00")
+                    .queryParam("INQR_DVSN", "00")
+                    .queryParam("PDNO", "")
+                    .queryParam("CCLD_DVSN", "00")
+                    .queryParam("ORD_GNO_BRNO", "")
+                    .queryParam("ODNO", "")
+                    .queryParam("INQR_DVSN_3", "00")
+                    .queryParam("INQR_DVSN_1", "")
+                    .queryParam("CTX_AREA_FK100", "")
+                    .queryParam("CTX_AREA_NK100", "")
+                    .toUriString();
+
+            List<Map<String, Object>> orders = new ArrayList<>();
+            try {
+                ResponseEntity<String> ordRes = restTemplate.exchange(
+                        ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")), String.class);
+                JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
+                JsonNode ordArr = ordRoot.path("output1");
+                if (ordArr.isArray()) {
+                    for (JsonNode o : ordArr) {
+                        Map<String, Object> row = new HashMap<>();
+                        row.put("orderNo", o.path("odno").asText(""));
+                        row.put("orderTime", o.path("ord_tmd").asText(""));
+                        row.put("stockCode", o.path("pdno").asText(""));
+                        row.put("stockName", o.path("prdt_name").asText(""));
+                        row.put("side", "02".equals(o.path("sll_buy_dvsn_cd").asText("")) ? "BUY" : "SELL");
+                        row.put("sideName", o.path("sll_buy_dvsn_cd_name").asText(""));
+                        row.put("ordQty", (int) parseDouble(o.path("ord_qty").asText("0")));
+                        row.put("execQty", (int) parseDouble(o.path("tot_ccld_qty").asText("0")));
+                        row.put("ordPrice", parseDouble(o.path("ord_unpr").asText("0")));
+                        row.put("execPrice", parseDouble(o.path("avg_prvs").asText("0")));
+                        row.put("ordDvsnName", o.path("ord_dvsn_name").asText(""));
+                        orders.add(row);
+                    }
+                }
+            } catch (Exception ex) {
+                log.warn(">>> [KIS VTS] Order history fetch warning: {}", ex.getMessage());
+            }
+            result.put("orders", orders);
+        } catch (Exception e) {
+            log.error(">>> [KIS VTS] Dashboard error: {}", e.getMessage());
+            result.put("error", "KIS 모의투자 조회 실패: " + e.getMessage());
+        }
+        return result;
+    }
+
+    public Map<String, Object> placeOrder(String stockCode, String side, int qty, long price, String ordDvsn) {
+        Map<String, Object> resMap = new HashMap<>();
+        if (!isConfigured()) {
+            resMap.put("success", false);
+            resMap.put("message", "KIS 모의투자 설정이 없습니다.");
+            return resMap;
+        }
+        String cleanCode = stockCode == null ? "" : stockCode.trim();
+        if (cleanCode.length() != 6 || qty <= 0) {
+            resMap.put("success", false);
+            resMap.put("message", "종목코드(6자리)와 주문수량(1주 이상)을 정확히 입력해 주세요.");
+            return resMap;
+        }
+
+        boolean isBuy = "BUY".equalsIgnoreCase(side);
+        String trId = isBuy ? "VTTC0802U" : "VTTC0801U";
+        String dvsn = (ordDvsn == null || ordDvsn.isBlank()) ? "01" : ordDvsn.trim();
+        String ordUnpr = "01".equals(dvsn) ? "0" : String.valueOf(Math.max(0, price));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("CANO", cano);
+        body.put("ACNT_PRDT_CD", acntPrdtCd);
+        body.put("PDNO", cleanCode);
+        body.put("ORD_DVSN", dvsn);
+        body.put("ORD_QTY", String.valueOf(qty));
+        body.put("ORD_UNPR", ordUnpr);
+
+        HttpHeaders headers = createAuthHeaders(trId);
+        String hashKey = issueHashKey(body);
+        if (!hashKey.isEmpty()) {
+            headers.set("hashkey", hashKey);
+        }
+
+        String url = baseUrl + "/uapi/domestic-stock/v1/trading/order-cash";
+        try {
+            ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+            JsonNode root = objectMapper.readTree(response.getBody());
+            String rtCd = root.path("rt_cd").asText("");
+            String msg = root.path("msg1").asText("").trim();
+            String odno = root.path("output").path("ODNO").asText("");
+
+            resMap.put("success", "0".equals(rtCd));
+            resMap.put("rtCd", rtCd);
+            resMap.put("message", msg);
+            resMap.put("orderNo", odno);
+            log.info(">>> [KIS VTS ORDER] {} {} {}주 ({}) => rt_cd={}, odno={}, msg={}",
+                    side, cleanCode, qty, dvsn, rtCd, odno, msg);
+        } catch (Exception e) {
+            log.error(">>> [KIS VTS ORDER ERROR] {}", e.getMessage());
+            resMap.put("success", false);
+            resMap.put("message", "KIS 모의투자 주문 오류: " + e.getMessage());
+        }
+        return resMap;
+    }
+
+    /**
+     * KIS 모의투자 AI 자율 매매 실행 (최대 매수 한도 2,000만원 / 종목당 500만원)
+     */
+    public synchronized Map<String, Object> runAutoTradeCycle(boolean forceManual) {
+        if (!isConfigured()) {
+            Map<String, Object> res = getDashboard();
+            res.put("autoActionMessage", "KIS 모의투자 계좌가 설정되지 않았습니다.");
+            return res;
+        }
+        if (!forceManual && !autoTradeEnabled.get()) {
+            return getDashboard();
+        }
+        if (!isMarketOpenNow()) {
+            Map<String, Object> res = getDashboard();
+            res.put("blocked", true);
+            res.put("autoActionMessage", "정규장 투자 시간(평일 09:00~15:20)에만 KIS 모의투자 주문을 실행할 수 있습니다.");
+            return res;
+        }
+
+        Map<String, Object> dash = getDashboard();
+        if (dash.containsKey("error")) {
+            dash.put("autoActionMessage", dash.get("error"));
+            return dash;
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) dash.getOrDefault("summary", Collections.emptyMap());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", Collections.emptyList());
+
+        long cashBalance = Math.round(parseDouble(String.valueOf(summary.getOrDefault("cashBalance", 0))));
+        long purchaseTotal = Math.round(parseDouble(String.valueOf(summary.getOrDefault("purchaseTotal", 0))));
+
+        List<Map<String, Object>> leaders = paperMapper.findTopAiLeadersForKis();
+        Map<String, Double> leaderScores = new HashMap<>();
+        for (Map<String, Object> l : leaders) {
+            leaderScores.put(String.valueOf(l.get("stockCode")), parseDouble(String.valueOf(l.getOrDefault("totalScore", 0))));
+        }
+
+        List<String> actions = new ArrayList<>();
+        Set<String> heldCodes = new HashSet<>();
+
+        // 1. 보유 종목 익절/손절/약세전환 매도 체크
+        for (Map<String, Object> h : holdings) {
+            String code = String.valueOf(h.get("stockCode"));
+            String name = String.valueOf(h.get("stockName"));
+            int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
+            double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
+            double evalAmt = parseDouble(String.valueOf(h.getOrDefault("evalAmount", 0)));
+            heldCodes.add(code);
+
+            if (ordQty <= 0) continue;
+
+            boolean stopLoss = ret <= AUTO_STOP_LOSS_PCT;
+            boolean takeProfit = ret >= getTakeProfitPct();
+            boolean scoreDrop = leaderScores.containsKey(code) && leaderScores.get(code) < getSellScoreThreshold();
+
+            if (stopLoss || takeProfit || scoreDrop) {
+                Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
+                if (Boolean.TRUE.equals(ordRes.get("success"))) {
+                    String tag = stopLoss ? "손절(-3%)" : (takeProfit ? String.format("익절(%+.1f%%)", getTakeProfitPct()) : "추세이탈");
+                    actions.add(String.format("[%s] %s %d주 (수익률 %+.2f%%)", tag, name, ordQty, ret));
+                    purchaseTotal = Math.max(0L, purchaseTotal - Math.round(evalAmt));
+                    cashBalance += Math.round(evalAmt);
+                }
+            }
+        }
+
+        // 2. 최대 매수 한도(2,000만원) 내 AI 상위 종목 신규 매수
+        long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
+        long maxPerOrder = getMaxPerOrderWon();
+        double minBuyScore = getBuyScoreThreshold();
+        int buyCount = 0;
+        for (Map<String, Object> cand : leaders) {
+            if (remainingLimit < 100_000L || cashBalance < 100_000L || buyCount >= 2) break;
+            String code = String.valueOf(cand.get("stockCode"));
+            String name = String.valueOf(cand.get("stockName"));
+            double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
+            double refPrice = parseDouble(String.valueOf(cand.getOrDefault("priceAtRecom", 0)));
+
+            if (heldCodes.contains(code) || score < minBuyScore || refPrice <= 0) continue;
+
+            long budget = Math.min(maxPerOrder, Math.min(remainingLimit, cashBalance));
+            int qty = (int) Math.floor(budget / refPrice);
+            if (qty <= 0) continue;
+
+            Map<String, Object> ordRes = placeOrder(code, "BUY", qty, 0L, "01");
+            if (Boolean.TRUE.equals(ordRes.get("success"))) {
+                long estAmt = Math.round(qty * refPrice);
+                remainingLimit = Math.max(0L, remainingLimit - estAmt);
+                cashBalance = Math.max(0L, cashBalance - estAmt);
+                heldCodes.add(code);
+                buyCount++;
+                actions.add(String.format("[AI매수] %s %d주 (점수 %.1f)", name, qty, score));
+            }
+        }
+
+        String summaryMsg = actions.isEmpty()
+                ? String.format("조건 충족 매매 없음 (현재 매입금 %,d원 / 한도 %,d원)", purchaseTotal, MAX_TOTAL_EXPOSURE_WON)
+                : String.join(" | ", actions);
+        lastAutoAction = LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " · " + summaryMsg;
+
+        Map<String, Object> updated = getDashboard();
+        updated.put("autoActionMessage", summaryMsg);
+        return updated;
+    }
+
+    /**
+     * 1분 실시간 KIS 보유종목 손절 감시
+     */
+    public void monitorKisStopLoss() {
+        if (!isConfigured() || !autoTradeEnabled.get() || !isMarketOpenNow()) return;
+        try {
+            Map<String, Object> dash = getDashboard();
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", Collections.emptyList());
+            for (Map<String, Object> h : holdings) {
+                String code = String.valueOf(h.get("stockCode"));
+                String name = String.valueOf(h.get("stockName"));
+                int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
+                double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
+                if (ordQty > 0 && ret <= AUTO_STOP_LOSS_PCT) {
+                    Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
+                    if (Boolean.TRUE.equals(ordRes.get("success"))) {
+                        lastAutoAction = String.format("%s · [1분 자동손절] %s %d주 (%.2f%%)",
+                                LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
+                                name, ordQty, ret);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] Stop-loss monitor error: {}", e.getMessage());
+        }
+    }
+
+    private double parseDouble(String s) {
+        try {
+            return (s == null || s.isBlank()) ? 0.0 : Double.parseDouble(s.trim());
+        } catch (Exception e) {
+            return 0.0;
+        }
+    }
+}

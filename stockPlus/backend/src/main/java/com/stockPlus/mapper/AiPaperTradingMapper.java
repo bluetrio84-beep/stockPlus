@@ -47,4 +47,5 @@ public interface AiPaperTradingMapper {
     void deleteAllLogs(@Param("usrId") String usrId);
 
     List<Map<String, Object>> findCandidateStocks();
+    List<Map<String, Object>> findTopAiLeadersForKis();
 }

@@ -2,14 +2,19 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     Bot, Play, RotateCcw, TrendingUp, TrendingDown, Wallet,
-    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw, PlusCircle, X
+    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw, PlusCircle, X, Building2, Send
 } from 'lucide-react';
 import {
     fetchPaperTradingDashboard,
     runAiPaperTrading,
     resetAiPaperTrading,
     sellPaperTradingStock,
-    depositAiPaperTrading
+    depositAiPaperTrading,
+    fetchKisVtsDashboard,
+    placeKisVtsOrder,
+    toggleKisVtsAutoTrade,
+    runKisVtsAutoTradeNow,
+    setKisVtsTradeStyle
 } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -30,6 +35,74 @@ const AiPaperTrading = () => {
     const [depositAmount, setDepositAmount] = useState('5000000');
     const [depositing, setDepositing] = useState(false);
 
+    // KIS 모의투자 실계좌 상태
+    const [activeTab, setActiveTab] = useState('AI_FUND'); // 'AI_FUND' | 'KIS_VTS'
+    const [kisData, setKisData] = useState(null);
+    const [kisLoading, setKisLoading] = useState(false);
+    const [kisOrderForm, setKisOrderForm] = useState({
+        stockCode: '005930',
+        side: 'BUY',
+        qty: 1,
+        price: 0,
+        ordDvsn: '01'
+    });
+    const [kisOrdering, setKisOrdering] = useState(false);
+    const [kisOrderMsg, setKisOrderMsg] = useState(null);
+    const [kisToggling, setKisToggling] = useState(false);
+    const [kisAiRunning, setKisAiRunning] = useState(false);
+    const [kisAutoMsg, setKisAutoMsg] = useState('');
+    const [kisStyleSaving, setKisStyleSaving] = useState(false);
+
+    const handleChangeKisStyle = async (style) => {
+        if (kisStyleSaving || kisData?.tradeStyle === style) return;
+        setKisStyleSaving(true);
+        try {
+            const res = await setKisVtsTradeStyle(style);
+            if (res) setKisData(res);
+        } finally {
+            setKisStyleSaving(false);
+        }
+    };
+
+    const handleToggleKisAuto = async () => {
+        if (kisToggling) return;
+        setKisToggling(true);
+        try {
+            const nextVal = !Boolean(kisData?.autoTradeEnabled);
+            const res = await toggleKisVtsAutoTrade(nextVal);
+            if (res) setKisData(res);
+        } finally {
+            setKisToggling(false);
+        }
+    };
+
+    const handleRunKisAiNow = async () => {
+        if (kisAiRunning) return;
+        setKisAiRunning(true);
+        setKisAutoMsg('');
+        try {
+            const res = await runKisVtsAutoTradeNow();
+            if (res) {
+                setKisData(res);
+                if (res.autoActionMessage) setKisAutoMsg(res.autoActionMessage);
+            }
+        } finally {
+            setKisAiRunning(false);
+        }
+    };
+
+    const loadKisData = useCallback(async () => {
+        setKisLoading(true);
+        try {
+            const res = await fetchKisVtsDashboard();
+            if (res) setKisData(res);
+        } catch (e) {
+            console.error('Failed to load KIS VTS dashboard', e);
+        } finally {
+            setKisLoading(false);
+        }
+    }, []);
+
     const loadData = useCallback(async () => {
         setLoading(true);
         try {
@@ -44,7 +117,30 @@ const AiPaperTrading = () => {
 
     useEffect(() => {
         loadData();
-    }, [loadData]);
+        loadKisData();
+    }, [loadData, loadKisData]);
+
+    const handleKisOrder = async (customOrder) => {
+        const payload = customOrder || kisOrderForm;
+        if (kisOrdering) return;
+        setKisOrdering(true);
+        setKisOrderMsg(null);
+        try {
+            const res = await placeKisVtsOrder({
+                stockCode: String(payload.stockCode || '').trim(),
+                side: payload.side || 'BUY',
+                qty: Number(payload.qty) || 0,
+                price: Number(payload.price) || 0,
+                ordDvsn: payload.ordDvsn || '01'
+            });
+            setKisOrderMsg(res);
+            if (res?.success) {
+                await loadKisData();
+            }
+        } finally {
+            setKisOrdering(false);
+        }
+    };
 
     const handleRunAi = async () => {
         if (running || !marketOpen) return;
@@ -154,19 +250,21 @@ const AiPaperTrading = () => {
                                 AI 자율 모의투자 펀드
                             </h1>
                             <p className="text-xs text-slate-400">
-                                30분 단위 AI 매매 + 1분 실시간 자동손절(-4%) · KIS 1~5호가 잔량 기반 체결 (매수 0.015% / 매도 0.195%)
+                                30분 단위 AI 매매 + 1분 실시간 자동손절(-3%) · KIS 1~5호가 잔량 기반 체결 (매수 0.015% / 매도 0.195%)
                             </p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
-                                onClick={loadData}
-                                disabled={loading}
+                                onClick={activeTab === 'KIS_VTS' ? loadKisData : loadData}
+                                disabled={activeTab === 'KIS_VTS' ? kisLoading : loading}
                                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)]/80 hover:bg-[var(--theme-bg)] text-xs font-semibold transition-all"
                             >
-                                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                                <RefreshCw size={13} className={(activeTab === 'KIS_VTS' ? kisLoading : loading) ? 'animate-spin' : ''} />
                                 새로고침
                             </button>
+                            {activeTab === 'AI_FUND' && (
+                                <>
                             <button
                                 onClick={() => setIsDepositOpen(true)}
                                 disabled={running || depositing}
@@ -192,9 +290,425 @@ const AiPaperTrading = () => {
                                 <Play size={13} className={running ? 'animate-pulse' : ''} />
                                 {running ? 'AI 장세 분석 및 매매 중...' : (marketOpen ? '지금 AI 투자 실행' : '장 마감 (09:00~15:20만 실행)')}
                             </button>
+                                </>
+                            )}
                         </div>
                     </div>
+
+                    {/* 모드 전환 탭 스위처 (A안: 자체 AI 펀드 + KIS 모의투자 실계좌) */}
+                    <div className="relative mt-4 pt-3 border-t border-[var(--theme-border)]/70 flex flex-wrap gap-2">
+                        <button
+                            onClick={() => setActiveTab('AI_FUND')}
+                            className={classNames(
+                                'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border',
+                                activeTab === 'AI_FUND'
+                                    ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/25'
+                                    : 'bg-[var(--theme-bg)]/70 text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
+                            )}
+                        >
+                            <Bot size={14} />
+                            AI 자율 모의투자 (자체 1,000만)
+                        </button>
+                        <button
+                            onClick={() => setActiveTab('KIS_VTS')}
+                            className={classNames(
+                                'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border',
+                                activeTab === 'KIS_VTS'
+                                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/25'
+                                    : 'bg-[var(--theme-bg)]/70 text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
+                            )}
+                        >
+                            <Building2 size={14} />
+                            KIS 모의투자 실계좌 {kisData?.accountNo ? `(${kisData.accountNo})` : '(1억)'}
+                        </button>
+                    </div>
                 </div>
+
+                {activeTab === 'KIS_VTS' ? (
+                    <div className="space-y-5">
+                        {kisData?.error && (
+                            <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-semibold">
+                                {kisData.error}
+                            </div>
+                        )}
+
+                        {/* KIS 요약 KPI 4종 */}
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 flex flex-col gap-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                <div className="space-y-1 flex-1">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-bold">
+                                            KIS AI 자동매매 (한도 2,000만원 / 종목당 {fmtWon(kisData?.maxPerOrderLimit || 5000000)})
+                                        </span>
+                                        <span className={classNames(
+                                            'px-2 py-0.5 rounded-full text-[10px] font-bold border',
+                                            kisData?.autoTradeEnabled
+                                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                                : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
+                                        )}>
+                                            {kisData?.autoTradeEnabled ? 'AUTO ON' : 'AUTO OFF'}
+                                        </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                        30분 AI 매수·매도 + 1분 자동손절(-3%) / 익절(+{Number(kisData?.takeProfitPct || 7).toFixed(1)}%) · 현재 매입금{' '}
+                                        <span className="text-[var(--theme-text)] font-bold">
+                                            {fmtWon(kisData?.summary?.purchaseTotal)}
+                                        </span>{' '}
+                                        / 20,000,000원 (
+                                        {Math.min(100, Math.round(((Number(kisData?.summary?.purchaseTotal) || 0) / 20000000) * 100))}% 사용)
+                                    </div>
+                                    {(kisAutoMsg || kisData?.lastAutoAction) && (
+                                        <div className="text-[11px] text-emerald-400 font-medium">
+                                            {kisAutoMsg || kisData?.lastAutoAction}
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-2.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={Boolean(kisData?.autoTradeEnabled)}
+                                        onClick={handleToggleKisAuto}
+                                        disabled={kisToggling}
+                                        className={classNames(
+                                            'relative inline-flex h-7 w-13 items-center rounded-full transition-colors border px-1',
+                                            kisData?.autoTradeEnabled
+                                                ? 'bg-emerald-600 border-emerald-400'
+                                                : 'bg-slate-700 border-slate-600'
+                                        )}
+                                    >
+                                        <span
+                                            className={classNames(
+                                                'inline-block h-5 w-5 transform rounded-full bg-white transition-transform shadow',
+                                                kisData?.autoTradeEnabled ? 'translate-x-6' : 'translate-x-0'
+                                            )}
+                                        />
+                                    </button>
+                                    <button
+                                        onClick={handleRunKisAiNow}
+                                        disabled={kisAiRunning}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/25 transition-all disabled:opacity-50"
+                                    >
+                                        <Play size={13} className={kisAiRunning ? 'animate-pulse' : ''} />
+                                        {kisAiRunning ? 'AI 매매 실행 중...' : '지금 KIS AI 매매 실행'}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* 단타 / 스윙 / 중기 전략 모드 선택 */}
+                            <div className="pt-2.5 border-t border-[var(--theme-border)]/60 flex flex-wrap items-center gap-2">
+                                <span className="text-[11px] font-semibold text-slate-400 mr-1">매매 전략:</span>
+                                {[
+                                    { key: 'SCALP', label: '⚡ 단타', desc: '종목당 400만 · 익절 +3.5% · 손절 -3%' },
+                                    { key: 'SWING', label: '🌊 스윙', desc: '종목당 500만 · 익절 +7.0% · 손절 -3%' },
+                                    { key: 'MID', label: '🏔️ 중기', desc: '종목당 650만 · 익절 +15.0% · 손절 -3%' }
+                                ].map((m) => {
+                                    const active = (kisData?.tradeStyle || 'SWING') === m.key;
+                                    return (
+                                        <button
+                                            key={m.key}
+                                            onClick={() => handleChangeKisStyle(m.key)}
+                                            disabled={kisStyleSaving}
+                                            title={m.desc}
+                                            className={classNames(
+                                                'px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all',
+                                                active
+                                                    ? 'bg-indigo-600 text-white border-indigo-400 shadow-sm'
+                                                    : 'bg-[var(--theme-bg)]/70 text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
+                                            )}
+                                        >
+                                            {m.label} <span className="opacity-75 font-normal hidden sm:inline">({m.desc})</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                                <div className="text-xs text-slate-400 flex items-center justify-between">
+                                    <span>총 평가자산</span>
+                                    <Wallet size={14} className="text-emerald-400" />
+                                </div>
+                                <div className="text-lg sm:text-xl font-bold tabular-nums">
+                                    {fmtWon(kisData?.summary?.totalAssets)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                    계좌 {kisData?.accountNo || '-'}
+                                </div>
+                            </div>
+
+                            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                                <div className="text-xs text-slate-400 flex items-center justify-between">
+                                    <span>예수금 (현금)</span>
+                                    <Building2 size={14} className="text-indigo-400" />
+                                </div>
+                                <div className="text-lg sm:text-xl font-bold tabular-nums">
+                                    {fmtWon(kisData?.summary?.cashBalance)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                    익일정산 {fmtWon(kisData?.summary?.orderableCash)}
+                                </div>
+                            </div>
+
+                            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                                <div className="text-xs text-slate-400 flex items-center justify-between">
+                                    <span>주식 평가금액</span>
+                                    <PieChart size={14} className="text-sky-400" />
+                                </div>
+                                <div className="text-lg sm:text-xl font-bold tabular-nums">
+                                    {fmtWon(kisData?.summary?.stockEvalTotal)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                    매입금액 {fmtWon(kisData?.summary?.purchaseTotal)}
+                                </div>
+                            </div>
+
+                            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                                <div className="text-xs text-slate-400 flex items-center justify-between">
+                                    <span>평가 손익</span>
+                                    {(kisData?.summary?.evalPnl || 0) >= 0 ? (
+                                        <TrendingUp size={14} className="text-emerald-400" />
+                                    ) : (
+                                        <TrendingDown size={14} className="text-rose-400" />
+                                    )}
+                                </div>
+                                <div className={classNames(
+                                    'text-lg sm:text-xl font-bold tabular-nums',
+                                    (kisData?.summary?.evalPnl || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                )}>
+                                    {(kisData?.summary?.evalPnl || 0) >= 0 ? '+' : ''}
+                                    {fmtWon(kisData?.summary?.evalPnl)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                    전일대비 {Number(kisData?.summary?.dailyReturnRate || 0).toFixed(2)}%
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* KIS 모의투자 테스트 주문 패널 */}
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-3">
+                            <div className="flex items-center justify-between">
+                                <h2 className="text-sm font-bold flex items-center gap-1.5">
+                                    <Send size={14} className="text-emerald-400" />
+                                    KIS 모의투자 주문 테스트 (VTTC0802U / VTTC0801U)
+                                </h2>
+                                <span className="text-[11px] text-slate-400">장중(09:00~15:30) 실제 모의서버 체결</span>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
+                                <div>
+                                    <label className="block text-[11px] text-slate-400 mb-1">종목코드</label>
+                                    <input
+                                        type="text"
+                                        maxLength={6}
+                                        value={kisOrderForm.stockCode}
+                                        onChange={(e) => setKisOrderForm({ ...kisOrderForm, stockCode: e.target.value })}
+                                        placeholder="005930"
+                                        className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs font-mono font-bold outline-none focus:border-emerald-500"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] text-slate-400 mb-1">매매구분</label>
+                                    <select
+                                        value={kisOrderForm.side}
+                                        onChange={(e) => setKisOrderForm({ ...kisOrderForm, side: e.target.value })}
+                                        className="w-full px-2.5 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs font-bold outline-none"
+                                    >
+                                        <option value="BUY">매수</option>
+                                        <option value="SELL">매도</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] text-slate-400 mb-1">주문유형</label>
+                                    <select
+                                        value={kisOrderForm.ordDvsn}
+                                        onChange={(e) => setKisOrderForm({ ...kisOrderForm, ordDvsn: e.target.value })}
+                                        className="w-full px-2.5 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs font-bold outline-none"
+                                    >
+                                        <option value="01">시장가</option>
+                                        <option value="00">지정가</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] text-slate-400 mb-1">수량(주)</label>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        value={kisOrderForm.qty}
+                                        onChange={(e) => setKisOrderForm({ ...kisOrderForm, qty: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs font-bold tabular-nums outline-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] text-slate-400 mb-1">단가(지정가)</label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        disabled={kisOrderForm.ordDvsn === '01'}
+                                        value={kisOrderForm.ordDvsn === '01' ? 0 : kisOrderForm.price}
+                                        onChange={(e) => setKisOrderForm({ ...kisOrderForm, price: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs font-bold tabular-nums outline-none disabled:opacity-40"
+                                    />
+                                </div>
+                                <button
+                                    onClick={() => handleKisOrder()}
+                                    disabled={kisOrdering}
+                                    className={classNames(
+                                        'px-4 py-2 rounded-lg text-xs font-bold text-white transition-all disabled:opacity-50',
+                                        kisOrderForm.side === 'BUY' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'
+                                    )}
+                                >
+                                    {kisOrdering ? '전송 중...' : (kisOrderForm.side === 'BUY' ? '모의 매수' : '모의 매도')}
+                                </button>
+                            </div>
+
+                            {kisOrderMsg && (
+                                <div className={classNames(
+                                    'px-3 py-2 rounded-lg text-xs font-semibold border',
+                                    kisOrderMsg.success
+                                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                                        : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                                )}>
+                                    {kisOrderMsg.success ? `✅ 주문 접수 완료 (주문번호 ${kisOrderMsg.orderNo}) · ` : '⚠️ '}
+                                    {kisOrderMsg.message}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* KIS 보유종목 테이블 */}
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                            <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between">
+                                <h2 className="text-sm font-bold">KIS 모의계좌 보유 종목 ({(kisData?.holdings || []).length}종목)</h2>
+                                <span className="text-[11px] text-slate-400">{kisData?.message}</span>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead className="bg-[var(--theme-bg)]/50 text-slate-400 border-b border-[var(--theme-border)]">
+                                        <tr>
+                                            <th className="text-left px-4 py-2.5 font-semibold">종목</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">보유(가능)</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">매입평단</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">현재가</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">평가금액</th>
+                                            <th className="text-right px-4 py-2.5 font-semibold">평가손익(수익률)</th>
+                                            <th className="text-right px-4 py-2.5 font-semibold">주문</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[var(--theme-border)]">
+                                        {(kisData?.holdings || []).length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                                                    보유 중인 KIS 모의투자 종목이 없습니다. 위 주문 테스트로 매수해 보세요.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            (kisData?.holdings || []).map((h) => {
+                                                const up = Number(h.pnl) >= 0;
+                                                return (
+                                                    <tr
+                                                        key={h.stockCode}
+                                                        onClick={() => navigate(`/stock/${h.stockCode}`)}
+                                                        className="hover:bg-[var(--theme-bg)]/40 cursor-pointer"
+                                                    >
+                                                        <td className="px-4 py-2.5">
+                                                            <div className="font-bold">{h.stockName}</div>
+                                                            <div className="text-[11px] text-slate-500 font-mono">{h.stockCode}</div>
+                                                        </td>
+                                                        <td className="px-3 py-2.5 text-right tabular-nums">
+                                                            {h.quantity.toLocaleString()}주 <span className="text-slate-500">({h.orderableQty})</span>
+                                                        </td>
+                                                        <td className="px-3 py-2.5 text-right tabular-nums">{fmtWon(h.avgPrice)}</td>
+                                                        <td className="px-3 py-2.5 text-right tabular-nums font-semibold">{fmtWon(h.currentPrice)}</td>
+                                                        <td className="px-3 py-2.5 text-right tabular-nums">{fmtWon(h.evalAmount)}</td>
+                                                        <td className={classNames('px-4 py-2.5 text-right tabular-nums font-bold', up ? 'text-emerald-400' : 'text-rose-400')}>
+                                                            {up ? '+' : ''}{fmtWon(h.pnl)} ({up ? '+' : ''}{Number(h.returnRate).toFixed(2)}%)
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                                            <div className="inline-flex items-center justify-end gap-1.5">
+                                                                <button
+                                                                    onClick={() => {
+                                                                        const input = window.prompt(`${h.stockName}(${h.stockCode}) 시장가 추가 매수 수량(주)을 입력하세요.`, '1');
+                                                                        if (!input) return;
+                                                                        const addQty = parseInt(input, 10);
+                                                                        if (!addQty || addQty <= 0) return;
+                                                                        handleKisOrder({ stockCode: h.stockCode, side: 'BUY', qty: addQty, price: 0, ordDvsn: '01' });
+                                                                    }}
+                                                                    disabled={kisOrdering}
+                                                                    className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-400 border border-rose-500/30 text-[11px] font-bold disabled:opacity-40"
+                                                                >
+                                                                    추가 매수
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => {
+                                                                        if (window.confirm(`${h.stockName}(${h.stockCode}) ${h.orderableQty}주를 시장가로 매도할까요?`)) {
+                                                                            handleKisOrder({ stockCode: h.stockCode, side: 'SELL', qty: h.orderableQty, price: 0, ordDvsn: '01' });
+                                                                        }
+                                                                    }}
+                                                                    disabled={kisOrdering || h.orderableQty <= 0}
+                                                                    className="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-400 border border-blue-500/30 text-[11px] font-bold disabled:opacity-40"
+                                                                >
+                                                                    시장가 매도
+                                                                </button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {/* KIS 당일 주문/체결 내역 */}
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                            <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between">
+                                <h2 className="text-sm font-bold">당일 KIS 주문·체결 내역 ({(kisData?.orders || []).length}건)</h2>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead className="bg-[var(--theme-bg)]/50 text-slate-400 border-b border-[var(--theme-border)]">
+                                        <tr>
+                                            <th className="text-left px-4 py-2 font-semibold">시각</th>
+                                            <th className="text-left px-3 py-2 font-semibold">종목</th>
+                                            <th className="text-center px-3 py-2 font-semibold">구분</th>
+                                            <th className="text-right px-3 py-2 font-semibold">주문(체결)</th>
+                                            <th className="text-right px-4 py-2 font-semibold">체결단가</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[var(--theme-border)]">
+                                        {(kisData?.orders || []).length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                                                    오늘 접수된 KIS 모의투자 주문 내역이 없습니다.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            (kisData?.orders || []).map((o, idx) => (
+                                                <tr key={`${o.orderNo}-${idx}`} className="hover:bg-[var(--theme-bg)]/30">
+                                                    <td className="px-4 py-2 font-mono text-slate-400">{o.orderTime}</td>
+                                                    <td className="px-3 py-2 font-bold">{o.stockName} <span className="text-slate-500 font-mono">({o.stockCode})</span></td>
+                                                    <td className="px-3 py-2 text-center">
+                                                        <span className={classNames(
+                                                            'px-2 py-0.5 rounded text-[10px] font-bold',
+                                                            o.side === 'BUY' ? 'bg-rose-500/15 text-rose-400' : 'bg-blue-500/15 text-blue-400'
+                                                        )}>
+                                                            {o.sideName || o.side}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-3 py-2 text-right tabular-nums">{o.ordQty}주 ({o.execQty}주)</td>
+                                                    <td className="px-4 py-2 text-right tabular-nums">{fmtWon(o.execPrice || o.ordPrice)}</td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                ) : (
+                <>
 
                 {(!marketOpen || noticeMsg) && (
                     <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center gap-2">
@@ -428,6 +942,8 @@ const AiPaperTrading = () => {
                         </div>
                     )}
                 </div>
+                </>
+                )}
 
             </div>
 

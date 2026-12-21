@@ -1,6 +1,23 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.20) - DB 스키마(`schema.sql`) 39개 테이블 현행화 & 마스터 시드 데이터 백업 🗄️ 🔐
+## 🚀 최신 업데이트 현황 (v17.21) - KIS 모의투자 실계좌(`50229315-01`) 연동 & AI 자율매매(단타·스윙·중기 / -3% 손절) 구축 🏦 ⚡
+
+### 1. KIS 모의투자 전용 주문·잔고 서비스 구축 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [application.yml](file:///Projects/stockPlus/backend/src/main/resources/application.yml#L51-L60))
+- KIS 모의투자 서버(`https://openapivts.koreainvestment.com:29443`) 전용 OAuth 토큰 캐싱(23h), `hashkey` 발급, 잔고(`VTTC8434R`)·당일 체결(`VTTC8001R`)·현금 매수(`VTTC0802U`)·매도(`VTTC0801U`) 연동.
+- **최대 매수 한도 제어**: 1억 원 계좌 중 **총 매입 한도 `20,000,000원`** 제한 및 기보유 종목 중복 매수 방지.
+
+### 2. AI 자율매매 & 단타/스윙/중기 전략 · 손절 -3% ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java), [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml))
+- 30분 주기(`09:00~15:15`) AI 매수·매도 및 1분 주기 실시간 손절 감시(`AUTO ON` 시 KIS 모의계좌 동시 실행).
+- **자동 손절선 통일**: `-4.0%` → **`-3.0%`** 즉시 시장가 자동 매도.
+- **전략 모드 지원**: `⚡ 단타(SCALP: 400만/+3.5%/60점↑)` / `🌊 스윙(SWING: 500만/+7.0%/62점↑)` / `🏔️ 중기(MID: 650만/+15.0%/64점↑)`.
+
+### 3. `AI 모의투자` A안 2단 탭 UI ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx), [stockApi.js](file:///Projects/stockPlus/frontend/src/api/stockApi.js))
+- 기존 `AI 자율 모의투자 (자체 1,000만)` 탭 유지 + **`KIS 모의투자 실계좌 (50229315-01)`** 탭 추가.
+- `AUTO ON/OFF` 토글 스위치, `지금 KIS AI 매매 실행` 버튼, `단타/스윙/중기` 선택 버튼, 수동 주문 테스트 패널 및 보유종목 **`추가 매수` / `시장가 매도`** 원클릭 버튼 구현.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.20) - DB 스키마(`schema.sql`) 39개 테이블 현행화 & 마스터 시드 데이터 백업 🗄️ 🔐
 
 ### 1. 운영 DB 전체 DDL 현행화 ([schema.sql](file:///Projects/stockPlus/backend/src/main/resources/schema.sql))
 - 기존 구버전 `schema.sql`(29개 테이블)에서 누락되어 있던 10개 테이블(`ai_paper_*`, `ai_usage_log`, `daily_short_selling`, `real_estate_*`, `youtube_feeds`)과 최근 추가 컬럼(`patchtst_score`, `weight_patchtst`, `smart_money_score` 등)을 운영 DB 기준 **39개 전체 운영 테이블 DDL**로 현행화 (`CREATE TABLE IF NOT EXISTS`).
