@@ -5,7 +5,7 @@ import {
     fetchStockChart,
     fetchMarketInsightDetail,
     refreshMarketInsight,
-    fetchRecentNews,
+    fetchNaverMainNews,
     fetchRealEstateSummary,
     fetchRealEstateRankings,
     fetchMarketCapRankings
@@ -97,14 +97,14 @@ export const useMarketHome = () => {
         try {
             const [insightRes, newsRes, reSummaryRes, reRankRes, capRes] = await Promise.allSettled([
                 fetchMarketInsightDetail(),
-                fetchRecentNews(),
+                fetchNaverMainNews(8),
                 fetchRealEstateSummary('KB', 'WEEKLY', ''),
                 fetchRealEstateRankings('KB', 'WEEKLY', '', 'ALL', 'UP', 5),
                 fetchMarketCapRankings('KOSPI', 'marketValue', 1, 5, true)
             ]);
 
             if (insightRes.status === 'fulfilled' && insightRes.value) setInsight(insightRes.value);
-            if (newsRes.status === 'fulfilled' && Array.isArray(newsRes.value)) setNews(newsRes.value.slice(0, 6));
+            if (newsRes.status === 'fulfilled' && Array.isArray(newsRes.value)) setNews(newsRes.value.slice(0, 8));
             if (reSummaryRes.status === 'fulfilled' && reSummaryRes.value) setRealEstateSummary(reSummaryRes.value);
             if (reRankRes.status === 'fulfilled' && Array.isArray(reRankRes.value)) setRealEstateTop(reRankRes.value);
             if (capRes.status === 'fulfilled' && Array.isArray(capRes.value?.stocks)) {

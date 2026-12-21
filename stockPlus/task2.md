@@ -14,10 +14,11 @@
 
 ## 🚀 이전 업데이트 현황 (v17.24) - 네이버 증권 오늘의 주요뉴스 & 시황홈·트레이딩홈 카드 재배치 📰 🧹
 
-### 1. 네이버 증권 주요뉴스 API 연동 및 트레이딩 홈 뉴스 교체 ([NaverService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NaverService.java#L131-L189), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L254-L257), [NewsFeed.jsx](file:///Projects/stockPlus/frontend/src/components/NewsFeed.jsx))
+### 1. 네이버 증권 주요뉴스 API 연동 및 시황홈 적용 ([NaverService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NaverService.java#L131-L189), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L254-L257), [MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx#L365-L413))
 - 네이버 증권 주요뉴스 API(`m.stock.naver.com/api/news/list?category=mainnews`)를 5분 캐시와 함께 연동(`/api/dashboard/naver-main-news`, `/api/dashboard/market-insight/detail`).
 - 삼프로TV/유튜브 영상 섹션은 제외하고 순수 증시 주요뉴스(제목·요약·언론사·시각·썸네일·원문 링크)만 깔끔하게 제공.
-- 트레이딩 홈(`Dashboard`)의 기존 `실시간 주요 뉴스`를 네이버 증권 스타일 **오늘의 증시 주요뉴스**로 교체하고, AI 상세 리포트([AiInsightDetail.jsx](file:///Projects/stockPlus/frontend/src/components/AiInsightDetail.jsx#L434-L485)) 하단에도 동일 뉴스 섹션 추가.
+- **시황홈(`/`)**의 기존 `실시간 시장 속보`를 네이버 증권 스타일 **오늘의 증시 주요뉴스**로 교체하고, AI 상세 리포트([AiInsightDetail.jsx](file:///Projects/stockPlus/frontend/src/components/AiInsightDetail.jsx#L434-L485)) 하단에도 동일 뉴스 섹션 추가.
+- **트레이딩 홈(`/trading`)** 뉴스([NewsFeed.jsx](file:///Projects/stockPlus/frontend/src/components/NewsFeed.jsx), [Dashboard.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard.jsx))는 기존 `실시간 주요 뉴스` + `AI Summary` 버전을 그대로 유지.
 
 ### 2. 시황홈 ↔ 트레이딩 홈 위젯 재배치 ([MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx), [MarketHome_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Mobile.jsx), [Dashboard_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Desktop.jsx), [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx))
 - **시황홈(`/`)**: 기존 한 줄 요약 대신 트레이딩 홈에 있던 **풀버전 `AI Market Insight` 카드**(배경 이미지·즉시 새로고침·상세 이동·`1.~4.` 포인트 마크다운 전체)로 업그레이드.

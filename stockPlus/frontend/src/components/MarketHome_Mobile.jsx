@@ -242,22 +242,46 @@ const MarketHomeMobile = ({ logic }) => {
                 </div>
             )}
 
-            {/* News Feed */}
+            {/* Naver Finance Main News */}
             <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4">
-                <div className="text-xs font-black text-[var(--theme-text)] mb-2.5 flex items-center gap-1.5">
-                    <Newspaper size={14} className="text-indigo-400" />
-                    실시간 시장 속보
+                <div className="flex items-center justify-between mb-2.5">
+                    <div className="text-xs font-black text-[var(--theme-text)] flex items-center gap-1.5">
+                        <Newspaper size={14} className="text-emerald-400" />
+                        오늘의 증시 주요뉴스
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            네이버 증권
+                        </span>
+                    </div>
                 </div>
                 <div className="space-y-2">
-                    {news.slice(0, 4).map((item, idx) => (
+                    {news.slice(0, 6).map((item, idx) => (
                         <a
-                            key={idx}
-                            href={item.link || item.url || '#'}
+                            key={item.link || idx}
+                            href={item.link || '#'}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="block p-2.5 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/40"
+                            className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/40"
                         >
-                            <div className="text-xs font-bold text-[var(--theme-text)] line-clamp-2">{item.title}</div>
+                            <div className="flex-1 min-w-0 space-y-1">
+                                <div className="text-xs font-bold text-[var(--theme-text)] line-clamp-2">{item.title}</div>
+                                <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-semibold">
+                                    <span>{item.press || '뉴스'}</span>
+                                    {item.publishedAt && (
+                                        <>
+                                            <span>·</span>
+                                            <span className="tabular-nums">{item.publishedAt}</span>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                            {item.thumbUrl && (
+                                <img
+                                    src={item.thumbUrl}
+                                    alt=""
+                                    loading="lazy"
+                                    className="w-14 h-10 rounded-lg object-cover shrink-0 border border-[var(--theme-border)]/50 bg-slate-900"
+                                />
+                            )}
                         </a>
                     ))}
                 </div>

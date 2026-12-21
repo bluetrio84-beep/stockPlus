@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { fetchWatchlist, addToWatchlist, deleteFromWatchlist, deleteAllFromWatchlist, searchStocks, fetchStockChart, fetchStockPrice, fetchNaverMainNews, fetchKisVtsDashboard, fetchMarketInsight, refreshMarketInsight, fetchSpecialReport, toggleFavorite, fetchTopRankings } from '../api/stockApi';
+import { fetchWatchlist, addToWatchlist, deleteFromWatchlist, deleteAllFromWatchlist, searchStocks, fetchStockChart, fetchStockPrice, fetchRecentNews, fetchKisVtsDashboard, fetchMarketInsight, refreshMarketInsight, fetchSpecialReport, toggleFavorite, fetchTopRankings } from '../api/stockApi';
 import classNames from 'classnames';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
@@ -320,7 +320,7 @@ function Dashboard() {
 
   useEffect(() => {
     const loadData = () => {
-        fetchNaverMainNews(15).then(data => {
+        fetchRecentNews().then(data => {
             if (data && Array.isArray(data) && data.length > 0) {
                 setNews(data);
             }

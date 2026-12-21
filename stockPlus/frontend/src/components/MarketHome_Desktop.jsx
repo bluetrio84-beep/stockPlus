@@ -362,33 +362,52 @@ const MarketHomeDesktop = ({ logic }) => {
                         </div>
                     </div>
 
-                    {/* Recent News Feed */}
+                    {/* Naver Finance Main News */}
                     <div className="bg-[var(--theme-header)]/95 border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg">
                         <div className="flex items-center justify-between mb-3">
                             <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2">
-                                <Newspaper size={16} className="text-indigo-400" />
-                                실시간 시장 속보
+                                <Newspaper size={16} className="text-emerald-400" />
+                                오늘의 증시 주요뉴스
+                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                    네이버 증권
+                                </span>
                             </h3>
-                            <Activity size={14} className="text-slate-500" />
+                            <span className="text-[11px] text-slate-400 tabular-nums">{news.length}건</span>
                         </div>
-                        <div className="space-y-2.5">
+                        <div className="space-y-2.5 max-h-[420px] overflow-y-auto custom-scrollbar pr-0.5">
                             {news.length > 0 ? news.map((item, idx) => (
                                 <a
-                                    key={idx}
-                                    href={item.link || item.url || '#'}
+                                    key={item.link || idx}
+                                    href={item.link || '#'}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="block p-2.5 rounded-xl bg-[var(--theme-bg)]/50 hover:bg-[var(--theme-bg)] border border-transparent hover:border-[var(--theme-border)] transition-all"
+                                    className="group flex items-start justify-between gap-3 p-2.5 rounded-xl bg-[var(--theme-bg)]/50 hover:bg-[var(--theme-bg)] border border-transparent hover:border-emerald-500/40 transition-all"
                                 >
-                                    <div className="text-xs font-bold text-[var(--theme-text)] line-clamp-2 leading-snug">
-                                        {item.title}
+                                    <div className="flex-1 min-w-0 space-y-1">
+                                        <div className="text-xs font-bold text-[var(--theme-text)] group-hover:text-emerald-400 transition-colors line-clamp-2 leading-snug">
+                                            {item.title}
+                                        </div>
+                                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-semibold">
+                                            <span>{item.press || '뉴스'}</span>
+                                            {item.publishedAt && (
+                                                <>
+                                                    <span>·</span>
+                                                    <span className="tabular-nums">{item.publishedAt}</span>
+                                                </>
+                                            )}
+                                        </div>
                                     </div>
-                                    <div className="text-[10px] text-slate-500 font-semibold mt-1">
-                                        {item.press || item.source || '뉴스'}
-                                    </div>
+                                    {item.thumbUrl && (
+                                        <img
+                                            src={item.thumbUrl}
+                                            alt=""
+                                            loading="lazy"
+                                            className="w-16 h-12 rounded-lg object-cover shrink-0 border border-[var(--theme-border)]/50 bg-slate-900"
+                                        />
+                                    )}
                                 </a>
                             )) : (
-                                <div className="py-6 text-center text-xs text-slate-400">최신 속보를 불러오는 중...</div>
+                                <div className="py-6 text-center text-xs text-slate-400">주요뉴스를 불러오는 중...</div>
                             )}
                         </div>
                     </div>
