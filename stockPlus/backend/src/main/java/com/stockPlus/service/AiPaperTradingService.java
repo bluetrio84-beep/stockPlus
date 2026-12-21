@@ -361,9 +361,11 @@ public class AiPaperTradingService {
         String cleaned = aiRaw.replaceAll("```json", "").replaceAll("```", "").trim();
         int firstBrace = cleaned.indexOf('{');
         int lastBrace = cleaned.lastIndexOf('}');
-        if (firstBrace >= 0 && lastBrace > firstBrace) {
-            cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+        if (firstBrace < 0 || lastBrace <= firstBrace) {
+            paperMapper.insertLog(usrId, "Gemini 서버 일시 지연으로 이번 사이클은 안전하게 관망했습니다.", "HOLD (서버 지연 관망)");
+            return;
         }
+        cleaned = cleaned.substring(firstBrace, lastBrace + 1);
 
         List<String> actionsTaken = new ArrayList<>();
         String marketSummary = "AI 시장 분석 완료";

@@ -131,7 +131,7 @@ public class GeminiService {
     public String getCompletion(String prompt, String requestType, String usrId) {
         if (enableExternalApi && apiKey != null && !apiKey.trim().isEmpty() && !"NONE".equalsIgnoreCase(apiKey)) {
             // [최적화] 일시적 503/네트워크 지연 대비 최대 2회 시도
-            for (int attempt = 1; attempt <= 2; attempt++) {
+            for (int attempt = 1; attempt <= 3; attempt++) {
                 try {
                     if (attempt > 1) {
                         Thread.sleep(1000);
@@ -171,7 +171,9 @@ public class GeminiService {
                     }
                 } catch (Exception e) {
                     log.warn(">>> [Gemini API Call Exception Attempt {}] {}", attempt, e.getMessage());
-                    if (attempt == 2) {
+                    if (attempt < 3) {
+                        try { Thread.sleep(1500L * attempt); } catch (InterruptedException ignored) {}
+                    } else {
                         log.warn(">>> All attempts failed, switching to 0-cost Free Smart Fallback for: {}", requestType);
                     }
                 }
@@ -208,6 +210,8 @@ public class GeminiService {
                    "[STOCK_1]외국인과 기관의 강력한 동반 순매수가 포착되며 기술적 바닥권을 탈출하는 강력한 양봉 캔들을 형성하고 있습니다. " +
                    "[STOCK_2]업종 내 밸류에이션 매력과 함께 프로그램 순매수가 꾸준히 유입되며 중기 이동평균선 안착을 시도하고 있습니다. " +
                    "[STOCK_3]낙폭 과대 구간에서의 거래량 급증과 함께 스마트머니의 선제적 매집 시그널이 뚜렷하게 관측됩니다.";
+        } else if ("AI_PAPER_TRADING".equalsIgnoreCase(requestType)) {
+            return "{\"marketSummary\":\"Gemini 서버 일시 지연(503/Fallback)으로 이번 사이클은 안전하게 관망했습니다.\",\"decisions\":[]}";
         }
         return "종합 시장 데이터를 바탕으로 지수 지지선 및 개별 종목 수급 동향을 점검하였습니다.";
     }

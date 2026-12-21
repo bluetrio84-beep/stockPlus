@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.02) - 네이버 블로그 자동 임시저장 이미지·서식(글자 크기/색상/볼드) 완벽 지원 & 모바일 검증 완료 📝 🖼️ 💎
+## 🚀 최신 업데이트 현황 (v17.03) - Gemini API 503 재시도(백오프) 및 AI 모의투자 Fallback 안전 관망 처리 보강 🛡️ 🔄 💎
+
+### 1. Gemini API 일시 지연(503) 대응 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L139-L216))
+- API 호출 재시도를 최대 3회(`1.5초`, `3.0초` 백오프)로 확장해 일시적 503 과부하 시 자동 복구율 향상.
+- `AI_PAPER_TRADING` 요청 실패 시 일반 텍스트 대신 유효한 안전 관망 JSON 반환.
+
+### 2. 파싱 오류 방어 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java#L360-L369))
+- 비-JSON 응답 수신 시 에러 로그 대신 `HOLD (서버 지연 관망)`으로 깔끔하게 기록.
+- **배포**: `stockplus-backend-1` 컨테이너 재빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.02) - 네이버 블로그 자동 임시저장 이미지·서식(글자 크기/색상/볼드) 완벽 지원 & 모바일 검증 완료 📝 🖼️ 💎
 
 ### 1. 이미지 + 리치 서식(글자 크기·색상·볼드) 통합 지원 ([naver_blog_draft.py](file:///Projects/stockPlus/collector/naver_blog_draft.py))
 - **이미지 자동 업로드**: `/api/notes/images/...` 등 본문 `<img>` 태그를 백엔드(`127.0.0.1:8080`)·외부 URL·Base64에서 추출해 스마트에디터 `사진` 업로더(`expect_file_chooser`)로 순차 삽입.
