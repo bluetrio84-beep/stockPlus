@@ -76,7 +76,7 @@ class StockPatchTST(nn.Module):
 
     def forward(self, x):
         b, t, c = x.shape
-        x = x.view(b, self.num_patches, self.patch_len * c)
+        x = x.reshape(b, self.num_patches, self.patch_len * c)
         x = self.patch_proj(x) + self.pos_embed
         x = self.encoder(x)
         x = x.mean(dim=1)
@@ -250,7 +250,9 @@ class AIEngine:
                         if self.patchtst_model is not None:
                             patchtst_pred = float(self.patchtst_model(input_tensor20).item())
                         else: patchtst_pred = lstm_pred
-                    except: patchtst_pred = lstm_pred
+                    except Exception as ex:
+                        print(f"> [AIEngine] PatchTST inference error ({stock_code}): {ex}")
+                        patchtst_pred = lstm_pred
 
                 # 4. XGBoost Stacking Meta-Learner (8개 피처)
                 xgb_pred = (lstm_pred + tcn_pred) / 2

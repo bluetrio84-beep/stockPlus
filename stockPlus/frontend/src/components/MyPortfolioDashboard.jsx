@@ -247,8 +247,8 @@ const MyPortfolioDashboard = () => {
                                 </div>
                                 <div className="flex-1 flex flex-col gap-2 justify-center transition-colors">
                                     <div className="bg-indigo-600/10 p-3 rounded-lg border border-indigo-500/20 transition-colors">
-                                        <span className="text-[10px] text-indigo-400 font-black uppercase tracking-widest block mb-1 leading-none transition-colors">AI Tactical Verdict</span>
-                                        <p className="text-[var(--theme-text)] text-[12px] font-bold leading-snug tracking-tight transition-colors">{insight.scenario}</p>
+                                        <span className="text-[10px] text-indigo-400 font-black uppercase tracking-widest block mb-1.5 leading-none transition-colors">AI Tactical Verdict</span>
+                                        <p className="text-[var(--theme-text)] text-[11.5px] font-semibold leading-relaxed tracking-tight whitespace-pre-line transition-colors">{insight.scenario}</p>
                                     </div>
                                     <div className="flex flex-wrap gap-1.5 justify-start transition-colors">
                                         <span className="px-2 py-0.5 text-[10px] font-black rounded border bg-indigo-500/20 text-indigo-600 border-indigo-500/30 leading-none h-6 flex items-center justify-center transition-colors">TOTAL {insight.total_score || 0}점</span>

@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.18) - `My-Dashboard` 동적 `AI Tactical Verdict` 개편 & 스마트머니 일별 프로그램 수급 정밀화 💎 ⚡
+## 🚀 최신 업데이트 현황 (v17.19) - `AI Tactical Verdict` 3단 실측 브리핑 고도화 & `PatchTST` 추론 버그 수정 🧠 ⚡ 💎
+
+### 1. `AI Tactical Verdict` 3단 실측 브리핑 고도화 ([blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py#L262-L357), [MyPortfolioDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/MyPortfolioDashboard.jsx#L249-L252))
+- `build_tactical_verdict()` 신설: `holdings.avg_price` 대비 수익률, 5일/20일선 정·역배열, 52주 고점 괴리율, `RSI`, 외인·기관 5일/20일 수급 및 프로그램 억대 순매수, 스마트머니 `S-Score`, 공매도 숏커버링 압력, 5대 모델 강점/약점, 20일선 기준 실전 대응 전략을 `추세·위치` / `수급·세력` / `AI·전략` 3단 불릿으로 제공.
+- `MyPortfolioDashboard.jsx`: `whitespace-pre-line leading-relaxed` 적용으로 3단 전술 브리핑 가독성 개선.
+
+### 2. `StockPatchTST` 추론 폴백 버그 수정 ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py#L77-L83))
+- `StockPatchTST.forward()`에서 `x.view(...)`가 비연속 텐서 입력 시 `RuntimeError`를 일으켜 `except:`에서 `lstm_pred`로 폴백되던 버그를 `x.reshape(...)`로 수정해 `PatchTST` 독립 추론 복구.
+- 추론 예외 발생 시 원인 파악이 가능하도록 `except Exception as ex:` 로깅 추가 (`train_model.py`는 연속 배치 텐서로 정상 학습 완료 확인).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.18) - `My-Dashboard` 동적 `AI Tactical Verdict` 개편 & 스마트머니 일별 프로그램 수급 정밀화 💎 ⚡
 
 ### 1. `My-Dashboard` 카드·모달 개편 ([MyPortfolioDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/MyPortfolioDashboard.jsx), [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py))
 - 의미가 불명확하던 `3D PROB`(`total*0.7+15`)과 `상승신뢰도` 태그, 중복 장문 서사(`interpretation`)를 카드·모달에서 제거.

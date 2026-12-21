@@ -58,7 +58,7 @@ class BlackBoxAnalyst:
     def fetch_user_holdings(self):
         with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
             cursor.execute("SET NAMES utf8mb4")
-            cursor.execute("SELECT h.USRID, h.stock_code, m.stock_name, m.industry_name FROM holdings h JOIN stock_master m ON h.stock_code = m.stock_code WHERE h.quantity > 0")
+            cursor.execute("SELECT h.USRID, h.stock_code, h.avg_price, m.stock_name, m.industry_name FROM holdings h JOIN stock_master m ON h.stock_code = m.stock_code WHERE h.quantity > 0")
             return cursor.fetchall()
 
     def get_multi_whale_accumulation(self, code):
@@ -259,6 +259,103 @@ class BlackBoxAnalyst:
             print(f"> [BlackBox] Narrative Matrix Error: {e}")
             return f"지휘 보고: {name} 종목은 현재 데이터 기반의 정밀 분석 중이며, {industry} 섹터의 핵심 흐름을 충실히 반영하고 있습니다."
 
+    def build_tactical_verdict(self, data, holding, sentiment):
+        tot = float(data.get('total_score') or 0)
+        q_sc = float(data.get('quant') or 0)
+        l_sc = float(data.get('lstm') or 0)
+        t_sc = float(data.get('tcn') or 0)
+        p_sc = float(data.get('patchtst') or 0)
+        x_sc = float(data.get('xgb') or 0)
+        s_sc = float(data.get('smart_money') or 0)
+
+        price = float(data.get('current_price') or 0)
+        avg_price = float(holding.get('avg_price') or 0)
+        ma5 = float(data.get('ma5') or price)
+        ma20 = float(data.get('ma20') or price)
+        h52_gap = float(data.get('h52_gap') or 0)
+        rsi_val = float(data.get('rsi') or 50)
+        short_gap = float(data.get('short_gap') or 0)
+
+        f5d = int(data.get('multiWhale', {}).get('foreigner', {}).get('vol5d', 0) or 0)
+        i5d = int(data.get('multiWhale', {}).get('institution', {}).get('vol5d', 0) or 0)
+        f20d = int(data.get('multiWhale', {}).get('foreigner', {}).get('vol20d', 0) or 0)
+        i20d = int(data.get('multiWhale', {}).get('institution', {}).get('vol20d', 0) or 0)
+        f_amt = float(data.get('f_net_amt') or 0)
+        inst_amt = float(data.get('inst_net_amt') or 0)
+        pgm_amt = float(data.get('program_net_amt') or 0)
+
+        # 1) 보유 수익률 & 기술적 추세
+        if avg_price > 0 and price > 0:
+            pnl_pct = ((price - avg_price) / avg_price) * 100
+            pnl_str = f"평단 대비 {'+' if pnl_pct >= 0 else ''}{pnl_pct:.1f}%"
+        else:
+            pnl_pct = 0.0
+            pnl_str = "현재가 기준"
+
+        if price >= ma5 >= ma20 and ma20 > 0:
+            trend_str = "단기 정배열 상향"
+        elif price >= ma20 and ma20 > 0:
+            trend_str = "20일선 지지 구간"
+        elif ma5 > 0 and price >= ma5:
+            trend_str = "단기 반등 시도"
+        else:
+            trend_str = "이평선 하단 약세"
+
+        rsi_str = (
+            f"RSI {rsi_val:.0f}(과열 경계)" if rsi_val >= 70
+            else f"RSI {rsi_val:.0f}(강세권)" if rsi_val >= 55
+            else f"RSI {rsi_val:.0f}(과매도)" if rsi_val <= 35
+            else f"RSI {rsi_val:.0f}(중립)"
+        )
+        h52_str = f"52주 고점 대비 {h52_gap:+.1f}%" if h52_gap < 0 else "52주 신고가 영역"
+        line1 = f"• 추세·위치: {pnl_str} · {trend_str}, {h52_str} · {rsi_str}"
+
+        # 2) 수급 · 세력 · 공매도
+        if f5d > 0 and i5d > 0:
+            flow_5d = "외인·기관 5일 동반 순매수"
+        elif f5d > 0:
+            flow_5d = "외국인 5일 순매수(기관 관망/매도)"
+        elif i5d > 0:
+            flow_5d = "기관 5일 순매수(외인 관망/매도)"
+        else:
+            flow_5d = "외인·기관 5일 동반 순매도"
+
+        mid_flow = "20일 누적 매집 우위" if (f20d + i20d) > 0 else "20일 누적 수급 이탈"
+        amt_parts = []
+        if abs(f_amt) >= 1.0: amt_parts.append(f"외인 {f_amt:+.1f}억")
+        if abs(inst_amt) >= 1.0: amt_parts.append(f"기관 {inst_amt:+.1f}억")
+        if abs(pgm_amt) >= 1.0: amt_parts.append(f"프로그램 {pgm_amt:+.1f}억")
+        amt_str = f" ({', '.join(amt_parts)})" if amt_parts else ""
+
+        smart_str = (
+            f"세력 잠행매집 강함(S {s_sc:.0f}점)" if s_sc >= 85
+            else f"세력 매집 유입(S {s_sc:.0f}점)" if s_sc >= 65
+            else f"세력 수급 약화(S {s_sc:.0f}점)"
+        )
+        short_str = f" · 숏커버 압력(+{short_gap:.1f}%)" if short_gap >= 3.0 else ""
+        line2 = f"• 수급·세력: {flow_5d} / {mid_flow}{amt_str} · {smart_str}{short_str}"
+
+        # 3) AI 모델 합의도 & 전술 대응
+        model_scores = {"퀀트": q_sc, "LSTM": l_sc, "TCN": t_sc, "PatchTST": p_sc, "XGB": x_sc}
+        top_model = max(model_scores.items(), key=lambda kv: kv[1])
+        weak_model = min(model_scores.items(), key=lambda kv: kv[1])
+        news_tag = "뉴스 호재" if "Positive" in sentiment else ("뉴스 악재" if "Negative" in sentiment else "뉴스 중립")
+
+        ma20_ref = f"{ma20:,.0f}원" if ma20 > 0 else "20일선"
+        if rsi_val >= 72 and pnl_pct > 5:
+            action = f"단기 과열 구간으로 5일선 이탈 시 분할 익절·트레일링 스톱 권장"
+        elif tot >= 68:
+            action = f"{ma20_ref} 지지 기반 보유 유지, 눌림목 시 비중 확대 유효"
+        elif tot >= 56:
+            action = f"추세 양호 구간으로 {ma20_ref} 이탈 여부 확인하며 보유·선별 대응"
+        elif tot >= 48:
+            action = f"방향성 탐색 중 — 60점 돌파 및 외인·기관 수급 재유입 확인 후 대응"
+        else:
+            action = f"{ma20_ref} 회복 전 추격·물타기 자제, 반등 시 비중 축소·리스크 관리 우선"
+
+        line3 = f"• AI·전략: {top_model[0]}({top_model[1]:.0f}) 강점 vs {weak_model[0]}({weak_model[1]:.0f}) 둔화 · {news_tag} → {action}"
+        return f"{line1}\n{line2}\n{line3}"
+
     def execute(self):
         self.connect()
         self.ai.connect()
@@ -287,12 +384,6 @@ class BlackBoxAnalyst:
                 data['radar']['interpretation'] = interpretation
 
                 tot = data['total_score']
-                p_sc = data['patchtst']
-                s_sc = data['smart_money']
-                rsi_val = float(data.get('rsi', 50))
-                f5d = int(data.get('multiWhale', {}).get('foreigner', {}).get('vol5d', 0) or 0)
-                i5d = int(data.get('multiWhale', {}).get('institution', {}).get('vol5d', 0) or 0)
-
                 if tot >= 70:
                     signal_label = "강력 매수 우위"
                 elif tot >= 58:
@@ -302,13 +393,7 @@ class BlackBoxAnalyst:
                 else:
                     signal_label = "약세 · 주의"
 
-                flow_msg = "외인·기관 동반 순매수 유입" if (f5d > 0 and i5d > 0) else ("외국인 중심 수급 유입" if f5d > 0 else ("기관 중심 수급 유입" if i5d > 0 else "외인·기관 순매도 우위"))
-                if tot >= 62:
-                    scenario_msg = f"20일 추세(PatchTST {p_sc}점)와 종합 점수({tot}점)가 강세권입니다. {flow_msg} 흐름 속에 보유·눌림목 대응이 유효합니다."
-                elif tot >= 50:
-                    scenario_msg = f"종합 {tot}점 중립 구간으로 {flow_msg} 상태입니다. RSI {rsi_val:.0f} 기준 추세 강화 여부(60점 돌파)를 확인하며 대응하세요."
-                else:
-                    scenario_msg = f"AI 종합({tot}점)이 50점 미만 약세 구간이며 {flow_msg}입니다. 수급 회복 확인 전까지 추격 매수는 자제하세요."
+                scenario_msg = self.build_tactical_verdict(data, h, sentiment)
 
                 insight_obj = {
                     "stockCode": code, "stockName": name, "industry": industry,
