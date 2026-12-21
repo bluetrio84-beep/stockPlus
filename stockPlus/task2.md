@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.08) - 글로벌 종합 시황 홈(PC·모바일) 신설 & 실시간 매크로/미국증시 API 확장 🌐 📈 💎
+## 🚀 최신 업데이트 현황 (v17.09) - AI 시장 브리핑 키워드 클릭형 심층 분석 팝업 & 고속 응답 최적화 ⚡ 🔍 💎
+
+### 1. 키워드별 실시간 뉴스·AI 심층 분석 팝업 ([AiInsightDetail.jsx](file:///Projects/stockPlus/frontend/src/components/AiInsightDetail.jsx), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L256-L261))
+- `오늘의 AI 시장 브리핑` 상단 키워드 네모박스(환율·부동산·코스피 등)를 PC·모바일 모두에서 클릭 가능한 인터랙티브 버튼으로 개선.
+- 클릭 시 `GET /api/dashboard/keywords/analyze`를 호출해 해당 키워드의 최신 네이버 뉴스 헤드라인과 Gemini AI 4단계 분석(핵심 현황 / 모멘텀·리스크 / 향후 전망 / 대응 전략) 팝업을 표시 (`다시 분석` 버튼 지원).
+
+### 2. 고속 AI 응답 & 30분 서버 캐싱 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L128-L169), [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java#L317-L379))
+- 실시간 팝업 전용 `getFastCompletion` (15초 타임아웃·간결 출력) 및 `ConcurrentHashMap` 기반 30분 캐시를 적용해 응답 시간을 **66초 → 2.75초** (캐시 재조회 **0.004초**)로 단축.
+- 프론트엔드 로딩 모달에 실시간 경과 시간(초) 카운터 추가.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.08) - 글로벌 종합 시황 홈(PC·모바일) 신설 & 실시간 매크로/미국증시 API 확장 🌐 📈 💎
 
 ### 1. 백엔드 글로벌 매크로·미국증시 API 통합 ([KisStockService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java))
 - `YAHOO_MACRO_SPECS` / `YAHOO_CHART_SYMBOLS` 매핑을 도입해 미국 지수(`US_SP500`, `US_NASDAQ`, `US_DOW`, `US_SOX`), 원자재(`CM_GOLD`, `CM_WTI`), 미 국채 10년물(`US_10Y`), 비트코인(`CR_BTC`), 환율(`FX_USDKRW`, `FX_JPYKRW`) 실시간 시세 및 3개월 일봉 차트 조회 통합.

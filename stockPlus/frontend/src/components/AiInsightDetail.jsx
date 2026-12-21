@@ -2,9 +2,9 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     ArrowLeft, Sparkles, RefreshCw, TrendingUp, TrendingDown,
-    Clock, Tag, BarChart3, Layers, Activity
+    Clock, Tag, BarChart3, Layers, Activity, X, Newspaper, Loader2
 } from 'lucide-react';
-import { fetchMarketInsightDetail, refreshMarketInsight } from '../api/stockApi';
+import { fetchMarketInsightDetail, refreshMarketInsight, analyzeKeyword } from '../api/stockApi';
 import classNames from 'classnames';
 
 const renderHighlightText = (str) => {
@@ -90,6 +90,56 @@ const AiInsightDetail = () => {
     const [detail, setDetail] = useState(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [selectedKeyword, setSelectedKeyword] = useState(null);
+    const [keywordResult, setKeywordResult] = useState(null);
+    const [keywordLoading, setKeywordLoading] = useState(false);
+    const [keywordElapsed, setKeywordElapsed] = useState(0);
+    const [keywordCache, setKeywordCache] = useState({});
+
+    useEffect(() => {
+        if (!keywordLoading) {
+            setKeywordElapsed(0);
+            return;
+        }
+        const timer = setInterval(() => {
+            setKeywordElapsed(prev => prev + 1);
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [keywordLoading]);
+
+    const handleKeywordClick = async (kw, forceRefresh = false) => {
+        if (!kw) return;
+        setSelectedKeyword(kw);
+        if (!forceRefresh && keywordCache[kw]) {
+            setKeywordResult(keywordCache[kw]);
+            setKeywordLoading(false);
+            return;
+        }
+        setKeywordResult(null);
+        setKeywordLoading(true);
+        try {
+            const res = await analyzeKeyword(kw, forceRefresh);
+            if (res && res.analysis) {
+                setKeywordResult(res);
+                setKeywordCache(prev => ({ ...prev, [kw]: res }));
+            } else {
+                setKeywordResult({
+                    keyword: kw,
+                    analysis: '1. **응답 지연**: AI 분석 응답을 받지 못했습니다. 우측 상단 \'다시 분석\' 버튼을 눌러주세요.',
+                    headlines: []
+                });
+            }
+        } catch (e) {
+            console.error('Keyword analyze failed:', e);
+            setKeywordResult({
+                keyword: kw,
+                analysis: '1. **분석 실패**: 일시적인 오류가 발생했습니다. 다시 시도해주세요.',
+                headlines: []
+            });
+        } finally {
+            setKeywordLoading(false);
+        }
+    };
 
     const loadDetail = useCallback(async () => {
         setLoading(true);
@@ -217,20 +267,24 @@ const AiInsightDetail = () => {
                     <>
                         {/* 핵심 브리핑 카드 */}
                         <section className="space-y-3">
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <h2 className="text-sm sm:text-base font-bold flex items-center gap-2">
                                     <Layers size={16} className="text-[var(--theme-point)]" />
                                     핵심 시황 포인트
                                 </h2>
-                                <div className="hidden sm:flex flex-wrap gap-1.5">
-                                    {keywords.slice(0, 5).map((kw, idx) => (
-                                        <span
+                                <div className="flex flex-wrap gap-1.5">
+                                    {keywords.slice(0, 6).map((kw, idx) => (
+                                        <button
                                             key={idx}
-                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--theme-header)] border border-[var(--theme-border)] text-slate-400"
+                                            type="button"
+                                            onClick={() => handleKeywordClick(kw)}
+                                            title={`${kw} AI 심층 분석 보기`}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--theme-header)] border border-[var(--theme-border)] text-slate-300 hover:border-[var(--theme-point)] hover:text-[var(--theme-point)] hover:bg-[var(--theme-point)]/10 active:scale-95 transition-all cursor-pointer shadow-sm"
                                         >
-                                            <Tag size={10} />
+                                            <Tag size={10} className="text-[var(--theme-point)]" />
                                             {kw}
-                                        </span>
+                                            <Sparkles size={10} className="text-amber-400 opacity-80" />
+                                        </button>
                                     ))}
                                 </div>
                             </div>
@@ -402,6 +456,110 @@ const AiInsightDetail = () => {
                     </>
                 )}
             </div>
+
+            {/* 키워드 AI 심층 분석 팝업 */}
+            {selectedKeyword && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
+                    onClick={() => setSelectedKeyword(null)}
+                >
+                    <div
+                        className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl shadow-2xl overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="px-5 py-4 border-b border-[var(--theme-border)] flex items-center justify-between gap-3 bg-gradient-to-r from-indigo-600/15 via-transparent to-cyan-500/10">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-xl bg-[var(--theme-point)]/15 text-[var(--theme-point)] flex items-center justify-center shrink-0">
+                                    <Sparkles size={16} />
+                                </div>
+                                <div className="min-w-0">
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+                                        AI KEYWORD DEEP DIVE
+                                    </div>
+                                    <h3 className="text-base font-black text-[var(--theme-text)] truncate">
+                                        {selectedKeyword}
+                                    </h3>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => handleKeywordClick(selectedKeyword, true)}
+                                    disabled={keywordLoading}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-[var(--theme-border)] hover:border-[var(--theme-point)] text-slate-300 disabled:opacity-50 cursor-pointer"
+                                >
+                                    <RefreshCw size={12} className={keywordLoading ? 'animate-spin' : ''} />
+                                    다시 분석
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedKeyword(null)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-[var(--theme-text)] hover:bg-[var(--theme-bg)] cursor-pointer"
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="p-5 overflow-y-auto custom-scrollbar space-y-5">
+                            {keywordLoading ? (
+                                <div className="py-14 flex flex-col items-center justify-center gap-3 text-slate-400">
+                                    <Loader2 size={28} className="animate-spin text-[var(--theme-point)]" />
+                                    <div className="text-sm font-bold text-[var(--theme-text)]">
+                                        최신 뉴스 검색 및 AI 분석을 생성하고 있습니다... ({keywordElapsed}초)
+                                    </div>
+                                    <div className="text-xs text-slate-400">
+                                        키워드: {selectedKeyword} · 최대 15초 내 완료됩니다
+                                    </div>
+                                </div>
+                            ) : (
+                                <>
+                                    <div className="space-y-3">
+                                        {parseInsightPoints(keywordResult?.analysis).map((pt, idx) => (
+                                            <div
+                                                key={idx}
+                                                className="p-3.5 rounded-xl bg-[var(--theme-bg)]/60 border border-[var(--theme-border)] flex items-start gap-3"
+                                            >
+                                                <div className="w-6 h-6 rounded-lg bg-[var(--theme-point)]/15 text-[var(--theme-point)] text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
+                                                    {pt.num}
+                                                </div>
+                                                <p className="text-sm text-[var(--theme-text)]/90 font-medium leading-relaxed">
+                                                    {renderHighlightText(pt.body)}
+                                                </p>
+                                            </div>
+                                        ))}
+                                    </div>
+
+                                    {Array.isArray(keywordResult?.headlines) && keywordResult.headlines.length > 0 && (
+                                        <div className="pt-3 border-t border-[var(--theme-border)]/70 space-y-2">
+                                            <div className="text-xs font-black text-slate-400 flex items-center gap-1.5">
+                                                <Newspaper size={13} className="text-indigo-400" />
+                                                참고한 최신 관련 뉴스 ({keywordResult.headlines.length}건)
+                                            </div>
+                                            <ul className="space-y-1.5">
+                                                {keywordResult.headlines.map((title, idx) => (
+                                                    <li
+                                                        key={idx}
+                                                        className="text-xs text-[var(--theme-text)]/80 bg-[var(--theme-bg)]/40 px-3 py-2 rounded-lg border border-[var(--theme-border)]/40"
+                                                    >
+                                                        • {title}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    )}
+
+                                    {keywordResult?.updatedAt && (
+                                        <div className="text-[11px] text-slate-500 text-right">
+                                            분석 시각: {keywordResult.updatedAt}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

@@ -254,6 +254,16 @@ public class StockDashboardController {
     }
 
     /**
+     * 특정 관심 키워드에 대한 AI 심층 분석 팝업 데이터를 생성/조회합니다.
+     */
+    @GetMapping("/keywords/analyze")
+    public Map<String, Object> analyzeKeyword(
+            @RequestParam String keyword,
+            @RequestParam(defaultValue = "false") boolean refresh) {
+        return dashboardService.analyzeKeyword(keyword, refresh);
+    }
+
+    /**
      * 특정 주제에 대한 AI 특별 리포트를 조회합니다.
      * @return 특별 리포트 내용
      */

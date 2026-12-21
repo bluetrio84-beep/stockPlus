@@ -313,6 +313,69 @@ public class StockDashboardService {
         return report != null ? report : "전담 AI 분석 리포트가 준비 중입니다. (08:55 / 15:55)";
     }
 
+    private static final long KEYWORD_CACHE_TTL_MS = 30 * 60 * 1000L; // 30분 캐시
+    private final Map<String, Map<String, Object>> keywordAnalysisCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Long> keywordAnalysisCacheTime = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 특정 관심 키워드에 대해 최신 뉴스 검색 + Gemini AI 심층 분석을 생성합니다.
+     */
+    public Map<String, Object> analyzeKeyword(String keyword, boolean refresh) {
+        String usrId = getCurrentUsrId();
+        String safeKeyword = keyword != null ? keyword.trim() : "";
+        if (safeKeyword.isEmpty()) {
+            return Collections.singletonMap("analysis", "분석할 키워드가 지정되지 않았습니다.");
+        }
+
+        long now = System.currentTimeMillis();
+        if (!refresh && keywordAnalysisCache.containsKey(safeKeyword)) {
+            long cachedAt = keywordAnalysisCacheTime.getOrDefault(safeKeyword, 0L);
+            if (now - cachedAt < KEYWORD_CACHE_TTL_MS) {
+                return keywordAnalysisCache.get(safeKeyword);
+            }
+        }
+
+        List<String> headlines = Collections.emptyList();
+        try {
+            List<String> fetched = naverService.searchNewsHeadlines(safeKeyword);
+            if (fetched != null) {
+                headlines = fetched.size() > 6 ? fetched.subList(0, 6) : fetched;
+            }
+        } catch (Exception e) {
+            log.warn("Keyword news search failed for {}: {}", safeKeyword, e.getMessage());
+        }
+
+        String newsContext = headlines.isEmpty()
+                ? "최신 검색 뉴스 없음 (거시경제 및 시장 일반 동향 기반으로 분석)"
+                : String.join("\n- ", headlines);
+
+        String todayStr = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString();
+        String prompt = String.format(
+                "오늘은 %s이다. 핵심 키워드 '%s'에 대해 최신 뉴스 헤드라인을 참고해 핵심만 빠르게 브리핑해줘.\n" +
+                "뉴스:\n- %s\n\n" +
+                "규칙:\n" +
+                "- 반드시 '1.', '2.', '3.', '4.' 4가지 항목(1. 핵심 현황 / 2. 모멘텀·리스크 / 3. 향후 전망 / 4. 대응 전략)으로 작성하고, 각 항목은 2문장 이내로 간결하게 써라.\n" +
+                "- 핵심 단어와 수치는 **강조**(**로 감싸기)를 사용해라.",
+                todayStr, safeKeyword, newsContext
+        );
+
+        String analysis = geminiService.getFastCompletion(prompt, "KEYWORD_ANALYSIS", usrId);
+        if (analysis == null || analysis.isBlank()) {
+            analysis = "1. **분석 지연**: 일시적으로 AI 응답을 받아오지 못했습니다. '다시 분석' 버튼을 눌러주세요.";
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("keyword", safeKeyword);
+        res.put("analysis", analysis);
+        res.put("headlines", headlines);
+        res.put("updatedAt", java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+
+        keywordAnalysisCache.put(safeKeyword, res);
+        keywordAnalysisCacheTime.put(safeKeyword, now);
+        return res;
+    }
+
     // [1] 종합 시장 분석 스케줄러 (하루 6회 실행: 08:05, 10:05, 12:05, 14:05, 16:05, 20:05)
     // 공통된 주요 키워드 또는 사용자 맞춤 키워드로 뉴스를 검색하여 시장 전체 분위기를 요약합니다.
     @Scheduled(cron = "0 5 8,10,12,14,16,20 * * *")

@@ -126,6 +126,52 @@ public class GeminiService {
     }
 
     /**
+     * 키워드 팝업 등 사용자 실시간 클릭용 고속 응답 메서드 (15초 타임아웃, 간결 출력)
+     */
+    public String getFastCompletion(String prompt, String requestType, String usrId) {
+        if (enableExternalApi && apiKey != null && !apiKey.trim().isEmpty() && !"NONE".equalsIgnoreCase(apiKey)) {
+            try {
+                WebClient webClient = webClientBuilder.build();
+                Map<String, Object> body = Map.of(
+                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
+                    "generationConfig", Map.of(
+                        "temperature", 0.4,
+                        "maxOutputTokens", 700
+                    )
+                );
+                Map<String, Object> response = webClient.post()
+                    .uri(apiUrl + "?key=" + apiKey)
+                    .bodyValue(body)
+                    .retrieve()
+                    .bodyToMono(Map.class)
+                    .timeout(java.time.Duration.ofSeconds(15))
+                    .block();
+
+                if (response != null && response.containsKey("candidates")) {
+                    List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
+                    Map<String, Object> contentMap = (Map<String, Object>) candidates.get(0).get("content");
+                    List<Map<String, Object>> parts = (List<Map<String, Object>>) contentMap.get("parts");
+                    String text = (String) parts.get(0).get("text");
+
+                    if (response.containsKey("usageMetadata")) {
+                        Map<String, Object> usage = (Map<String, Object>) response.get("usageMetadata");
+                        int promptTokens = (int) usage.getOrDefault("promptTokenCount", 0);
+                        int completionTokens = (int) usage.getOrDefault("candidatesTokenCount", 0);
+                        int totalTokens = (int) usage.getOrDefault("totalTokenCount", 0);
+                        try {
+                            aiUsageMapper.insertUsageLog(usrId, requestType, "gemini-flash-latest", promptTokens, completionTokens, totalTokens);
+                        } catch (Exception ignored) {}
+                    }
+                    return text;
+                }
+            } catch (Exception e) {
+                log.warn(">>> [Gemini Fast Call Exception] {}: {}", requestType, e.getMessage());
+            }
+        }
+        return generateFreeFallback(prompt, requestType);
+    }
+
+    /**
      * [v16.25] 사용량 추적이 포함된 통합 완성 메서드 (무료 스마트 엔진 Fallback 내장)
      */
     public String getCompletion(String prompt, String requestType, String usrId) {
