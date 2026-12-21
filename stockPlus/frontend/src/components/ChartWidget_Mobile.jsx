@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createChart, ColorType } from 'lightweight-charts';
 import classNames from 'classnames';
-import { Sparkles, Loader2, Repeat } from 'lucide-react';
+import { Sparkles, Loader2, Repeat, Star, Check } from 'lucide-react';
 import { getSignSymbol, getColorClass, getMarketDisplay, getStockStatusBadge, isKosdaq, getThemeColors } from '../utils/stockUtils';
 
 import InvestorTable from './InvestorTable';
@@ -11,7 +11,7 @@ import AiAnalysisModal from './AiAnalysisModal';
 
 const ChartWidgetMobile = (props) => {
   const { stock, onExchangeChange, onPeriodChange, currentPeriod, marketMode, logic } = props;
-  const { activeTab, setActiveTab, investorsData, traderData, dailyPrices, isDataLoaded, setIsDataLoaded, processedChartData, smaData, showAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal } = logic;
+  const { activeTab, setActiveTab, investorsData, traderData, dailyPrices, isDataLoaded, setIsDataLoaded, processedChartData, smaData, showAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal, showWatchlistMenu, setShowWatchlistMenu, watchlistAdding, watchlistAddedGroup, handleAddToWatchlist } = logic;
 
   const chartContainerRef = useRef();
   const chartRef = useRef(null);
@@ -22,6 +22,7 @@ const ChartWidgetMobile = (props) => {
   const ma10SeriesRef = useRef(null);
   const ma20SeriesRef = useRef(null);
   const ma60SeriesRef = useRef(null);
+  const ma120SeriesRef = useRef(null);
 
   const isMacro = stock?.code?.startsWith('FX_') || stock?.code?.startsWith('CM_');
   const isMacroRef = useRef(isMacro);
@@ -118,6 +119,7 @@ const ChartWidgetMobile = (props) => {
     ma10SeriesRef.current = chart.addLineSeries({ color: '#d946ef', lineWidth: 1, lastValueVisible: false });
     ma20SeriesRef.current = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1, lastValueVisible: false });
     ma60SeriesRef.current = chart.addLineSeries({ color: '#0ea5e9', lineWidth: 1, lastValueVisible: false });
+    ma120SeriesRef.current = chart.addLineSeries({ color: '#8b5cf6', lineWidth: 1.5, lastValueVisible: false });
     chart.priceScale('volume_scale').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
     chartRef.current = chart;
     const resizeObserver = new ResizeObserver(entries => { if (chartRef.current) chartRef.current.applyOptions({ width: entries[0].contentRect.width, height: entries[0].contentRect.height }); });
@@ -137,7 +139,7 @@ const ChartWidgetMobile = (props) => {
     currentCandleRef.current = null;
     candleSeriesRef.current.setData([]);
     volumeSeriesRef.current.setData([]);
-    [ma5SeriesRef, ma10SeriesRef, ma20SeriesRef, ma60SeriesRef].forEach(ref => ref.current && ref.current.setData([]));
+    [ma5SeriesRef, ma10SeriesRef, ma20SeriesRef, ma60SeriesRef, ma120SeriesRef].forEach(ref => ref.current && ref.current.setData([]));
     if (processedChartData && processedChartData.length > 0) {
         candleSeriesRef.current.setData(processedChartData);
         volumeSeriesRef.current.setData(processedChartData.map(d => ({ time: d.time, value: d.volume, color: d.close >= d.open ? 'rgba(239, 68, 68, 0.5)' : 'rgba(59, 130, 246, 0.5)' })));
@@ -145,6 +147,7 @@ const ChartWidgetMobile = (props) => {
         if (ma10SeriesRef.current) ma10SeriesRef.current.setData(smaData.ma10);
         if (ma20SeriesRef.current) ma20SeriesRef.current.setData(smaData.ma20);
         if (ma60SeriesRef.current) ma60SeriesRef.current.setData(smaData.ma60);
+        if (ma120SeriesRef.current) ma120SeriesRef.current.setData(smaData.ma120 || []);
         currentCandleRef.current = { ...processedChartData[processedChartData.length - 1] };
         chartRef.current.timeScale().setVisibleLogicalRange({ from: Math.max(0, processedChartData.length - 35), to: processedChartData.length });
     }
@@ -212,6 +215,41 @@ const ChartWidgetMobile = (props) => {
               <button onClick={() => handleAiAnalysis && handleAiAnalysis()} className="flex items-center gap-1 text-[10px] font-black text-yellow-600 bg-yellow-500/10 px-2.5 py-1.5 rounded-lg shrink-0 transition-all active:scale-95 transition-colors"><Sparkles size={12} /> AI 분석</button>
               <div className="h-3 w-px bg-[var(--theme-border)] mx-0.5 transition-colors"></div>
               <button onClick={() => onExchangeChange && onExchangeChange()} className={classNames("flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-black rounded-lg border shrink-0 transition-all shadow-sm active:scale-95 transition-colors", marketInfo.colorClass.replace('600/10', '600/20'))}><Repeat size={10} /> {marketInfo.name}</button>
+              {!isMacro && (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowWatchlistMenu(!showWatchlistMenu)}
+                    disabled={watchlistAdding}
+                    className={classNames(
+                      "flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-black rounded-lg border shrink-0 transition-all shadow-sm active:scale-95",
+                      watchlistAddedGroup
+                        ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                        : "bg-indigo-500/10 text-indigo-400 border-indigo-500/30"
+                    )}
+                  >
+                    {watchlistAddedGroup ? <Check size={11} /> : <Star size={11} />}
+                    {watchlistAddedGroup ? `관심${watchlistAddedGroup}✓` : '관심추가'}
+                  </button>
+                  {showWatchlistMenu && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setShowWatchlistMenu(false)} />
+                      <div className="fixed left-4 top-44 z-40 w-36 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl shadow-2xl p-1.5 space-y-1">
+                        {[1, 2, 3, 4, 5].map(gid => (
+                          <button
+                            key={gid}
+                            type="button"
+                            onClick={() => handleAddToWatchlist(gid, marketMode)}
+                            className="w-full text-left px-3 py-2 rounded-lg text-xs font-black text-[var(--theme-text)] active:bg-indigo-600 active:text-white transition-colors"
+                          >
+                            + 관심 {gid}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="flex gap-1 ml-auto border-l border-[var(--theme-border)] pl-2 transition-colors">
                   {['5m', '1D', '1W', '1M'].map(p => ( <button key={p} onClick={() => onPeriodChange && onPeriodChange(p)} className={classNames("px-2.5 py-1.5 text-[10px] font-black rounded-lg transition-all active:scale-95 transition-colors", currentPeriod === p ? "bg-[var(--theme-point)] text-white shadow-lg shadow-[var(--theme-point)]/20" : "bg-[var(--theme-bg)] text-slate-500 hover:text-[var(--theme-text)] border border-[var(--theme-border)]")}>{p}</button> ))}
               </div>

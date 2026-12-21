@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.10) - 시스템 관리 공휴일(2029~2030)·신규상장 자동 동기화 & 관심종목 `관심 5` 추가 🛠️ ⭐ 💎
+## 🚀 최신 업데이트 현황 (v17.11) - 차트 `관심추가`·`120일선(1D)`·`관` 상태 배지 수정 & `UN/KRX/NXT` 버튼 복구 📈 ⭐ 💎
+
+### 1. 차트 화면 원클릭 관심종목 추가 ([useStockWidget.js](file:///Projects/stockPlus/frontend/src/components/useStockWidget.js), [ChartWidget_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Desktop.jsx), [ChartWidget_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Mobile.jsx), [Dashboard.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard.jsx))
+- `NEXT LEADERS` 등에서 종목을 눌러 `/stock/:stockCode` 차트로 이동했을 때, PC·모바일 차트 툴바의 **`관심추가`** 버튼(`관심 1 ~ 관심 5` 선택)으로 즉시 관심종목에 등록하고 리스트를 자동 갱신하도록 구현.
+
+### 2. URL 직접 진입 종목 상태 배지(`관`/`주`/`경` 등) 누락 수정 ([Dashboard.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard.jsx#L196-L260))
+- 관심종목에 없는 종목을 URL로 직접 열 때 `priceData.stockStatus`와 `marketWarning`이 누락되던 문제를 수정해 차트 헤더에 `관`(관리종목) 등의 상태 배지가 정상 표시되도록 복구.
+
+### 3. 일봉(`1D`) 차트 120일선 추가 & PC 관심종목 `UN/KRX/NXT` 버튼 복구
+- `1D` 일봉 차트 전용으로 **120일 이동평균선(보라색 `#8b5cf6`)**을 추가 (`5m`/`1W`/`1M`에서는 미표시).
+- PC [Dashboard_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Desktop.jsx#L22-L26) 관심종목 헤더 `편집` 옆에 `UN / KRX / NXT` 시장 전환 버튼 복구.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.10) - 시스템 관리 공휴일(2029~2030)·신규상장 자동 동기화 & 관심종목 `관심 5` 추가 🛠️ ⭐ 💎
 
 ### 1. 시스템 관리 고도화 ([AdminSystemManagement.jsx](file:///Projects/stockPlus/frontend/src/components/AdminSystemManagement.jsx), [StockMasterService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockMasterService.java#L58-L127), [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java#L72-L75))
 - **공휴일 연도 확장**: 공휴일 탭 Year 드롭다운에 `2029년`, `2030년` 추가 (`2026~2030년`).

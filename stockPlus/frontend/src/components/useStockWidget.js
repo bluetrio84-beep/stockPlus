@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { fetchStockAnalysis, fetchStockInvestors, fetchStockTraders } from '../api/stockApi';
+import { fetchStockAnalysis, fetchStockInvestors, fetchStockTraders, addToWatchlist } from '../api/stockApi';
+import { isKosdaq } from '../utils/stockUtils';
 
 /**
  * ChartWidget의 비즈니스 로직을 담당하는 커스텀 훅
@@ -11,7 +12,10 @@ export const useStockWidget = (stock, currentPeriod) => {
   const [showAiModal, setShowAiModal] = useState(false);
   const [aiAnalysisContent, setAiAnalysisContent] = useState('');
   const [isAnalysing, setIsAnalysing] = useState(false);
-  const [isDataLoaded, setIsDataLoaded] = useState(false); 
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [showWatchlistMenu, setShowWatchlistMenu] = useState(false);
+  const [watchlistAdding, setWatchlistAdding] = useState(false);
+  const [watchlistAddedGroup, setWatchlistAddedGroup] = useState(null);
   const eventSourceRef = useRef(null);
 
   // --- 차트 데이터 가공 로직 (UI에서 이쪽으로 이동) ---
@@ -50,14 +54,15 @@ export const useStockWidget = (stock, currentPeriod) => {
   };
 
   const smaData = useMemo(() => {
-    if (!processedChartData) return { ma5: [], ma10: [], ma20: [], ma60: [] };
+    if (!processedChartData) return { ma5: [], ma10: [], ma20: [], ma60: [], ma120: [] };
     return {
         ma5: calculateSMA(processedChartData, 5),
         ma10: calculateSMA(processedChartData, 10),
         ma20: calculateSMA(processedChartData, 20),
         ma60: calculateSMA(processedChartData, 60),
+        ma120: currentPeriod === '1D' ? calculateSMA(processedChartData, 120) : [],
     };
-  }, [processedChartData]);
+  }, [processedChartData, currentPeriod]);
 
   // --- 데이터 로딩 관리 ---
   
@@ -130,6 +135,34 @@ export const useStockWidget = (stock, currentPeriod) => {
     setIsAnalysing(false); 
   };
 
+  useEffect(() => {
+    setShowWatchlistMenu(false);
+    setWatchlistAddedGroup(null);
+  }, [stock?.code]);
+
+  const handleAddToWatchlist = async (groupId, marketMode = 'J') => {
+    if (!stock?.code || watchlistAdding) return;
+    setWatchlistAdding(true);
+    try {
+      await addToWatchlist({
+        stockCode: stock.code,
+        stockName: stock.name || stock.code,
+        exchangeCode: stock.exchangeCode || marketMode || 'J',
+        marketType: isKosdaq(stock) ? 'KOSDAQ' : 'KOSPI',
+        groupId,
+        isFavorite: false
+      });
+      setWatchlistAddedGroup(groupId);
+      setShowWatchlistMenu(false);
+      window.dispatchEvent(new CustomEvent('watchlist-updated', { detail: { groupId } }));
+      setTimeout(() => setWatchlistAddedGroup(null), 2500);
+    } catch (e) {
+      console.error('Failed to add to watchlist from chart:', e);
+    } finally {
+      setWatchlistAdding(false);
+    }
+  };
+
   // 일별 시세 (이건 기존 유지)
   const dailyPrices = useMemo(() => {
     if (!processedChartData) return [];
@@ -149,6 +182,7 @@ export const useStockWidget = (stock, currentPeriod) => {
   return {
     activeTab, setActiveTab, investorsData, traderData, dailyPrices, isDataLoaded, setIsDataLoaded,
     processedChartData, smaData,
-    showAiModal, setShowAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal
+    showAiModal, setShowAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal,
+    showWatchlistMenu, setShowWatchlistMenu, watchlistAdding, watchlistAddedGroup, handleAddToWatchlist
   };
 };

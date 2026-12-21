@@ -20,7 +20,8 @@ const Dashboard_Desktop = ({
             <div className="col-span-3 h-full flex flex-col bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl shadow-xl overflow-hidden">
                 <div className="p-3 border-b border-[var(--theme-border)] flex items-center justify-between">
                     <h2 className="font-bold text-[var(--theme-text)] transition-colors">관심종목</h2>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                        <button onClick={() => setGlobalMarketMode(m => m === 'J' ? 'NX' : (m === 'NX' ? 'UN' : 'J'))} className={classNames("flex items-center gap-1 text-[10px] font-black px-2 py-1 rounded-lg border transition-all shadow-sm cursor-pointer", marketInfo.colorClass.replace('600/10', '600/20'))}><Repeat size={10} /> {marketInfo.name}</button>
                         <button onClick={() => setIsEditMode(!isEditMode)} className={classNames("p-1.5 rounded-lg text-xs font-bold transition-all", { "bg-red-500 text-white": isEditMode, "bg-slate-800 text-slate-400 hover:text-white": !isEditMode })}>
                             {isEditMode ? '완료' : '편집'}
                         </button>

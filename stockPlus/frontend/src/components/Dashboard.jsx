@@ -207,6 +207,9 @@ function Dashboard() {
                               priceSign: priceData.priceSign || '3',
                               volume: priceData.volume || '-',
                               marketName: priceData.marketName,
+                              indexName: priceData.indexName,
+                              stockStatus: priceData.stockStatus,
+                              marketWarning: priceData.marketWarning,
                               exchangeCode: reqMarket,
                               open: parseFloat(priceData.open) || 0,
                               high: parseFloat(priceData.high) || 0,
@@ -238,7 +241,15 @@ function Dashboard() {
                             id: stockCodeFromUrl, 
                             code: stockCodeFromUrl, 
                             name: passedName || priceData.stockName || priceData.name || defaultIndexName || prev?.name || stockCodeFromUrl,
-                            price: parseFloat(priceData.currentPrice) || 0, 
+                            price: parseFloat(priceData.currentPrice) || 0,
+                            change: parseFloat(priceData.change) || 0,
+                            changeRate: parseFloat(priceData.changeRate) || 0,
+                            priceSign: priceData.priceSign || '3',
+                            volume: priceData.volume || '-',
+                            marketName: priceData.marketName,
+                            indexName: priceData.indexName,
+                            stockStatus: priceData.stockStatus,
+                            marketWarning: priceData.marketWarning,
                             exchangeCode: reqMarket, 
                             chartData: prev?.chartData || [],
                             open: parseFloat(priceData.open) || 0,
@@ -259,6 +270,18 @@ function Dashboard() {
   }, [stockCodeFromUrl, globalMarketMode, activeWatchlistTab]);
 
   useEffect(() => { loadWatchlist(globalMarketMode, activeWatchlistTab); }, [globalMarketMode, activeWatchlistTab, loadWatchlist]);
+
+  useEffect(() => {
+    const onWatchlistUpdated = (e) => {
+      const targetGroup = e?.detail?.groupId;
+      if (targetGroup) {
+        setActiveWatchlistTab(targetGroup);
+      }
+      loadWatchlist(globalMarketMode, targetGroup || activeWatchlistTab);
+    };
+    window.addEventListener('watchlist-updated', onWatchlistUpdated);
+    return () => window.removeEventListener('watchlist-updated', onWatchlistUpdated);
+  }, [globalMarketMode, activeWatchlistTab, loadWatchlist]);
 
   useEffect(() => {
     if (stockCodeFromUrl && displayStocks.length > 0) {
