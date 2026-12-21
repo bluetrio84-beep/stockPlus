@@ -23,12 +23,13 @@
         ORDER BY full_date ASC
     </select>
 
-    <!-- [v16.25] 요청 타입별 사용량 비중 -->
+    <!-- [v16.25] 요청 타입별 사용량 비중 (당일 기준 일일 초기화) -->
     <select id="getUsageByType" resultType="map">
         SELECT 
             request_type as name,
             SUM(total_tokens) as value
         FROM ai_usage_log
+        WHERE DATE(captured_at) = CURDATE()
         GROUP BY request_type
     </select>
 

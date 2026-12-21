@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.13) - `MARKET_INSIGHT` 스케줄러 1회 공용 생성 최적화 (Gemini 할당량 절약) ⚡ 💡 💎
+## 🚀 최신 업데이트 현황 (v17.14) - Gemini 멀티 모델 폴백 체인(`3.5 Flash-Lite` 우선) & AI 사용량 관리 일일 초기화/정합성 개선 🤖 📊 💎
+
+### 1. 멀티 모델 자동 폴백 체인 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L128-L215))
+- **모의투자 (`AI_PAPER_TRADING`)**: `gemini-3.5-flash-lite` → `gemini-flash-lite-latest` → `gemini-flash-latest` 순으로 자동 폴백.
+- **키워드·시장요약 (`KEYWORD_ANALYSIS`, `MARKET_INSIGHT`)**: `gemini-flash-lite-latest` → `gemini-3.5-flash-lite` → `gemini-flash-latest` 순으로 자동 폴백.
+- **기타 심층분석**: `gemini-flash-latest` → `gemini-flash-lite-latest` → `gemini-3.5-flash-lite` 순으로 자동 폴백하며 실제 호출 성공 모델명을 `ai_usage_log`에 기록.
+
+### 2. AI 사용량 관리 일일 초기화 & 문구/계산 수정 ([AiUsageMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiUsageMapper.xml#L27-L34), [AdminAiUsageManagement.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiUsageManagement.jsx))
+- `getUsageByType`에 `WHERE DATE(captured_at) = CURDATE()` 조건을 추가해 요청 타입별 파이 차트가 매일 자정(당일 기준)으로 리셋되도록 수정.
+- 오늘 날짜(`full_date === todayStr`) 정확 매칭, `AI 모의투자`·`키워드 심층 분석` 라벨 추가, 멀티 모델 체인 기준 안내 문구 및 `'당일 토큰'` 툴팁 수정.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.13) - `MARKET_INSIGHT` 스케줄러 1회 공용 생성 최적화 (Gemini 할당량 절약) ⚡ 💡 💎
 
 ### 1. 일반 시장 요약(`GENERAL`) 공용 1회 생성 ([StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java#L379-L426))
 - `08:05, 10:05, 12:05, 14:05, 16:05, 20:05` 스케줄 실행 시 활성 사용자 수만큼 Gemini API를 반복 호출하던 구조를 개선해, **키워드·뉴스 통합 조회 후 Gemini 1회만 호출하여 전체 활성 사용자에게 공유 저장**하도록 최적화(`429 Too Many Requests` 방지).

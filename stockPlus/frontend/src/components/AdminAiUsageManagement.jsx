@@ -35,6 +35,8 @@ const AdminAiUsageManagement = () => {
         'NEWS_SUMMARY': '뉴스 핵심 요약',
         'MARKET_INSIGHT': '시장 인사이트',
         'SPECIAL_ANALYSIS': '관심종목 분석',
+        'AI_PAPER_TRADING': 'AI 모의투자',
+        'KEYWORD_ANALYSIS': '키워드 심층 분석',
         'GENERAL_TASK': '일반 분석 작업'
     };
 
@@ -66,24 +68,28 @@ const AdminAiUsageManagement = () => {
                 }));
                 setTypeStats(translatedType);
 
-                if (daily.length > 0) {
-                    const today = daily[daily.length - 1];
-                    const prompt = today.prompt_tokens || 0;
-                    const completion = today.completion_tokens || 0;
-                    const total = today.total_tokens || 0;
-                    const requests = today.request_count || 0;
-                    const costUsd = calculateCostUsd(prompt, completion, total);
-                    const costKrw = Math.round(costUsd * USD_KRW_EXCHANGE_RATE * 10) / 10;
+                const todayStr = new Date().toLocaleDateString('sv-SE');
+                const today = daily.find(d => d.full_date === todayStr) || {
+                    prompt_tokens: 0,
+                    completion_tokens: 0,
+                    total_tokens: 0,
+                    request_count: 0
+                };
+                const prompt = today.prompt_tokens || 0;
+                const completion = today.completion_tokens || 0;
+                const total = today.total_tokens || 0;
+                const requests = today.request_count || 0;
+                const costUsd = calculateCostUsd(prompt, completion, total);
+                const costKrw = Math.round(costUsd * USD_KRW_EXCHANGE_RATE * 10) / 10;
 
-                    setSummary({
-                        total,
-                        prompt,
-                        completion,
-                        requests,
-                        costUsd,
-                        costKrw
-                    });
-                }
+                setSummary({
+                    total,
+                    prompt,
+                    completion,
+                    requests,
+                    costUsd,
+                    costKrw
+                });
             }
         } catch (e) {
             console.error("Fetch Error:", e);
@@ -121,7 +127,7 @@ const AdminAiUsageManagement = () => {
                         AI USAGE & COST INTELLIGENCE
                     </h1>
                     <p className="text-xs text-slate-500 font-bold mt-1 lg:ml-12 uppercase tracking-[0.2em] opacity-80 transition-colors">
-                        Gemini 3.6 Flash API Consumption, Free Tier Status & Daily Ledger
+                        Gemini Flash & Flash-Lite Multi-Model Chain, Free Tier Status & Daily Ledger
                     </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -145,17 +151,17 @@ const AdminAiUsageManagement = () => {
                     <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.1em] mb-1">Today Requests</p>
                     <div className="flex items-baseline gap-1.5">
                         <h3 className="text-2xl font-black text-[var(--theme-text)] tracking-tighter">{summary.requests.toLocaleString()}</h3>
-                        <span className="text-[10px] font-bold text-slate-400">/ 1,500 RPD</span>
+                        <span className="text-[10px] font-bold text-slate-400">건 (멀티 모델 분산)</span>
                     </div>
                     <div className="mt-2 flex items-center gap-2">
                         <div className="flex-1 bg-slate-700/30 rounded-full h-1.5 overflow-hidden">
                             <div 
                                 className="bg-amber-500 h-full rounded-full transition-all duration-1000" 
-                                style={{ width: `${Math.min(100, (summary.requests / 1500) * 100)}%` }}
+                                style={{ width: `${Math.min(100, (summary.requests / 100) * 100)}%` }}
                             />
                         </div>
-                        <span className="text-[9px] font-extrabold text-amber-500">
-                            {((summary.requests / 1500) * 100).toFixed(1)}%
+                        <span className="text-[9px] font-extrabold text-emerald-400">
+                            무료 체인 활성
                         </span>
                     </div>
                 </div>
@@ -223,26 +229,25 @@ const AdminAiUsageManagement = () => {
                 </h4>
                 <div className="space-y-4 relative z-10 text-xs lg:text-sm">
                     <p className="leading-relaxed font-medium text-slate-300 border-l-[4px] border-amber-400 pl-4 py-1 break-keep">
-                        현재 시스템은 <span className="text-amber-300 font-black">Google Gemini 3.6 Flash</span> 모델을 주력으로 사용 중입니다. 
-                        Google AI Studio 기본 정책에 따라 하루 1,500회(1,500 RPD)까지 완전 무료로 제공되며, 
-                        현재 StockPlus 시스템은 하루 평균 <span className="text-emerald-400 font-extrabold">10~16회(약 0.8%)</span> 수준만 사용하여 
-                        <span className="text-emerald-300 font-black"> 실제 청구 요금은 0원(완전 무료)</span>입니다.
+                        현재 시스템은 <span className="text-amber-300 font-black">Gemini Flash-Lite (3.5 / latest) + Flash</span> 멀티 모델 폴백 체인으로 동작합니다. 
+                        모의투자·키워드·시장요약 등 고빈도 작업은 할당량이 넉넉한 <span className="text-emerald-400 font-extrabold">Flash-Lite</span>를 우선 사용하고, 
+                        429 발생 시 다음 모델로 즉시 자동 우회하며 <span className="text-emerald-300 font-black">실제 청구 요금은 0원(완전 무료)</span>입니다.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 lg:gap-4 pt-1">
                         <div className="bg-white/5 rounded-2xl p-4 backdrop-blur-xl border border-white/10 shadow-lg flex flex-col justify-between">
-                            <p className="text-[10px] font-black uppercase opacity-70 mb-1 tracking-[0.1em] text-slate-400">일일 무료 한도 (RPD)</p>
-                            <p className="text-base lg:text-lg font-black text-amber-300 tracking-tight">1,500 <span className="text-[10px] opacity-70 text-white font-normal ml-0.5">Requests / Day</span></p>
+                            <p className="text-[10px] font-black uppercase opacity-70 mb-1 tracking-[0.1em] text-slate-400">모델별 일일 무료 정책</p>
+                            <p className="text-base lg:text-lg font-black text-amber-300 tracking-tight">Flash-Lite + Flash <span className="text-[10px] opacity-70 text-white font-normal ml-0.5">분산</span></p>
                             <p className="text-[11px] text-emerald-400 font-bold mt-1.5 flex items-center gap-1">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-                                현재 사용률: ~0.8% (초안전)
+                                모델별 할당량 분리 & 자동 폴백
                             </p>
                         </div>
                         <div className="bg-white/5 rounded-2xl p-4 backdrop-blur-xl border border-white/10 shadow-lg flex flex-col justify-between">
-                            <p className="text-[10px] font-black uppercase opacity-70 mb-1 tracking-[0.1em] text-slate-400">분당 한도 (RPM / TPM)</p>
-                            <p className="text-base lg:text-lg font-black text-amber-300 tracking-tight">15 RPM <span className="text-[10px] opacity-70 text-white font-normal ml-0.5">/ 1M TPM</span></p>
+                            <p className="text-[10px] font-black uppercase opacity-70 mb-1 tracking-[0.1em] text-slate-400">모의투자 전용 모델</p>
+                            <p className="text-base lg:text-lg font-black text-amber-300 tracking-tight">3.5 Flash-Lite <span className="text-[10px] opacity-70 text-white font-normal ml-0.5">우선</span></p>
                             <p className="text-[11px] text-slate-400 font-bold mt-1.5 flex items-center gap-1">
                                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 inline-block"></span>
-                                스로틀링 지연 제로
+                                고속·고한도 30분 스케줄 최적화
                             </p>
                         </div>
                         <div className="bg-white/5 rounded-2xl p-4 backdrop-blur-xl border border-white/10 shadow-lg flex flex-col justify-between">
@@ -320,7 +325,7 @@ const AdminAiUsageManagement = () => {
                                 <Tooltip 
                                     contentStyle={{backgroundColor: 'var(--theme-header)', border: '1px solid var(--theme-border)', borderRadius: '16px', fontSize: '12px', fontWeight: 'bold', color: 'var(--theme-text)'}}
                                     itemStyle={{color: 'var(--theme-text)'}}
-                                    formatter={(value) => [`${value.toLocaleString()} tokens`, '누적 토큰']}
+                                    formatter={(value) => [`${value.toLocaleString()} tokens`, '당일 토큰']}
                                 />
                                 <Legend verticalAlign="bottom" align="center" wrapperStyle={{paddingTop: '16px', fontSize: '10px', fontWeight: 'bold'}} />
                             </RePieChart>
@@ -338,7 +343,7 @@ const AdminAiUsageManagement = () => {
                             일별 AI 사용량 및 비용 상세 원장 (Daily Consumption Ledger)
                         </h3>
                         <p className="text-[11px] text-slate-500 font-bold mt-1">
-                            일자별 호출 횟수, 입/출력 토큰, 추정 비용 및 무료 티어(1,500 RPD) 소진 현황
+                            일자별 호출 횟수, 입/출력 토큰, 추정 비용 (무료 티어 과금 ₩0)
                         </p>
                     </div>
                     <div className="text-xs font-bold text-slate-400 flex items-center gap-2">
@@ -371,14 +376,15 @@ const AdminAiUsageManagement = () => {
                                 </tr>
                             ) : (
                                 reversedDailyStats.map((item, idx) => {
-                                    const isToday = idx === 0;
+                                    const todayRowStr = new Date().toLocaleDateString('sv-SE');
+                                    const isToday = item.full_date === todayRowStr;
                                     const reqCount = item.request_count || 0;
                                     const promptTokens = item.prompt_tokens || 0;
                                     const completionTokens = item.completion_tokens || 0;
                                     const totalTokens = item.total_tokens || 0;
                                     const costUsd = calculateCostUsd(promptTokens, completionTokens, totalTokens);
                                     const costKrw = Math.round(costUsd * USD_KRW_EXCHANGE_RATE * 10) / 10;
-                                    const rpdPercent = ((reqCount / 1500) * 100).toFixed(1);
+                                    const rpdPercent = ((reqCount / 100) * 100).toFixed(0);
 
                                     return (
                                         <tr 

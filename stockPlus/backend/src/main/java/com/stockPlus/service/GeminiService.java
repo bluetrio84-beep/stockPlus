@@ -125,107 +125,91 @@ public class GeminiService {
         return getCompletion(prompt, "GENERAL_TASK", "SYSTEM");
     }
 
-    /**
-     * 키워드 팝업 등 사용자 실시간 클릭용 고속 응답 메서드 (15초 타임아웃, 간결 출력)
-     */
-    public String getFastCompletion(String prompt, String requestType, String usrId) {
-        if (enableExternalApi && apiKey != null && !apiKey.trim().isEmpty() && !"NONE".equalsIgnoreCase(apiKey)) {
-            try {
-                WebClient webClient = webClientBuilder.build();
-                Map<String, Object> body = Map.of(
-                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
-                    "generationConfig", Map.of(
-                        "temperature", 0.4,
-                        "maxOutputTokens", 700
-                    )
-                );
-                Map<String, Object> response = webClient.post()
-                    .uri(apiUrl + "?key=" + apiKey)
-                    .bodyValue(body)
-                    .retrieve()
-                    .bodyToMono(Map.class)
-                    .timeout(java.time.Duration.ofSeconds(15))
-                    .block();
-
-                if (response != null && response.containsKey("candidates")) {
-                    List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                    Map<String, Object> contentMap = (Map<String, Object>) candidates.get(0).get("content");
-                    List<Map<String, Object>> parts = (List<Map<String, Object>>) contentMap.get("parts");
-                    String text = (String) parts.get(0).get("text");
-
-                    if (response.containsKey("usageMetadata")) {
-                        Map<String, Object> usage = (Map<String, Object>) response.get("usageMetadata");
-                        int promptTokens = (int) usage.getOrDefault("promptTokenCount", 0);
-                        int completionTokens = (int) usage.getOrDefault("candidatesTokenCount", 0);
-                        int totalTokens = (int) usage.getOrDefault("totalTokenCount", 0);
-                        try {
-                            aiUsageMapper.insertUsageLog(usrId, requestType, "gemini-flash-latest", promptTokens, completionTokens, totalTokens);
-                        } catch (Exception ignored) {}
-                    }
-                    return text;
-                }
-            } catch (Exception e) {
-                log.warn(">>> [Gemini Fast Call Exception] {}: {}", requestType, e.getMessage());
-            }
+    private List<String> resolveModelChain(String requestType) {
+        if ("AI_PAPER_TRADING".equalsIgnoreCase(requestType)) {
+            return List.of("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest");
         }
-        return generateFreeFallback(prompt, requestType);
+        if ("KEYWORD_ANALYSIS".equalsIgnoreCase(requestType) || "MARKET_INSIGHT".equalsIgnoreCase(requestType)) {
+            return List.of("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest");
+        }
+        return List.of("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite");
     }
 
     /**
-     * [v16.25] 사용량 추적이 포함된 통합 완성 메서드 (무료 스마트 엔진 Fallback 내장)
+     * 키워드 팝업 등 사용자 실시간 클릭용 고속 응답 메서드 (15초 타임아웃, 모델 자동 폴백)
+     */
+    public String getFastCompletion(String prompt, String requestType, String usrId) {
+        return callGeminiWithModelFallback(prompt, requestType, usrId, resolveModelChain(requestType), true);
+    }
+
+    /**
+     * [v16.25] 사용량 추적이 포함된 통합 완성 메서드 (멀티 모델 자동 폴백 + 무료 스마트 엔진 내장)
      */
     public String getCompletion(String prompt, String requestType, String usrId) {
-        if (enableExternalApi && apiKey != null && !apiKey.trim().isEmpty() && !"NONE".equalsIgnoreCase(apiKey)) {
-            // [최적화] 일시적 503/네트워크 지연 대비 최대 2회 시도
-            for (int attempt = 1; attempt <= 3; attempt++) {
-                try {
-                    if (attempt > 1) {
-                        Thread.sleep(1000);
-                    }
+        return callGeminiWithModelFallback(prompt, requestType, usrId, resolveModelChain(requestType), false);
+    }
 
-                    WebClient webClient = webClientBuilder.build();
-                    Map<String, Object> body = Map.of(
-                        "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt))))
-                    );
-                    Map<String, Object> response = webClient.post()
-                        .uri(apiUrl + "?key=" + apiKey)
-                        .bodyValue(body)
-                        .retrieve()
-                        .bodyToMono(Map.class)
-                        .block();
+    private String callGeminiWithModelFallback(String prompt, String requestType, String usrId, List<String> modelChain, boolean fastConfig) {
+        if (!enableExternalApi || apiKey == null || apiKey.trim().isEmpty() || "NONE".equalsIgnoreCase(apiKey)) {
+            return generateFreeFallback(prompt, requestType);
+        }
 
-                    if (response != null && response.containsKey("candidates")) {
-                        List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                        Map<String, Object> contentMap = (Map<String, Object>) candidates.get(0).get("content");
-                        List<Map<String, Object>> parts = (List<Map<String, Object>>) contentMap.get("parts");
-                        String text = (String) parts.get(0).get("text");
-
-                        if (response.containsKey("usageMetadata")) {
-                            Map<String, Object> usage = (Map<String, Object>) response.get("usageMetadata");
-                            int promptTokens = (int) usage.getOrDefault("promptTokenCount", 0);
-                            int completionTokens = (int) usage.getOrDefault("candidatesTokenCount", 0);
-                            int totalTokens = (int) usage.getOrDefault("totalTokenCount", 0);
-                            
-                            try {
-                                aiUsageMapper.insertUsageLog(usrId, requestType, "gemini-flash-latest", promptTokens, completionTokens, totalTokens);
-                            } catch (Exception e) {
-                                log.warn(">>> [AI Usage Log Error] {}", e.getMessage());
-                            }
-                        }
-                        
-                        return text;
-                    }
-                } catch (Exception e) {
-                    log.warn(">>> [Gemini API Call Exception Attempt {}] {}", attempt, e.getMessage());
-                    if (attempt < 3) {
-                        try { Thread.sleep(1500L * attempt); } catch (InterruptedException ignored) {}
-                    } else {
-                        log.warn(">>> All attempts failed, switching to 0-cost Free Smart Fallback for: {}", requestType);
-                    }
+        for (String model : modelChain) {
+            try {
+                String text = callSingleGeminiModel(model, prompt, requestType, usrId, fastConfig);
+                if (text != null && !text.isBlank()) {
+                    return text;
                 }
+            } catch (Exception e) {
+                log.warn(">>> [Gemini Fallback] {} failed on {}: {}", requestType, model, e.getMessage());
             }
         }
+
+        log.warn(">>> All models in chain failed, switching to 0-cost Free Smart Fallback for: {}", requestType);
         return generateFreeFallback(prompt, requestType);
+    }
+
+    @SuppressWarnings("unchecked")
+    private String callSingleGeminiModel(String model, String prompt, String requestType, String usrId, boolean fastConfig) {
+        String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
+        WebClient webClient = webClientBuilder.build();
+        Map<String, Object> body = fastConfig
+                ? Map.of(
+                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
+                    "generationConfig", Map.of("temperature", 0.4, "maxOutputTokens", 700)
+                )
+                : Map.of(
+                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt))))
+                );
+
+        Map<String, Object> response = webClient.post()
+                .uri(endpoint)
+                .bodyValue(body)
+                .retrieve()
+                .bodyToMono(Map.class)
+                .timeout(java.time.Duration.ofSeconds(fastConfig ? 15 : 30))
+                .block();
+
+        if (response != null && response.containsKey("candidates")) {
+            List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
+            Map<String, Object> contentMap = (Map<String, Object>) candidates.get(0).get("content");
+            List<Map<String, Object>> parts = (List<Map<String, Object>>) contentMap.get("parts");
+            String text = (String) parts.get(0).get("text");
+
+            if (response.containsKey("usageMetadata")) {
+                Map<String, Object> usage = (Map<String, Object>) response.get("usageMetadata");
+                int promptTokens = (int) usage.getOrDefault("promptTokenCount", 0);
+                int completionTokens = (int) usage.getOrDefault("candidatesTokenCount", 0);
+                int totalTokens = (int) usage.getOrDefault("totalTokenCount", 0);
+                try {
+                    aiUsageMapper.insertUsageLog(usrId, requestType, model, promptTokens, completionTokens, totalTokens);
+                } catch (Exception e) {
+                    log.warn(">>> [AI Usage Log Error] {}", e.getMessage());
+                }
+            }
+            return text;
+        }
+        return null;
     }
 
     /**
