@@ -1,6 +1,15 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.15) - 558만 건(`stock_intraday_history`) 통합 16만+ 샘플 딥러닝 재학습 & 히트율 초기화 🧠 📈 💎
+## 🚀 최신 업데이트 현황 (v17.16) - `next_leader_engine.py` 558만 건 풀스캔·N+1 쿼리 제거 (8배 속도 개선) ⚡ 🚀 💎
+
+### 1. 추론 파이프라인 대폭 경량화 ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py#L350-L475))
+- **풀스캔 제거**: `ROW_NUMBER()` 서브쿼리에 `WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)` 조건을 추가해 558만 건 전체 정렬 제거.
+- **반복 DB 조회 제거**: `stock_master` 52주 고가(`h52_price`)를 루프 전 1회 벌크 조회(`h52_map`)로 전환하고, `groupby('stock_code')` 순회로 O(N²) DataFrame 필터링 제거.
+- **실행 시간 단축**: 1,784개 종목 분석 완료 시간 **15분+ → 1분 58초**로 단축 및 신규 16만+ 샘플 모델 기준 `NEXT LEADERS` 정상 생성 확인.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.15) - 558만 건(`stock_intraday_history`) 통합 16만+ 샘플 딥러닝 재학습 & 히트율 초기화 🧠 📈 💎
 
 ### 1. 전 종목(1,863개) 558만 건 기반 AI 앙상블 대규모 재학습 ([train_model.py](file:///Projects/stockPlus/collector/train_model.py))
 - 기존 `daily_stock_investor`(91종목, ~1.3만 샘플)만 학습하던 구조에서 `stock_intraday_history` 최근 180일 일봉 집계(166,041일봉)를 병합해 **177,854 일봉 / 163,550 시퀀스 샘플(Train 130,840, Val 32,710)**로 확장 재학습 완료.

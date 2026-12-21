@@ -350,6 +350,7 @@ class NextLeaderEngine(AIEngine):
                     SELECT id FROM (
                         SELECT id, ROW_NUMBER() OVER(PARTITION BY stock_code ORDER BY captured_at DESC) as rn 
                         FROM stock_intraday_history
+                        WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
                     ) t WHERE rn <= 2
                 )
             """
@@ -393,12 +394,19 @@ class NextLeaderEngine(AIEngine):
                         feedback_map[f['stock_code']] = f['feedback_tag']
             except: pass
 
-            results = []
-            codes = df_raw['stock_code'].unique()
-            print(f">>> [NextLeader] Human-in-the-Loop Analysis for {len(codes)} stocks...")
+            h52_map = {}
+            try:
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                    cursor.execute("SELECT stock_code, h52_price FROM stock_master WHERE h52_price > 0")
+                    for row in cursor.fetchall():
+                        h52_map[row['stock_code']] = float(row['h52_price'])
+            except: pass
 
-            for code in codes:
-                stock_history = df_raw[df_raw['stock_code'] == code].sort_values('captured_at', ascending=True)
+            results = []
+            df_sorted = df_raw.sort_values('captured_at', ascending=True)
+            print(f">>> [NextLeader] Human-in-the-Loop Analysis for {df_sorted['stock_code'].nunique()} stocks...")
+
+            for code, stock_history in df_sorted.groupby('stock_code', sort=False):
                 if len(stock_history) < 1: continue
                 curr = stock_history.iloc[-1]; prev = stock_history.iloc[0] if len(stock_history) > 1 else None
                 
@@ -462,12 +470,8 @@ class NextLeaderEngine(AIEngine):
                 rsi = float(curr['rsi'] or 50)
                 price = float(curr['price'])
                 
-                # 52주 고가 조회 (stock_master에 박제된 정밀 데이터 활용)
-                sql_h52 = "SELECT h52_price FROM stock_master WHERE stock_code = %s"
-                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                    cursor.execute(sql_h52, (code,))
-                    h52_row = cursor.fetchone()
-                    h52 = float(h52_row['h52_price']) if h52_row and h52_row['h52_price'] > 0 else price
+                # 52주 고가 조회 (사전 벌크 로드된 h52_map 활용)
+                h52 = h52_map.get(code, price)
                 
                 is_pullback = (price < h52 * 0.85) # [v44.8] 52주 고점 대비 15% 이상 하락 시 눌림목 간주 (바닥 탈출 적극 우대)
                 
