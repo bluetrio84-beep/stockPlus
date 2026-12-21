@@ -32,7 +32,6 @@ public class KisVtsTradeService {
     private final AiPaperTradingMapper paperMapper;
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final AtomicBoolean autoTradeEnabled = new AtomicBoolean(false);
     private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
     private volatile String lastAutoAction = "";
 
@@ -61,12 +60,17 @@ public class KisVtsTradeService {
     }
 
     public boolean isAutoTradeEnabled() {
-        return autoTradeEnabled.get();
+        try {
+            return "Y".equalsIgnoreCase(paperMapper.getKisAutoTradeYn());
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public Map<String, Object> setAutoTradeEnabled(boolean enabled) {
-        autoTradeEnabled.set(enabled);
-        log.info(">>> [KIS VTS] Auto-trade toggled to: {}", enabled);
+        String yn = enabled ? "Y" : "N";
+        paperMapper.updateKisAutoTradeYn(yn);
+        log.info(">>> [KIS VTS] Auto-trade DB persisted: {}", yn);
         return getDashboard();
     }
 
@@ -201,7 +205,8 @@ public class KisVtsTradeService {
         Map<String, Object> result = new HashMap<>();
         result.put("configured", isConfigured());
         result.put("accountNo", isConfigured() ? (cano + "-" + acntPrdtCd) : "");
-        result.put("autoTradeEnabled", autoTradeEnabled.get());
+        result.put("autoTradeEnabled", isAutoTradeEnabled());
+        result.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
         result.put("stopLossPct", AUTO_STOP_LOSS_PCT);
         result.put("maxExposureLimit", MAX_TOTAL_EXPOSURE_WON);
         result.put("marketOpen", isMarketOpenNow());
@@ -390,7 +395,7 @@ public class KisVtsTradeService {
             res.put("autoActionMessage", "KIS 모의투자 계좌가 설정되지 않았습니다.");
             return res;
         }
-        if (!forceManual && !autoTradeEnabled.get()) {
+        if (!forceManual && !isAutoTradeEnabled()) {
             return getDashboard();
         }
         if (!isMarketOpenNow()) {
@@ -495,7 +500,7 @@ public class KisVtsTradeService {
      * 1분 실시간 KIS 보유종목별 손절(-3%) & 목표 익절(종목별 전략 + 상한가권 급등, LONG 제외) 감시
      */
     public void monitorKisStopLoss() {
-        if (!isConfigured() || !autoTradeEnabled.get() || !isMarketOpenNow()) return;
+        if (!isConfigured() || !isAutoTradeEnabled() || !isMarketOpenNow()) return;
         try {
             Map<String, Object> dash = getDashboard();
             @SuppressWarnings("unchecked")

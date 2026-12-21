@@ -142,4 +142,12 @@
         LIMIT 30
     </select>
 
+    <select id="getKisAutoTradeYn" resultType="string">
+        SELECT COALESCE(kis_auto_trade_yn, 'N') FROM collector_config WHERE id = 1
+    </select>
+
+    <update id="updateKisAutoTradeYn">
+        UPDATE collector_config SET kis_auto_trade_yn = #{yn} WHERE id = 1
+    </update>
+
 </mapper>

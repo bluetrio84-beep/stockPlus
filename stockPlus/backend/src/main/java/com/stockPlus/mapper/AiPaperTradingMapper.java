@@ -48,4 +48,6 @@ public interface AiPaperTradingMapper {
 
     List<Map<String, Object>> findCandidateStocks();
     List<Map<String, Object>> findTopAiLeadersForKis();
+    String getKisAutoTradeYn();
+    void updateKisAutoTradeYn(@Param("yn") String yn);
 }

@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS `collector_config` (
   `weight_xgb` decimal(4,2) DEFAULT '0.60',
   `weight_patchtst` decimal(4,2) DEFAULT '0.25',
   `tuning_reason` text,
+  `kis_auto_trade_yn` char(1) NOT NULL DEFAULT 'N' COMMENT 'KIS 모의투자 자동매매 여부(Y/N)',
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
