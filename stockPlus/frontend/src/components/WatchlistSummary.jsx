@@ -112,7 +112,7 @@ const WatchlistSummary = () => {
     const loadFavoriteStocks = useCallback(async (market) => {
         setIsLoading(true);
         try {
-            const allPromises = [1, 2, 3, 4].map(id => fetchWatchlist(id));
+            const allPromises = [1, 2, 3, 4, 5].map(id => fetchWatchlist(id));
             const results = await Promise.all(allPromises);
             const favorites = results.flat().filter(s => s.isFavorite);
             const uniqueFavorites = Array.from(new Map(favorites.map(s => [s.stockCode, s])).values());

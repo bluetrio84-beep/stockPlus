@@ -1,15 +1,23 @@
 package com.stockPlus.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stockPlus.domain.StockMaster;
 import com.stockPlus.mapper.StockMasterMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import java.util.List;
 
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.*;
+
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class StockMasterService {
     private final StockMasterMapper stockMasterMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public List<StockMaster> searchStocks(String keyword) {
         return stockMasterMapper.searchStocks(keyword);
@@ -46,5 +54,79 @@ public class StockMasterService {
 
     public int countByMarket(String marketType) {
         return stockMasterMapper.countByMarket(marketType);
+    }
+
+    /**
+     * 네이버 증권 전종목 시가총액 API(KOSPI/KOSDAQ)를 스캔하여
+     * stock_master에 없는 신규 상장종목을 자동으로 밀어넣습니다. (ETF/ETN 제외)
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> syncListedStocksFromNaver() {
+        int totalScanned = 0;
+        int insertedCount = 0;
+        int skippedCount = 0;
+        List<String> newStocks = new ArrayList<>();
+
+        for (String market : List.of("KOSPI", "KOSDAQ")) {
+            for (int page = 1; page <= 30; page++) {
+                try {
+                    String apiUrl = "https://m.stock.naver.com/api/stocks/marketValue/" + market + "?page=" + page + "&pageSize=100";
+                    HttpURLConnection conn = (HttpURLConnection) new URL(apiUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(5000);
+
+                    if (conn.getResponseCode() != 200) break;
+
+                    Map<String, Object> resp;
+                    try (InputStream is = conn.getInputStream()) {
+                        resp = objectMapper.readValue(is, Map.class);
+                    }
+
+                    List<Map<String, Object>> stocks = (List<Map<String, Object>>) resp.get("stocks");
+                    if (stocks == null || stocks.isEmpty()) break;
+
+                    for (Map<String, Object> s : stocks) {
+                        String code = String.valueOf(s.getOrDefault("itemCode", "")).trim();
+                        String name = String.valueOf(s.getOrDefault("stockName", "")).trim();
+                        String endType = String.valueOf(s.getOrDefault("stockEndType", "")).toLowerCase();
+
+                        if (!code.matches("\\d{6}") || name.isEmpty()) continue;
+                        if ("etf".equals(endType) || "etn".equals(endType) || name.contains("ETF") || name.contains("ETN")) {
+                            continue;
+                        }
+
+                        totalScanned++;
+                        if (stockMasterMapper.findByStockCode(code) == null) {
+                            StockMaster master = new StockMaster();
+                            master.setStockCode(code);
+                            master.setStockName(name);
+                            master.setExchangeCode("J");
+                            master.setMarketType(market);
+                            stockMasterMapper.insert(master);
+                            insertedCount++;
+                            if (newStocks.size() < 20) {
+                                newStocks.add(name + "(" + code + ")");
+                            }
+                        } else {
+                            skippedCount++;
+                        }
+                    }
+
+                    if (stocks.size() < 100) break;
+                } catch (Exception e) {
+                    log.warn("Sync listed stocks error for {} page {}: {}", market, page, e.getMessage());
+                    break;
+                }
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalScanned", totalScanned);
+        result.put("insertedCount", insertedCount);
+        result.put("skippedCount", skippedCount);
+        result.put("newStocks", newStocks);
+        return result;
     }
 }

@@ -130,7 +130,7 @@ const Dashboard_Mobile = ({
                             </div>
                         </div>
                         <div className="flex border-b border-[var(--theme-border)] bg-[var(--theme-header)] transition-colors duration-500">
-                            {[1, 2, 3, 4].map(id => (
+                            {[1, 2, 3, 4, 5].map(id => (
                                 <button 
                                     key={id} 
                                     onClick={() => setActiveWatchlistTab(id)} 

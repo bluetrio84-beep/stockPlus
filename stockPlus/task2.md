@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.09) - AI 시장 브리핑 키워드 클릭형 심층 분석 팝업 & 고속 응답 최적화 ⚡ 🔍 💎
+## 🚀 최신 업데이트 현황 (v17.10) - 시스템 관리 공휴일(2029~2030)·신규상장 자동 동기화 & 관심종목 `관심 5` 추가 🛠️ ⭐ 💎
+
+### 1. 시스템 관리 고도화 ([AdminSystemManagement.jsx](file:///Projects/stockPlus/frontend/src/components/AdminSystemManagement.jsx), [StockMasterService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockMasterService.java#L58-L127), [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java#L72-L75))
+- **공휴일 연도 확장**: 공휴일 탭 Year 드롭다운에 `2029년`, `2030년` 추가 (`2026~2030년`).
+- **신규 상장종목 자동 동기화 (`POST /api/admin/stocks/sync`)**: 네이버 증권 KOSPI/KOSDAQ 전종목을 스캔(ETF/ETN 제외)하여 `stock_master`에 미등록된 신규 상장종목을 원클릭으로 일괄 등록하고 추가 내역을 표시.
+
+### 2. 관심종목 그룹 `관심 5` 확장 ([Dashboard_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Desktop.jsx), [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx), [StockList_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/StockList_Desktop.jsx), [StockList_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/StockList_Mobile.jsx), [WatchlistSummary.jsx](file:///Projects/stockPlus/frontend/src/components/WatchlistSummary.jsx))
+- PC·모바일 트레이딩 화면 및 관심종목 요약 전체에 `관심 5` 그룹 탭 추가.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.09) - AI 시장 브리핑 키워드 클릭형 심층 분석 팝업 & 고속 응답 최적화 ⚡ 🔍 💎
 
 ### 1. 키워드별 실시간 뉴스·AI 심층 분석 팝업 ([AiInsightDetail.jsx](file:///Projects/stockPlus/frontend/src/components/AiInsightDetail.jsx), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L256-L261))
 - `오늘의 AI 시장 브리핑` 상단 키워드 네모박스(환율·부동산·코스피 등)를 PC·모바일 모두에서 클릭 가능한 인터랙티브 버튼으로 개선.

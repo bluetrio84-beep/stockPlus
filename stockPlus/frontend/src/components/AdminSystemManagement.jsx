@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, Users, Box, Search, Plus, Edit2, Trash2, X, Save, Loader2, AlertTriangle, ChevronLeft, ChevronRight, AlertCircle, Filter, Calendar, UserCheck, UserX, Shield, UserPlus, Key, Link, Globe, Wallet, BarChart3, ChevronDown, Database } from 'lucide-react';
+import { Settings, Users, Box, Search, Plus, Edit2, Trash2, X, Save, Loader2, AlertTriangle, ChevronLeft, ChevronRight, AlertCircle, Filter, Calendar, UserCheck, UserX, Shield, UserPlus, Key, Link, Globe, Wallet, BarChart3, ChevronDown, Database, RefreshCw } from 'lucide-react';
 import { getAuthHeader } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -24,6 +24,26 @@ const AdminSystemManagement = () => {
     const [isHolidayModalOpen, setIsHolidayModalOpen] = useState(false); 
     const [isUserModalOpen, setIsUserModalOpen] = useState(false); 
     const [errorPopup, setErrorPopup] = useState(null);
+    const [isSyncingStocks, setIsSyncingStocks] = useState(false);
+    const [syncResultMsg, setSyncResultMsg] = useState(null);
+
+    const handleSyncListedStocks = async () => {
+        if (isSyncingStocks) return;
+        setIsSyncingStocks(true);
+        setSyncResultMsg(null);
+        try {
+            const res = await fetch('/api/admin/stocks/sync', { method: 'POST', headers: getAuthHeader() });
+            if (!res.ok) throw new Error('상장종목 동기화 실패');
+            const data = await res.json();
+            const preview = data.newStocks && data.newStocks.length > 0 ? ` (${data.newStocks.slice(0, 5).join(', ')}${data.newStocks.length > 5 ? ' 외' : ''})` : '';
+            setSyncResultMsg(`스캔 ${Number(data.totalScanned || 0).toLocaleString()}개 · 신규 ${Number(data.insertedCount || 0).toLocaleString()}개 추가 완료${preview}`);
+            fetchStocks(0);
+        } catch (e) {
+            setErrorPopup(e.message || '신규상장 동기화 중 오류가 발생했습니다.');
+        } finally {
+            setIsSyncingStocks(false);
+        }
+    };
 
     // 폼 데이터
     const [editingStock, setEditingStock] = useState(null);
@@ -259,8 +279,14 @@ const AdminSystemManagement = () => {
                             <div className="flex-1 relative transition-colors"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} /><input type="text" placeholder="종목명/코드..." value={searchKeyword} onChange={(e) => setSearchKeyword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSearch()} className="w-full bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl pl-9 pr-4 py-2.5 text-xs lg:text-sm text-[var(--theme-text)] font-black placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-colors" /></div>
                             <div className="flex items-center gap-2 bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl px-2 lg:px-3 transition-colors"><span className="text-[10px] lg:text-xs font-black text-slate-500 uppercase tracking-tighter whitespace-nowrap transition-colors">Market</span><select value={marketFilter} onChange={(e) => setMarketFilter(e.target.value)} className="bg-transparent text-[11px] lg:text-sm text-[var(--theme-text)] focus:outline-none font-black cursor-pointer py-2 transition-colors"><option value="ALL" className="bg-[var(--theme-header)] transition-colors duration-500 text-[var(--theme-text)]">전체</option><option value="KOSPI" className="bg-[var(--theme-header)] transition-colors duration-500 text-[var(--theme-text)]">KOSPI</option><option value="KOSDAQ" className="bg-[var(--theme-header)] transition-colors duration-500 text-[var(--theme-text)]">KOSDAQ</option></select></div>
                         </div>
-                        <div className="flex gap-2 transition-colors"><button onClick={handleSearch} className="flex-1 lg:flex-none bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl font-black text-sm transition-all shadow-lg active:scale-95 transition-colors">검색</button><button onClick={() => { setEditingStock(null); setFormData({ stockCode: '', stockName: '', exchangeCode: 'J', marketType: 'KOSPI' }); setIsModalOpen(true); }} className="flex-1 lg:flex-none bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 transition-colors"><Plus size={16} /> 신규</button></div>
+                        <div className="flex gap-2 transition-colors"><button onClick={handleSearch} className="flex-1 lg:flex-none bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl font-black text-sm transition-all shadow-lg active:scale-95 transition-colors">검색</button><button onClick={handleSyncListedStocks} disabled={isSyncingStocks} className="flex-1 lg:flex-none bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white px-4 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all shadow-lg active:scale-95"><RefreshCw size={15} className={isSyncingStocks ? 'animate-spin' : ''} /> {isSyncingStocks ? '동기화중...' : '신규상장 동기화'}</button><button onClick={() => { setEditingStock(null); setFormData({ stockCode: '', stockName: '', exchangeCode: 'J', marketType: 'KOSPI' }); setIsModalOpen(true); }} className="flex-1 lg:flex-none bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 transition-colors"><Plus size={16} /> 신규</button></div>
                     </div>
+                    {syncResultMsg && (
+                        <div className="px-4 py-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-black flex items-center justify-between gap-2">
+                            <span>{syncResultMsg}</span>
+                            <button onClick={() => setSyncResultMsg(null)} className="text-slate-400 hover:text-white"><X size={14} /></button>
+                        </div>
+                    )}
                     <div className="flex-1 min-h-0 bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-2xl overflow-hidden flex flex-col shadow-2xl transition-colors">
                         <div className="overflow-auto custom-scrollbar flex-1 transition-colors">
                             <table className="w-full text-left border-collapse min-w-full transition-colors">
@@ -288,7 +314,7 @@ const AdminSystemManagement = () => {
             {activeTab === 'holidays' && (
                 <div className="flex-1 min-h-0 flex flex-col gap-3 lg:gap-4 animate-in slide-in-from-bottom-2 duration-300 transition-colors">
                     <div className="flex justify-end items-center gap-2 shrink-0 transition-colors">
-                        <div className="flex items-center gap-2 bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl px-2 lg:px-3 transition-colors"><span className="text-[10px] lg:text-xs font-black text-slate-500 uppercase tracking-tighter whitespace-nowrap transition-colors">Year</span><select value={holidayYear} onChange={(e) => setHolidayYear(parseInt(e.target.value))} className="bg-transparent text-[11px] lg:text-sm text-[var(--theme-text)] focus:outline-none font-black cursor-pointer py-2 min-w-[60px] lg:min-w-[80px] transition-colors">{[2026, 2027, 2028].map(y => <option key={y} value={y} className="bg-[var(--theme-header)] transition-colors duration-500 text-[var(--theme-text)]">{y}년</option>)}</select></div>
+                        <div className="flex items-center gap-2 bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl px-2 lg:px-3 transition-colors"><span className="text-[10px] lg:text-xs font-black text-slate-500 uppercase tracking-tighter whitespace-nowrap transition-colors">Year</span><select value={holidayYear} onChange={(e) => setHolidayYear(parseInt(e.target.value))} className="bg-transparent text-[11px] lg:text-sm text-[var(--theme-text)] focus:outline-none font-black cursor-pointer py-2 min-w-[60px] lg:min-w-[80px] transition-colors">{[2026, 2027, 2028, 2029, 2030].map(y => <option key={y} value={y} className="bg-[var(--theme-header)] transition-colors duration-500 text-[var(--theme-text)]">{y}년</option>)}</select></div>
                         <button onClick={() => { setEditingHoliday(null); setHolidayFormData({ holiday_date: '', holiday_name: '', holiday_year: holidayYear }); setIsHolidayModalOpen(true); }} className="bg-cyan-600 hover:bg-cyan-500 text-white px-4 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 transition-colors"><Plus size={16} /> 신규 등록</button>
                     </div>
                     <div className="flex-1 min-h-0 bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-2xl overflow-hidden flex flex-col shadow-2xl transition-colors">

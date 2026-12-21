@@ -47,7 +47,7 @@ const Dashboard_Desktop = ({
                     )}
                 </div>
                 <div className="flex border-b border-[var(--theme-border)] bg-[var(--theme-header)]/30">
-                    {[1, 2, 3, 4].map(id => <button key={id} onClick={() => setActiveWatchlistTab(id)} className={classNames("flex-1 py-2 text-xs font-bold transition-all", { "text-[var(--theme-text)] border-b-2 border-indigo-500 bg-[var(--theme-bg)]/50": activeWatchlistTab === id, "text-slate-500 hover:text-[var(--theme-text)]": activeWatchlistTab !== id })}>관심 {id}</button>)}
+                    {[1, 2, 3, 4, 5].map(id => <button key={id} onClick={() => setActiveWatchlistTab(id)} className={classNames("flex-1 py-2 text-xs font-bold transition-all", { "text-[var(--theme-text)] border-b-2 border-indigo-500 bg-[var(--theme-bg)]/50": activeWatchlistTab === id, "text-slate-500 hover:text-[var(--theme-text)]": activeWatchlistTab !== id })}>관심 {id}</button>)}
                 </div>
                 <div className="flex-1 overflow-y-auto custom-scrollbar">
                     {displayStocks.map(s => (

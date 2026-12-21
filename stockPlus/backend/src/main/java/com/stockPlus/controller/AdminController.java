@@ -70,6 +70,11 @@ public class AdminController {
         return stockMasterService.countAll();
     }
 
+    @PostMapping("/stocks/sync")
+    public Map<String, Object> syncListedStocks() {
+        return stockMasterService.syncListedStocksFromNaver();
+    }
+
     // --- 0.1 사용자 관리 (Full Restore v17.9) ---
     @GetMapping("/users")
     public List<User> getAllUsers(@RequestParam(required = false) String keyword) {

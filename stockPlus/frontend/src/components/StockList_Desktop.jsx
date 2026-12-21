@@ -21,7 +21,7 @@ const StockListDesktop = (props) => {
                 <div className="flex justify-between items-center">
                     {/* 그룹 탭 */}
                     <div className="flex border-slate-700 bg-slate-950 rounded-lg p-1">
-                        {[1, 2, 3, 4].map(tabId => (
+                        {[1, 2, 3, 4, 5].map(tabId => (
                             <button 
                                 key={tabId} 
                                 onClick={() => setActiveWatchlistTab(tabId)} 
