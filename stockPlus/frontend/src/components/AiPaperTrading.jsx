@@ -244,7 +244,7 @@ const AiPaperTrading = () => {
                         <div className="space-y-1">
                             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                                 <Building2 size={12} />
-                                KIS VTS Paper Trading · {kisData?.accountNo || '50229315-01'}
+                                KIS VTS Paper Trading · 2026.12.21 ~ 2027.03.21
                             </div>
                             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
                                 KIS AI 모의투자 실계좌
@@ -349,7 +349,7 @@ const AiPaperTrading = () => {
                                     {fmtWon(kisData?.summary?.totalAssets)}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
-                                    계좌 {kisData?.accountNo || '-'}
+                                    모의투자 기간 2026.12.21 ~ 2027.03.21
                                 </div>
                             </div>
 
