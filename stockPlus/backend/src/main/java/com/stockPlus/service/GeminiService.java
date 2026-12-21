@@ -129,7 +129,7 @@ public class GeminiService {
         if ("AI_PAPER_TRADING".equalsIgnoreCase(requestType)) {
             return List.of("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest");
         }
-        if ("KEYWORD_ANALYSIS".equalsIgnoreCase(requestType) || "MARKET_INSIGHT".equalsIgnoreCase(requestType)) {
+        if ("KEYWORD_ANALYSIS".equalsIgnoreCase(requestType)) {
             return List.of("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest");
         }
         return List.of("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite");
@@ -158,6 +158,10 @@ public class GeminiService {
             try {
                 String text = callSingleGeminiModel(model, prompt, requestType, usrId, fastConfig);
                 if (text != null && !text.isBlank()) {
+                    if ("MARKET_INSIGHT".equalsIgnoreCase(requestType) && (text.length() < 120 || !text.contains("2."))) {
+                        log.warn(">>> [Gemini Truncated] {} truncated on {} (len={}), trying next model", requestType, model, text.length());
+                        continue;
+                    }
                     return text;
                 }
             } catch (Exception e) {
@@ -176,7 +180,7 @@ public class GeminiService {
         Map<String, Object> body = fastConfig
                 ? Map.of(
                     "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
-                    "generationConfig", Map.of("temperature", 0.4, "maxOutputTokens", 700)
+                    "generationConfig", Map.of("temperature", 0.4, "maxOutputTokens", 2500)
                 )
                 : Map.of(
                     "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt))))
@@ -194,7 +198,13 @@ public class GeminiService {
             List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
             Map<String, Object> contentMap = (Map<String, Object>) candidates.get(0).get("content");
             List<Map<String, Object>> parts = (List<Map<String, Object>>) contentMap.get("parts");
-            String text = (String) parts.get(0).get("text");
+            StringBuilder sb = new StringBuilder();
+            for (Map<String, Object> part : parts) {
+                if (Boolean.TRUE.equals(part.get("thought"))) continue;
+                Object tObj = part.get("text");
+                if (tObj != null) sb.append(String.valueOf(tObj));
+            }
+            String text = sb.toString();
 
             if (response.containsKey("usageMetadata")) {
                 Map<String, Object> usage = (Map<String, Object>) response.get("usageMetadata");

@@ -1,6 +1,15 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.22) - KIS 모의투자 종목별 AI 자동 전략 배정 & 개별 전략 드롭다운 🎯 ⚡
+## 🚀 최신 업데이트 현황 (v17.23) - AI 핵심 시황 포인트(`MARKET_INSIGHT`) 조기 잘림 수정 ✨ 🔧
+
+### 1. Gemini `MARKET_INSIGHT` 모델 체인 및 잘림 방지 보강 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L126-L202))
+- `fastConfig`의 `maxOutputTokens`를 `700` → `2500`으로 상향해 Thinking 토큰으로 인한 출력 잘림 방지.
+- 조기 `STOP`으로 1문장만 출력되던 `gemini-flash-lite-latest` 대신 `MARKET_INSIGHT` 1순위 모델을 `gemini-flash-latest`로 전환하고, `parts` 전체 병합(`thought` 파트 제외) 및 불완전 응답(120자 미만/`2.` 누락) 시 다음 모델 자동 폴백 가드 추가.
+- DB 내 기존 잘린 브리핑 즉시 재생성 완료 (`1.~4.` 4개 핵심 포인트 정상 출력 확인).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.22) - KIS 모의투자 종목별 AI 자동 전략 배정 & 개별 전략 드롭다운 🎯 ⚡
 
 ### 1. AI 종목별 전략 자동 배정 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml))
 - 상단 전역 전략 버튼을 제거하고, AI가 매수 시 종목별 종합점수·`PatchTST`·스마트머니에 따라 `SCALP(단타 +3.5%)` / `SWING(스윙 +7%)` / `MID(중기 +15%)` / `LONG(장기 +66%)`를 자동 배정하도록 고도화.
