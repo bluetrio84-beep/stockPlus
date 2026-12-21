@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.19) - `AI Tactical Verdict` 3단 실측 브리핑 고도화 & `PatchTST` 추론 버그 수정 🧠 ⚡ 💎
+## 🚀 최신 업데이트 현황 (v17.20) - DB 스키마(`schema.sql`) 39개 테이블 현행화 & 마스터 시드 데이터 백업 🗄️ 🔐
+
+### 1. 운영 DB 전체 DDL 현행화 ([schema.sql](file:///Projects/stockPlus/backend/src/main/resources/schema.sql))
+- 기존 구버전 `schema.sql`(29개 테이블)에서 누락되어 있던 10개 테이블(`ai_paper_*`, `ai_usage_log`, `daily_short_selling`, `real_estate_*`, `youtube_feeds`)과 최근 추가 컬럼(`patchtst_score`, `weight_patchtst`, `smart_money_score` 등)을 운영 DB 기준 **39개 전체 운영 테이블 DDL**로 현행화 (`CREATE TABLE IF NOT EXISTS`).
+
+### 2. 기초 마스터 시드 데이터 구축 ([seed_master.sql](file:///Projects/stockPlus/backend/src/main/resources/seed_master.sql))
+- 시스템 재구축 시 즉시 기동 가능하도록 `stock_master`(4,069건), `market_holidays`(32건), `collector_config`(1건)를 `INSERT IGNORE` 형태로 저장.
+- 보안상 민감한 `users` 계정 테이블은 시드에서 제외했으며, AI 모델 가중치(`.pth`, `.json`, `.gz`)는 [train_model.py](file:///Projects/stockPlus/collector/train_model.py)로 재학습 가능하므로 Git 추적에서 제외 유지.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.19) - `AI Tactical Verdict` 3단 실측 브리핑 고도화 & `PatchTST` 추론 버그 수정 🧠 ⚡ 💎
 
 ### 1. `AI Tactical Verdict` 3단 실측 브리핑 고도화 ([blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py#L262-L357), [MyPortfolioDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/MyPortfolioDashboard.jsx#L249-L252))
 - `build_tactical_verdict()` 신설: `holdings.avg_price` 대비 수익률, 5일/20일선 정·역배열, 52주 고점 괴리율, `RSI`, 외인·기관 5일/20일 수급 및 프로그램 억대 순매수, 스마트머니 `S-Score`, 공매도 숏커버링 압력, 5대 모델 강점/약점, 20일선 기준 실전 대응 전략을 `추세·위치` / `수급·세력` / `AI·전략` 3단 불릿으로 제공.

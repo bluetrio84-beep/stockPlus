@@ -1,297 +1,535 @@
--- ============================================================================
--- StockPlus Integrated System Master Schema (v31.70)
--- 100% Comprehensive Sync: Pure Live Database Inventory (29 Tables)
--- ============================================================================
+-- StockPlus Database Schema (39 Live Tables)
+-- Synced from production DB (excluding temporary backup tables)
+SET NAMES utf8mb4;
 
-DROP TABLE IF EXISTS company_financials;
-DROP TABLE IF EXISTS watchlist;
-DROP TABLE IF EXISTS user_note;
-DROP TABLE IF EXISTS notification_log;
-DROP TABLE IF EXISTS user_market_insight;
-DROP TABLE IF EXISTS user_keyword;
-DROP TABLE IF EXISTS stock_master;
-DROP TABLE IF EXISTS news_item;
-DROP TABLE IF EXISTS stock_info;
-DROP TABLE IF EXISTS stock_analysis_log;
-DROP TABLE IF EXISTS holdings;
-DROP TABLE IF EXISTS trade_history;
-DROP TABLE IF EXISTS users;
+CREATE TABLE IF NOT EXISTS `ai_daily_report` (
+  `report_date` date NOT NULL,
+  `content` text NOT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`report_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- ============================================================================
--- SECTION I. SERVICE ARCHITECTURE (Core Application Tables)
--- ============================================================================
+CREATE TABLE IF NOT EXISTS `ai_next_leaders` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `stock_code` varchar(10) DEFAULT NULL,
+  `stock_name` varchar(100) DEFAULT NULL,
+  `total_score` decimal(5,2) DEFAULT NULL,
+  `algo_score` decimal(5,2) DEFAULT NULL,
+  `lstm_score` decimal(5,2) DEFAULT NULL,
+  `tcn_score` decimal(5,2) DEFAULT NULL,
+  `xgb_score` decimal(5,2) DEFAULT NULL,
+  `patchtst_score` decimal(5,2) DEFAULT '50.00',
+  `ensemble_score` decimal(5,2) DEFAULT NULL,
+  `reason` varchar(255) DEFAULT NULL,
+  `feedback_tag` varchar(20) DEFAULT NULL,
+  `captured_at` datetime DEFAULT NULL,
+  `hit_result` varchar(10) DEFAULT 'PENDING',
+  `is_top10` char(1) DEFAULT 'N',
+  `price_at_recom` decimal(15,2) DEFAULT '0.00',
+  `price_after_3d` decimal(15,2) DEFAULT '0.00',
+  `smart_money_score` decimal(5,2) DEFAULT '0.00' COMMENT 'ìŠ¤ë§ˆíŠ¸ë¨¸ë‹ˆìœ ìž…ì ìˆ˜',
+  PRIMARY KEY (`id`),
+  KEY `idx_captured` (`captured_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE users (
-    USRID VARCHAR(50) PRIMARY KEY COMMENT '사용자 아이디',
-    USRNAME VARCHAR(50) NOT NULL COMMENT '사용자 성명',
-    password VARCHAR(255) NOT NULL COMMENT '비밀번호',
-    phone_number VARCHAR(20) NOT NULL UNIQUE COMMENT '연락처',
-    email VARCHAR(100) NOT NULL COMMENT '이메일',
-    role VARCHAR(20) DEFAULT 'USER' COMMENT '권한',
-    useyn CHAR(1) DEFAULT 'Y' COMMENT '사용여부',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '가입일'
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-) COMMENT '시스템 사용자 마스터';
+CREATE TABLE IF NOT EXISTS `ai_paper_account` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `usr_id` varchar(50) NOT NULL,
+  `initial_cash` bigint NOT NULL DEFAULT '10000000',
+  `cash_balance` bigint NOT NULL DEFAULT '10000000',
+  `realized_pnl` bigint NOT NULL DEFAULT '0',
+  `total_trades` int NOT NULL DEFAULT '0',
+  `win_trades` int NOT NULL DEFAULT '0',
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `total_fees` bigint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `usr_id` (`usr_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE stock_master (
-    stock_code VARCHAR(20) COMMENT '종목코드',
-    stock_name VARCHAR(100) COMMENT '종목명',
-    market_type VARCHAR(20) COMMENT '시장구분',
-    exchange_code VARCHAR(10) COMMENT '거래소코드',
-    PRIMARY KEY (stock_code, exchange_code)
-) COMMENT '상장 종목 마스터';
+CREATE TABLE IF NOT EXISTS `ai_paper_holdings` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `usr_id` varchar(50) NOT NULL,
+  `stock_code` varchar(20) NOT NULL,
+  `stock_name` varchar(100) NOT NULL,
+  `quantity` int NOT NULL DEFAULT '0',
+  `avg_price` double NOT NULL DEFAULT '0',
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_usr_stock` (`usr_id`,`stock_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE watchlist (
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    stock_code VARCHAR(20) NOT NULL COMMENT '종목코드',
-    stock_name VARCHAR(100) COMMENT '종목명',
-    exchange_code VARCHAR(10) COMMENT '거래소코드',
-    group_id INT DEFAULT 1 COMMENT '그룹ID',
-    is_favorite BOOLEAN DEFAULT FALSE COMMENT '즐겨찾기',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '등록일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    PRIMARY KEY (USRID, stock_code, group_id),
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '사용자 관심종목';
+CREATE TABLE IF NOT EXISTS `ai_paper_logs` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `usr_id` varchar(50) NOT NULL,
+  `market_summary` text,
+  `action_summary` varchar(255) DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE holdings (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '보유ID',
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    stock_code VARCHAR(20) NOT NULL COMMENT '종목코드',
-    stock_name VARCHAR(100) COMMENT '종목명',
-    quantity INT NOT NULL DEFAULT 0 COMMENT '수량',
-    avg_price DECIMAL(15, 2) NOT NULL DEFAULT 0.00 COMMENT '평단가',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '매수일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    UNIQUE KEY uk_holding_user_stock (USRID, stock_code),
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '실시간 주식 보유 현황';
+CREATE TABLE IF NOT EXISTS `ai_paper_trades` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `usr_id` varchar(50) NOT NULL,
+  `stock_code` varchar(20) NOT NULL,
+  `stock_name` varchar(100) NOT NULL,
+  `side` varchar(10) NOT NULL,
+  `quantity` int NOT NULL,
+  `price` double NOT NULL,
+  `total_amount` bigint NOT NULL,
+  `realized_pnl` bigint DEFAULT '0',
+  `reason` text,
+  `traded_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `fee` bigint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE trade_history (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '이력ID',
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    stock_code VARCHAR(20) NOT NULL COMMENT '종목코드',
-    trade_type VARCHAR(10) NOT NULL COMMENT '매수/매도',
-    quantity INT NOT NULL COMMENT '수량',
-    price DECIMAL(15, 2) NOT NULL COMMENT '가격',
-    trade_date DATE NOT NULL COMMENT '거래일',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '기록일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '매매 체결 히스토리';
+CREATE TABLE IF NOT EXISTS `ai_prediction` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `target_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `prediction_score` float DEFAULT NULL,
+  `signal_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_target_time` (`target_name`,`created_at`),
+  KEY `idx_target_id_desc` (`target_name`,`id` DESC),
+  KEY `idx_created_target` (`created_at`,`target_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE user_note (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '노트ID',
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    ref_code VARCHAR(50) COMMENT '참조코드(종목코드)', 
-    stock_name VARCHAR(100) COMMENT '종목명',
-    title VARCHAR(200) COMMENT '제목',
-    content TEXT COMMENT '내용(마크다운)',
-    category VARCHAR(20) DEFAULT 'GENERAL' COMMENT '분류(JOURNAL/ANALYSIS/STRATEGY/STUDY/GENERAL)',
-    is_important BOOLEAN DEFAULT FALSE COMMENT '중요여부',
-    view_count INT DEFAULT 0 COMMENT '조회수',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '작성일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '사용자 개인 투자 일지 및 메모';
+CREATE TABLE IF NOT EXISTS `ai_usage_log` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `usr_id` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `request_type` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `model_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `prompt_tokens` int DEFAULT NULL,
+  `completion_tokens` int DEFAULT NULL,
+  `total_tokens` int DEFAULT NULL,
+  `captured_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE user_keyword (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '키워드ID',
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    keyword VARCHAR(100) NOT NULL COMMENT '키워드명',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '등록일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '뉴스 탐지 키워드';
+CREATE TABLE IF NOT EXISTS `collector_config` (
+  `id` int NOT NULL,
+  `collect_interval` int DEFAULT '600',
+  `is_running` tinyint(1) DEFAULT '1',
+  `current_mode` varchar(20) DEFAULT 'NORMAL',
+  `last_heartbeat` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `error_msg` text,
+  `total_collected_count` int DEFAULT '0',
+  `success_count` int DEFAULT '0',
+  `fail_count` int DEFAULT '0',
+  `avg_latency_ms` int DEFAULT '0',
+  `ai_strategy_mode` varchar(20) DEFAULT 'STABLE',
+  `collect_on_weekend` char(1) DEFAULT 'N',
+  `collect_on_holiday` char(1) DEFAULT 'Y',
+  `weight_lstm` decimal(4,2) DEFAULT '0.20',
+  `weight_tcn` decimal(4,2) DEFAULT '0.20',
+  `weight_xgb` decimal(4,2) DEFAULT '0.60',
+  `weight_patchtst` decimal(4,2) DEFAULT '0.25',
+  `tuning_reason` text,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE notification_log (
-    id INT AUTO_INCREMENT PRIMARY KEY COMMENT '알림ID',
-    USRID VARCHAR(50) COMMENT '사용자ID',
-    message TEXT COMMENT '알림메시지',
-    type VARCHAR(50) COMMENT '알림타입',
-    is_read BOOLEAN DEFAULT FALSE COMMENT '읽음여부',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '발생일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '시스템 알림 로그';
+CREATE TABLE IF NOT EXISTS `collector_hourly_stats` (
+  `stat_hour` varchar(13) NOT NULL,
+  `row_count` int DEFAULT '0',
+  `avg_latency_ms` int DEFAULT '0',
+  PRIMARY KEY (`stat_hour`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE user_market_insight (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '인사이트ID',
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    insight_text TEXT COMMENT '분석본문',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '생성일',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일',
-    FOREIGN KEY (USRID) REFERENCES users(USRID) ON DELETE CASCADE
-) COMMENT '사용자 맞춤형 AI 인사이트';
+CREATE TABLE IF NOT EXISTS `collector_logs` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `log_level` varchar(10) DEFAULT NULL,
+  `message` text,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE company_financials (
-    stock_code VARCHAR(10) NOT NULL COMMENT '종목코드',
-    report_year INT NOT NULL COMMENT '결산년도',
-    report_code VARCHAR(10) NOT NULL COMMENT '보고서코드',
-    revenue BIGINT DEFAULT 0 COMMENT '매출액',
-    op_profit BIGINT DEFAULT 0 COMMENT '영업이익',
-    roe DECIMAL(10, 2) DEFAULT 0.00 COMMENT 'ROE',
-    PRIMARY KEY (stock_code, report_year, report_code)
-) COMMENT '기업 주요 재무제표';
+CREATE TABLE IF NOT EXISTS `company_financials` (
+  `stock_code` varchar(10) NOT NULL,
+  `report_year` int NOT NULL,
+  `report_code` varchar(10) NOT NULL,
+  `revenue` bigint DEFAULT '0',
+  `op_profit` bigint DEFAULT '0',
+  `net_income` bigint DEFAULT '0',
+  `roe` decimal(10,2) DEFAULT '0.00',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`stock_code`,`report_year`,`report_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- ============================================================================
--- SECTION II. LIVE COLLECTOR & AI ENGINE SCHEMAS (Collector & AI Engine Tables)
--- ============================================================================
+CREATE TABLE IF NOT EXISTS `daily_short_selling` (
+  `stock_code` varchar(10) NOT NULL,
+  `bsop_date` date NOT NULL,
+  `short_cntg_qty` bigint DEFAULT '0',
+  `short_ratio` decimal(5,2) DEFAULT '0.00',
+  `short_cntg_amt` bigint DEFAULT '0',
+  `total_short_cntg_qty` bigint DEFAULT '0',
+  `total_short_ratio` decimal(5,2) DEFAULT '0.00',
+  `total_short_amt` bigint DEFAULT '0',
+  `avg_short_price` decimal(15,2) DEFAULT '0.00',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `short_balance` bigint DEFAULT '0' COMMENT 'ê³µë§¤ë„ìž”ê³ ì£¼ìˆ˜',
+  `short_amt_ratio` decimal(5,2) DEFAULT '0.00' COMMENT 'ë‹¹ì¼ ê³µë§¤ë„ ê±°ëž˜ëŒ€ê¸ˆ ë¹„ì¤‘',
+  `total_short_amt_ratio` decimal(5,2) DEFAULT '0.00' COMMENT 'ëˆ„ì  ê³µë§¤ë„ ê±°ëž˜ëŒ€ê¸ˆ ë¹„ì¤‘',
+  PRIMARY KEY (`stock_code`,`bsop_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS collector_config (
-    id INT PRIMARY KEY COMMENT '설정ID',
-    collect_interval INT DEFAULT 600 COMMENT '수집주기(초)',
-    is_running BOOLEAN DEFAULT TRUE COMMENT '가동여부',
-    current_mode VARCHAR(20) DEFAULT 'NORMAL' COMMENT '현재모드',
-    last_heartbeat TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '최종생존신호',
-    ai_strategy_mode VARCHAR(20) DEFAULT 'STABLE' COMMENT 'AI전략모드',
-    weight_lstm DECIMAL(4,2) DEFAULT 0.20 COMMENT 'LSTM가중치',
-    weight_tcn DECIMAL(4,2) DEFAULT 0.20 COMMENT 'TCN가중치',
-    weight_xgb DECIMAL(4,2) DEFAULT 0.60 COMMENT 'XGB가중치'
-) COMMENT '데이터 수집기 핵심 설정';
+CREATE TABLE IF NOT EXISTS `daily_stock_investor` (
+  `stock_code` varchar(10) NOT NULL,
+  `bsop_date` char(8) NOT NULL,
+  `close_price` decimal(15,2) DEFAULT NULL,
+  `individual_net_buy` bigint DEFAULT NULL,
+  `foreign_net_buy` bigint DEFAULT NULL,
+  `institution_net_buy` bigint DEFAULT NULL,
+  `volume` bigint DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`stock_code`,`bsop_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS stock_intraday_history (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '기록ID',
-    stock_code VARCHAR(10) NOT NULL COMMENT '종목코드',
-    price DECIMAL(15,2) COMMENT '현재가',
-    volume BIGINT COMMENT '거래량',
-    captured_at DATETIME NOT NULL COMMENT '캡처시간',
-    rsi FLOAT COMMENT 'RSI지표',
-    ma20 DECIMAL(15,2) COMMENT '20일이평',
-    bb_upper DECIMAL(15,2) COMMENT '볼린저상단',
-    bb_lower DECIMAL(15,2) COMMENT '볼린저하단',
-    macd FLOAT COMMENT 'MACD',
-    obv BIGINT DEFAULT 0 COMMENT 'OBV지표'
-) COMMENT '장중 분단위 시세 및 기술적 분석 데이터';
+CREATE TABLE IF NOT EXISTS `holdings` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `quantity` int NOT NULL DEFAULT '0',
+  `avg_price` decimal(15,2) NOT NULL DEFAULT '0.00',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_holding_user_stock` (`USRID`,`stock_code`),
+  CONSTRAINT `holdings_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS ai_daily_report (
-    report_date DATE PRIMARY KEY COMMENT '리포트일자',
-    content TEXT NOT NULL COMMENT '리포트전문',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '생성시간'
-) COMMENT 'AI 시장 종합 일간 리포트';
+CREATE TABLE IF NOT EXISTS `industry_history` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `industry_name` varchar(100) DEFAULT NULL,
+  `change_rate` decimal(5,2) DEFAULT NULL,
+  `trade_volume` bigint DEFAULT NULL,
+  `trade_amount` bigint DEFAULT '0',
+  `captured_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_industry_time` (`industry_name`,`captured_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS ai_prediction (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '예측ID',
-    target_name VARCHAR(50) NOT NULL COMMENT '대상명',
-    prediction_score DECIMAL(5,2) NOT NULL COMMENT 'AI점수',
-    signal_type VARCHAR(10) NOT NULL COMMENT '신호타입',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '예측시간'
-) COMMENT '종목별 등락 예측 데이터';
+CREATE TABLE IF NOT EXISTS `industry_quotes` (
+  `industry_name` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `change_rate` decimal(5,2) DEFAULT NULL,
+  `lead_stocks` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `detail_url` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `rising_count` int DEFAULT '0',
+  `falling_count` int DEFAULT '0',
+  `steady_count` int DEFAULT '0',
+  `top_stocks` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `trade_volume` bigint DEFAULT '0',
+  `trade_amount` bigint DEFAULT '0',
+  PRIMARY KEY (`industry_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS ai_next_leaders (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '추천ID',
-    stock_code VARCHAR(10) NOT NULL COMMENT '종목코드',
-    stock_name VARCHAR(100) NOT NULL COMMENT '종목명',
-    total_score DECIMAL(5,2) COMMENT '종합점수',
-    reason TEXT COMMENT '추천근거',
-    captured_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '분석시간'
-) COMMENT 'AI 선정 차기 주도주';
+CREATE TABLE IF NOT EXISTS `market_holidays` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `holiday_date` date NOT NULL,
+  `holiday_name` varchar(100) NOT NULL,
+  `holiday_year` int NOT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `holiday_date` (`holiday_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS daily_stock_investor (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '고유번호',
-    stock_code VARCHAR(10) NOT NULL COMMENT '종목코드',
-    bsop_date DATE NOT NULL COMMENT '영업일자',
-    close_price DECIMAL(15,2) DEFAULT 0 COMMENT '종가',
-    individual_net_buy BIGINT DEFAULT 0 COMMENT '개인수급',
-    foreign_net_buy BIGINT DEFAULT 0 COMMENT '외인수급',
-    institution_net_buy BIGINT DEFAULT 0 COMMENT '기관수급',
-    volume BIGINT DEFAULT 0 COMMENT '거래량',
-    UNIQUE KEY uk_stock_date (stock_code, bsop_date)
-) COMMENT '일별 투자자별 수급동향';
+CREATE TABLE IF NOT EXISTS `market_index_history` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `index_name` varchar(20) DEFAULT NULL,
+  `index_value` decimal(10,2) DEFAULT NULL,
+  `change_val` decimal(10,2) DEFAULT NULL,
+  `change_rate` decimal(10,2) DEFAULT NULL,
+  `captured_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_index_name` (`index_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS stock_supply_demand (
-    stock_code VARCHAR(10) PRIMARY KEY COMMENT '종목코드',
-    current_price DECIMAL(15,2) COMMENT '실시간가격',
-    foreign_net_buy BIGINT COMMENT '외인수급',
-    top_brokers TEXT COMMENT '거래원정보(JSON)',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일'
-) COMMENT '실시간 수급 분석 데이터';
+CREATE TABLE IF NOT EXISTS `market_themes` (
+  `theme_name` varchar(100) NOT NULL,
+  `link` varchar(255) DEFAULT NULL,
+  `lead_stocks` varchar(255) DEFAULT NULL,
+  `trade_amount` bigint DEFAULT '0',
+  `avg_change_rate` decimal(5,2) DEFAULT NULL,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `trade_volume` bigint DEFAULT '0',
+  PRIMARY KEY (`theme_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS stock_rankings (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '랭킹ID',
-    ranking_type VARCHAR(20) COMMENT '랭킹종류',
-    rank_val INT COMMENT '순위',
-    stock_code VARCHAR(10) COMMENT '종목코드',
-    stock_name VARCHAR(100) COMMENT '종목명',
-    captured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '캡처시간'
-) COMMENT '거래대금/등락률 랭킹 정보';
+CREATE TABLE IF NOT EXISTS `monitoring_queue` (
+  `stock_code` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `priority` int DEFAULT '1',
+  `added_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `last_collected_at` timestamp NULL DEFAULT NULL,
+  PRIMARY KEY (`stock_code`),
+  KEY `idx_priority` (`priority`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS news_item (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '뉴스ID',
-    title VARCHAR(500) NOT NULL COMMENT '제목',
-    link VARCHAR(500) UNIQUE NOT NULL COMMENT '링크',
-    description TEXT COMMENT '요약',
-    pub_date DATETIME COMMENT '발행일',
-    is_ai_summarized TINYINT(1) DEFAULT 0 COMMENT 'AI요약여부',
-    ai_summary TEXT COMMENT 'AI요약본',
-    usrid VARCHAR(50) DEFAULT 'admin' COMMENT '담당자ID'
-) COMMENT '실시간 수집 뉴스 마스터';
+CREATE TABLE IF NOT EXISTS `news_item` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `title` varchar(500) NOT NULL,
+  `link` varchar(500) NOT NULL,
+  `description` text,
+  `pub_date` datetime DEFAULT NULL,
+  `is_ai_summarized` tinyint(1) DEFAULT '0',
+  `ai_summary` text,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `usrid` varchar(50) NOT NULL DEFAULT 'admin',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_news_item_link` (`link`),
+  KEY `idx_news_usrid` (`usrid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RSS 뉴스 아이템';
 
-CREATE TABLE IF NOT EXISTS monitoring_queue (
-    stock_code VARCHAR(10) PRIMARY KEY COMMENT '종목코드',
-    priority INT DEFAULT 1 COMMENT '우선순위',
-    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '등록시간',
-    last_collected_at TIMESTAMP COMMENT '최종수집시간'
-) COMMENT '수집 대상 종목 큐';
+CREATE TABLE IF NOT EXISTS `notification_log` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `message` text COLLATE utf8mb4_unicode_ci,
+  `type` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `is_read` tinyint(1) DEFAULT '0',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `USRID` (`USRID`),
+  CONSTRAINT `notification_log_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS industry_history (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '기록ID',
-    industry_name VARCHAR(100) COMMENT '업종명',
-    change_rate DECIMAL(5,2) COMMENT '등락률',
-    trade_amount BIGINT DEFAULT 0 COMMENT '거래대금',
-    captured_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '기록시간'
-) COMMENT '업종별 등락 히트맵 기록';
+CREATE TABLE IF NOT EXISTS `program_trading` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `stock_code` varchar(10) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `sell_qty` bigint DEFAULT NULL,
+  `buy_qty` bigint DEFAULT NULL,
+  `net_buy_qty` bigint DEFAULT NULL,
+  `captured_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_code_time` (`stock_code`,`captured_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS market_holidays (
-    id INT AUTO_INCREMENT PRIMARY KEY COMMENT '번호',
-    holiday_date DATE NOT NULL UNIQUE COMMENT '휴장일자',
-    holiday_name VARCHAR(100) NOT NULL COMMENT '명칭',
-    holiday_year INT NOT NULL COMMENT '해당연도'
-) COMMENT '국내 시장 휴장일 정보';
+CREATE TABLE IF NOT EXISTS `real_estate_market_summary` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `base_date` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `source_type` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `period_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'WEEKLY',
+  `nation_rate` decimal(6,3) NOT NULL,
+  `capital_rate` decimal(6,3) NOT NULL,
+  `seoul_rate` decimal(6,3) NOT NULL,
+  `gyeonggi_rate` decimal(6,3) NOT NULL,
+  `incheon_rate` decimal(6,3) NOT NULL,
+  `local_rate` decimal(6,3) NOT NULL,
+  `summary_text` text COLLATE utf8mb4_unicode_ci,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_source_date` (`source_type`,`base_date`),
+  KEY `idx_summary_period` (`source_type`,`period_type`,`base_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS market_index_history (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '기록ID',
-    index_name VARCHAR(50) NOT NULL COMMENT '지수명',
-    index_value DECIMAL(10,2) NOT NULL COMMENT '수치',
-    captured_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '기록시간'
-) COMMENT '시장 지수 히스토리';
+CREATE TABLE IF NOT EXISTS `real_estate_transactions` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `trade_date` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ê³„ì•½ì¼ìž',
+  `complex_name` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ì•„íŒŒíŠ¸ ë‹¨ì§€ëª…',
+  `region_name` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ì‹œêµ°êµ¬ ìë©´ë™',
+  `area_m2` decimal(6,2) NOT NULL COMMENT 'ì „ìš©ë©´ì ',
+  `floor` int NOT NULL COMMENT 'ì¸µìˆ˜',
+  `price_krw` bigint NOT NULL COMMENT 'ê±°ëž˜ê¸ˆì•¡(ë§Œì›)',
+  `prev_price_krw` bigint DEFAULT '0' COMMENT 'ì§ì „ê±°ëž˜ê¸ˆì•¡(ë§Œì›)',
+  `diff_krw` bigint DEFAULT '0' COMMENT 'ë³€ë™ê¸ˆì•¡(ë§Œì›)',
+  `diff_rate` decimal(6,2) DEFAULT '0.00' COMMENT 'ë³€ë™ë¥ (%)',
+  `trade_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'ì‹ ê³ ê°€' COMMENT 'ì‹ ê³ ê°€ / ìƒìŠ¹ê±°ëž˜ / í•˜ë½ê±°ëž˜',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_trade_type` (`trade_type`,`trade_date`),
+  KEY `idx_diff_krw` (`diff_krw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS program_trading (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '기록ID',
-    stock_code VARCHAR(10) COMMENT '종목코드',
-    net_buy_qty BIGINT COMMENT '프로그램순매수',
-    captured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '기록시간'
-) COMMENT '프로그램 매매 데이터';
+CREATE TABLE IF NOT EXISTS `real_estate_weekly_trend` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `source_type` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'KB / REB',
+  `period_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'WEEKLY',
+  `base_date` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ê¸°ì¤€ì¼ìž ë˜ëŠ” ì£¼ì°¨',
+  `region_name` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ì§€ì—­ëª…',
+  `region_type` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ì „êµ­ / ìˆ˜ë„ê¶Œ / ì„œìš¸ / ê²½ê¸° / ì¸ì²œ / 5ëŒ€ê´‘ì—­ì‹œ / ì§€ë°©',
+  `fluctuation_rate` decimal(6,3) NOT NULL COMMENT 'ë§¤ë§¤ê°€ê²© ì¦ê°ë¥ (%)',
+  `jeonse_rate` decimal(6,3) DEFAULT '0.000' COMMENT 'ì „ì„¸ê°€ê²© ì¦ê°ë¥ (%)',
+  `rank_no` int DEFAULT '0' COMMENT 'ìˆœìœ„',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_source_type_date` (`source_type`,`base_date`,`region_type`),
+  KEY `idx_rate` (`fluctuation_rate`),
+  KEY `idx_source_period_date` (`source_type`,`period_type`,`base_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS collector_logs (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '로그ID',
-    log_level VARCHAR(10) COMMENT '레벨',
-    message TEXT COMMENT '메시지',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '시간'
-) COMMENT '수집기 운영 로그';
+CREATE TABLE IF NOT EXISTS `stock_analysis_log` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_code` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `analysis_result` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `USRID` (`USRID`),
+  CONSTRAINT `stock_analysis_log_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS collector_hourly_stats (
-    stat_hour VARCHAR(13) PRIMARY KEY COMMENT '시간(YYYYMMDDHH)',
-    row_count INT DEFAULT 0 COMMENT '처리건수',
-    avg_latency_ms INT DEFAULT 0 COMMENT '평균지연시간'
-) COMMENT '수집기 성능 통계';
+CREATE TABLE IF NOT EXISTS `stock_intraday_history` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `stock_code` varchar(10) NOT NULL,
+  `price` decimal(15,2) DEFAULT NULL,
+  `volume` bigint DEFAULT NULL,
+  `market_cap` bigint DEFAULT NULL,
+  `captured_at` datetime NOT NULL,
+  `rsi` float DEFAULT NULL,
+  `ma5` decimal(15,2) DEFAULT NULL,
+  `ma20` decimal(15,2) DEFAULT NULL,
+  `ma60` decimal(15,2) DEFAULT NULL,
+  `bb_upper` decimal(15,2) DEFAULT NULL,
+  `bb_lower` decimal(15,2) DEFAULT NULL,
+  `is_golden_cross` tinyint(1) DEFAULT '0',
+  `macd` float DEFAULT NULL,
+  `macd_signal` float DEFAULT NULL,
+  `macd_hist` float DEFAULT NULL,
+  `stoch_k` float DEFAULT NULL,
+  `stoch_d` float DEFAULT NULL,
+  `env_upper` decimal(15,2) DEFAULT NULL,
+  `env_lower` decimal(15,2) DEFAULT NULL,
+  `obv` bigint DEFAULT '0',
+  `program_net_buy` bigint DEFAULT '0' COMMENT 'í”„ë¡œê·¸ëž¨ìˆœë§¤ìˆ˜',
+  PRIMARY KEY (`id`),
+  KEY `idx_stock_time` (`stock_code`,`captured_at`),
+  KEY `idx_captured_at` (`captured_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS stock_analysis_log (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '로그ID',
-    USRID VARCHAR(50) NOT NULL COMMENT '사용자ID',
-    stock_code VARCHAR(20) COMMENT '종목코드',
-    analysis_result TEXT COMMENT '결과전문',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '분석시간'
-) COMMENT 'AI 분석 이력 로그';
+CREATE TABLE IF NOT EXISTS `stock_master` (
+  `stock_code` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `market_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `exchange_code` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `index_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `industry_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `h52_price` decimal(15,2) DEFAULT '0.00',
+  `l52_price` decimal(15,2) DEFAULT '0.00',
+  `market_cap` bigint DEFAULT '0',
+  PRIMARY KEY (`stock_code`,`exchange_code`),
+  KEY `idx_stock_name` (`stock_name`),
+  KEY `idx_market_type` (`market_type`),
+  KEY `idx_market_cap` (`market_cap` DESC),
+  KEY `idx_industry_name` (`industry_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS industry_quotes (
-    industry_name VARCHAR(100) PRIMARY KEY COMMENT '업종명',
-    change_rate DECIMAL(5,2) COMMENT '등락률',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일'
-) COMMENT '실시간 업종 정보';
+CREATE TABLE IF NOT EXISTS `stock_rankings` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `ranking_type` varchar(20) DEFAULT NULL,
+  `rank_val` int DEFAULT NULL,
+  `stock_code` varchar(10) DEFAULT NULL,
+  `stock_name` varchar(100) DEFAULT NULL,
+  `captured_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS market_themes (
-    theme_name VARCHAR(100) PRIMARY KEY COMMENT '테마명',
-    avg_change_rate DECIMAL(5,2) COMMENT '평균등락률',
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '수정일'
-) COMMENT '실시간 테마 정보';
+CREATE TABLE IF NOT EXISTS `stock_supply_demand` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `stock_code` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `current_price` int DEFAULT '0',
+  `volume` bigint DEFAULT '0',
+  `foreign_net_buy` bigint DEFAULT NULL,
+  `top_brokers` text COLLATE utf8mb4_unicode_ci,
+  `execution_strength` decimal(6,2) DEFAULT NULL,
+  `captured_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `foreign_20d` bigint DEFAULT '0',
+  `foreign_60d` bigint DEFAULT '0',
+  `institution_net_buy` bigint DEFAULT '0',
+  `foreign_5d` bigint DEFAULT '0',
+  `institution_5d` bigint DEFAULT '0',
+  `institution_20d` bigint DEFAULT '0',
+  `institution_60d` bigint DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_code_time` (`stock_code`,`captured_at`),
+  KEY `idx_captured_at` (`captured_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `trade_history` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `trade_date` date NOT NULL,
+  `quantity` int NOT NULL,
+  `price` decimal(15,2) NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `USRID` (`USRID`),
+  CONSTRAINT `trade_history_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `user_keyword` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) NOT NULL,
+  `keyword` varchar(100) NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_market_insight` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `insight_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'GENERAL',
+  `insight_text` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `USRID` (`USRID`),
+  CONSTRAINT `user_market_insight_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `user_note` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `ref_code` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `stock_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `title` varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
+  `category` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'GENERAL',
+  `is_important` tinyint(1) DEFAULT '0',
+  `view_count` int DEFAULT '0',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `USRID` (`USRID`),
+  CONSTRAINT `user_note_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `users` (
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `USRNAME` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `password` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `phone_number` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `email` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `role` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'USER',
+  `useyn` char(1) COLLATE utf8mb4_unicode_ci DEFAULT 'Y',
+  PRIMARY KEY (`USRID`),
+  UNIQUE KEY `phone_number` (`phone_number`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `watchlist` (
+  `USRID` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `exchange_code` varchar(10) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `group_id` int NOT NULL DEFAULT '1',
+  `is_favorite` tinyint(1) DEFAULT '0',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`USRID`,`stock_code`,`group_id`),
+  KEY `idx_usrid_group` (`USRID`,`group_id`),
+  CONSTRAINT `watchlist_ibfk_1` FOREIGN KEY (`USRID`) REFERENCES `users` (`USRID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `youtube_feeds` (
+  `video_id` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `usr_id` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `stock_code` varchar(10) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `stock_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `title` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `thumbnail_url` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `channel_name` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `view_count_str` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `published_at` datetime DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`video_id`,`usr_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
