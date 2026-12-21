@@ -6,6 +6,7 @@
 - `fastConfig`의 `maxOutputTokens`를 `700` → `2500`으로 상향해 Thinking 토큰으로 인한 출력 잘림 방지.
 - 조기 `STOP`으로 1문장만 출력되던 `gemini-flash-lite-latest` 대신 `MARKET_INSIGHT` 1순위 모델을 `gemini-flash-latest`로 전환하고, `parts` 전체 병합(`thought` 파트 제외) 및 불완전 응답(120자 미만/`2.` 누락) 시 다음 모델 자동 폴백 가드 추가.
 - DB 내 기존 잘린 브리핑 즉시 재생성 완료 (`1.~4.` 4개 핵심 포인트 정상 출력 확인).
+- `MARKET_INSIGHT` 자동 스케줄을 하루 6회 → **4시간 간격 하루 4회(`08:05, 12:05, 16:05, 20:05`)**로 축소 ([StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java#L379-L381)).
 
 ---
 

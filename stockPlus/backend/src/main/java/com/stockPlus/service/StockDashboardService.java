@@ -376,9 +376,9 @@ public class StockDashboardService {
         return res;
     }
 
-    // [1] 종합 시장 분석 스케줄러 (하루 6회 실행: 08:05, 10:05, 12:05, 14:05, 16:05, 20:05)
+    // [1] 종합 시장 분석 스케줄러 (하루 4회 실행: 08:05, 12:05, 16:05, 20:05)
     // Gemini 무료 API 할당량 절약을 위해 공용 시장 요약은 1회만 생성해 모든 활성 사용자에게 공유합니다.
-    @Scheduled(cron = "0 5 8,10,12,14,16,20 * * *")
+    @Scheduled(cron = "0 5 8,12,16,20 * * *")
     @Transactional
     public void updateGeneralInsightScheduled() {
         log.info("[Scheduler] General Market Insight Start (Shared 1-Call Mode)...");
