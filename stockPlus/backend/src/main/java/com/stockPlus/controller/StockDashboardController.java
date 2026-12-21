@@ -63,8 +63,15 @@ public class StockDashboardController {
      * 특정 종목의 거래원 수급 데이터를 조회합니다. (v13 Daum 데이터 활용)
      */
     @GetMapping("/stocks/{stockCode}/traders")
-    public Map<String, Object> getStockTraders(@PathVariable String stockCode) {
-        return adminMapper.getLatestStockSupplyDemand(stockCode);
+    public Mono<Map<String, Object>> getStockTraders(@PathVariable String stockCode) {
+        return kisStockService.fetchTraders(stockCode)
+                .map(live -> {
+                    if (live != null && !live.isEmpty() && live.containsKey("top_brokers")) {
+                        return live;
+                    }
+                    Map<String, Object> fallback = adminMapper.getLatestStockSupplyDemand(stockCode);
+                    return fallback != null ? fallback : java.util.Collections.emptyMap();
+                });
     }
 
     /**

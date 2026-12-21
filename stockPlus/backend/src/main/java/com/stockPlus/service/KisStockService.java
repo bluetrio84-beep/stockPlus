@@ -1154,4 +1154,68 @@ public class KisStockService {
                     return Mono.just(Collections.emptyMap());
                 });
     }
+
+    /**
+     * KIS API(FHKST01010600)로 종목별 실시간 매수/매도 상위 5대 거래원 및 외국계 합계를 조회합니다.
+     */
+    public Mono<Map<String, Object>> fetchTraders(String stockCode) {
+        if (stockCode == null || !stockCode.matches("\\d{6}")) {
+            return Mono.just(Collections.emptyMap());
+        }
+        String token = kisAuthService.getAccessToken();
+        String uri = kisAuthService.getBaseUrl()
+                + "/uapi/domestic-stock/v1/quotations/inquire-member?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=" + stockCode;
+
+        return webClientBuilder.build().get()
+                .uri(uri)
+                .header("authorization", "Bearer " + token)
+                .header("appkey", kisAuthService.getAppKey())
+                .header("appsecret", kisAuthService.getAppSecret())
+                .header("tr_id", "FHKST01010600")
+                .header("content-type", "application/json")
+                .header("custtype", "P")
+                .retrieve()
+                .bodyToMono(JsonNode.class)
+                .map(root -> {
+                    JsonNode outNode = root.path("output");
+                    JsonNode out = (outNode.isArray() && outNode.size() > 0) ? outNode.get(0) : outNode;
+                    if (out.isMissingNode() || out.isNull() || out.isArray()) {
+                        return Collections.<String, Object>emptyMap();
+                    }
+
+                    List<String> sells = new ArrayList<>();
+                    List<String> buys = new ArrayList<>();
+                    boolean hasAny = false;
+                    for (int i = 1; i <= 5; i++) {
+                        String sName = out.path("seln_mbcr_name" + i).asText("").trim();
+                        long sQty = out.path("total_seln_qty" + i).asLong(0);
+                        if (!sName.isEmpty()) hasAny = true;
+                        sells.add((sName.isEmpty() ? "-" : sName) + "(" + sQty + ")");
+
+                        String bName = out.path("shnu_mbcr_name" + i).asText("").trim();
+                        long bQty = out.path("total_shnu_qty" + i).asLong(0);
+                        if (!bName.isEmpty()) hasAny = true;
+                        buys.add((bName.isEmpty() ? "-" : bName) + "(" + bQty + ")");
+                    }
+                    if (!hasAny) {
+                        return Collections.<String, Object>emptyMap();
+                    }
+                    long globSell = out.path("glob_total_seln_qty").asLong(0);
+                    long globBuy = out.path("glob_total_shnu_qty").asLong(0);
+                    long globNet = out.path("glob_ntby_qty").asLong(0);
+                    sells.add(String.valueOf(globSell));
+                    buys.add(String.valueOf(globBuy));
+
+                    Map<String, Object> res = new LinkedHashMap<>();
+                    res.put("top_brokers", "매도: " + String.join(",", sells) + " / 매수: " + String.join(",", buys));
+                    res.put("foreign_net_buy", globNet);
+                    res.put("captured_at", java.time.Instant.now().toString());
+                    res.put("source", "KIS_LIVE");
+                    return res;
+                })
+                .onErrorResume(e -> {
+                    log.warn(">>> [KIS API] Traders Error for {}: {}", stockCode, e.getMessage());
+                    return Mono.just(Collections.emptyMap());
+                });
+    }
 }

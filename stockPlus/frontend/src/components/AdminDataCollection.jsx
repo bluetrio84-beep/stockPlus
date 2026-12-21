@@ -6,12 +6,10 @@ import classNames from 'classnames';
 
 const AdminDataCollection = () => {
     const [activeTab, setActiveTab] = useState('overview');
-    const [aiMode, setAiMode] = useState('BALANCED'); 
-    const [dataCategory, setDataCategory] = useState('supply');
+    const [aiMode, setAiMode] = useState('BALANCED');
     const [config, setConfig] = useState({ collect_interval: 180, ai_strategy_mode: 'BALANCED', collect_on_weekend: 'N', collect_on_holiday: 'Y' });
     const [logs, setLogs] = useState([]);
     const [stats, setStats] = useState([]);
-    const [allData, setAllData] = useState({ supply: [], rank: [], theme: [], industry: [] });
     const [selectedLog, setSelectedLog] = useState(null);
 
     const formatTimeCompact = (dateStr) => {
@@ -30,11 +28,10 @@ const AdminDataCollection = () => {
 
     const fetchData = async () => {
         try {
-            const [configRes, logsRes, statsRes, dataRes] = await Promise.all([
+            const [configRes, logsRes, statsRes] = await Promise.all([
                 fetch('/api/admin/collector/config', { headers: getAuthHeader() }),
                 fetch('/api/admin/collector/logs', { headers: getAuthHeader() }),
-                fetch('/api/admin/collector/stats/hourly', { headers: getAuthHeader() }),
-                fetch('/api/admin/collector/data/all', { headers: getAuthHeader() })
+                fetch('/api/admin/collector/stats/hourly', { headers: getAuthHeader() })
             ]);
             if (configRes.ok) {
                 const conf = await configRes.json();
@@ -50,7 +47,6 @@ const AdminDataCollection = () => {
             }
             if (logsRes.ok) setLogs(await logsRes.json());
             if (statsRes.ok) setStats(await statsRes.json());
-            if (dataRes.ok) setAllData(await dataRes.json());
         } catch (error) {}
     };
 
@@ -104,27 +100,6 @@ const AdminDataCollection = () => {
         }
     };
 
-    const renderDataCard = (item, type) => {
-        if (type === 'supply') {
-            const parts = item.top_brokers ? item.top_brokers.split(' / ') : ['-', '-'];
-            return (
-                <div key={item.id} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl p-4 flex flex-col gap-3 shadow-lg transition-colors">
-                    <div className="flex justify-between items-center border-b border-[var(--theme-border)] transition-colors duration-500 pb-2 transition-colors"><span className="text-[var(--theme-text)] font-black text-sm transition-colors">{item.stock_name || '종목'}</span><span className="text-[10px] text-slate-500 font-mono font-bold transition-colors">{formatTimeCompact(item.captured_at)}</span></div>
-                    <div className="flex justify-between items-center transition-colors"><span className="text-[11px] text-indigo-600 font-black transition-colors">외국인 순매수(추정)</span><span className={classNames("text-[12px] font-black font-mono transition-colors", parseInt(item.foreign_net_buy || 0) >= 0 ? "text-rose-600" : "text-blue-600")}>{parseInt(item.foreign_net_buy || 0).toLocaleString()}</span></div>
-                    <div className="space-y-1.5 mt-1 transition-colors"><div className="text-[10px] text-rose-600 bg-rose-500/10 p-2 rounded border border-rose-500/20 leading-relaxed break-all font-bold transition-colors">{parts[0]}</div><div className="text-[10px] text-emerald-600 bg-emerald-500/10 p-2 rounded border border-emerald-500/20 leading-relaxed break-all font-bold transition-colors">{parts[1] || '-'}</div></div>
-                </div>
-            );
-        }
-        if (type === 'rank') {
-            return (
-                <div key={item.id} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl p-4 flex flex-col gap-1 transition-colors"><div className="flex justify-between items-center mb-1 transition-colors"><span className="px-1.5 py-0.5 bg-cyan-500/10 text-cyan-600 text-[9px] font-black rounded border border-cyan-500/20 transition-colors">{item.ranking_type}</span><span className="text-[9px] text-slate-500 font-bold transition-colors">{formatTimeCompact(item.captured_at)}</span></div><div className="flex justify-between items-center transition-colors"><span className="text-[var(--theme-text)] font-black text-xs transition-colors">{item.stock_name || item.stock_code}</span><span className="text-indigo-600 font-black font-mono text-xs transition-colors">{item.rank_value}</span></div></div>
-            );
-        }
-        return (
-            <div key={item.id || Math.random()} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl p-4 transition-colors"><div className="flex justify-between items-center transition-colors"><span className="text-[var(--theme-text)] font-black text-xs truncate max-w-[60%] transition-colors">{item.theme_name || item.industry_name}</span><span className={classNames("text-[11px] font-black font-mono transition-colors", parseFloat(item.change_rate) >= 0 ? "text-rose-600" : "text-blue-600")}>{item.change_rate}%</span></div><span className="text-[9px] text-slate-500 font-bold block text-right mt-1 transition-colors">{formatTimeCompact(item.captured_at)}</span></div>
-        );
-    };
-
     return (
         <div className="flex-1 bg-[var(--theme-bg)] transition-colors duration-500 p-4 lg:p-6 overflow-y-auto custom-scrollbar relative h-full flex flex-col font-sans">
             <header className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6">
@@ -133,7 +108,6 @@ const AdminDataCollection = () => {
                     {[
                         { id: 'overview', name: '현황', icon: Activity }, 
                         { id: 'logs', name: '로그', icon: List }, 
-                        { id: 'data', name: '데이터', icon: Database },
                         { id: 'next-leaders', name: 'AI 전략', icon: Brain }
                     ].map(tab => (
                         <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={classNames("flex-1 lg:flex-none px-4 py-2 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-2 whitespace-nowrap", activeTab === tab.id ? "bg-[var(--theme-point)] text-white shadow-lg" : "text-slate-500 hover:text-[var(--theme-text)]")}>
@@ -203,10 +177,6 @@ const AdminDataCollection = () => {
                     <div className="p-4 border-b border-[var(--theme-border)] bg-[var(--theme-header)] transition-colors duration-500 transition-colors"><h2 className="text-[var(--theme-text)] font-black flex items-center gap-2 transition-colors"><Terminal size={18} className="text-slate-500"/> 실시간 로그</h2></div>
                     <div className="overflow-auto custom-scrollbar flex-1 font-mono transition-colors"><table className="w-full text-left border-collapse transition-colors"><thead className="bg-[var(--theme-bg)] text-[9px] lg:text-xs text-slate-500 uppercase tracking-tighter sticky top-0 z-10 transition-colors"><tr><th className="px-2 lg:px-4 py-3 w-[95px] lg:w-[160px]">Time</th><th className="px-2 lg:px-4 py-3 w-[45px] lg:w-[80px] text-left">Lv</th><th className="px-2 lg:px-4 py-3">Message</th></tr></thead><tbody className="divide-y divide-[var(--theme-border)]/50 transition-colors">{logs.map((log, i) => (<tr key={i} onClick={() => setSelectedLog(log)} className="hover:bg-[var(--theme-point)]/5 cursor-pointer transition-colors active:bg-[var(--theme-bg)]"><td className="px-2 lg:px-4 py-3 text-[10px] lg:text-sm text-slate-500 font-bold whitespace-nowrap transition-colors">{formatTimeCompact(log.created_at || log.stat_hour)}</td><td className="px-2 lg:px-4 py-3 text-left transition-colors"><span className={classNames("px-1.5 py-0.5 rounded text-[8px] lg:text-[10px] font-black", log.log_level === 'ERROR' ? "bg-rose-500/20 text-rose-600" : "bg-indigo-500/20 text-indigo-600")}>{log.log_level === 'ERROR' ? 'ERR' : 'INF'}</span></td><td className="px-2 lg:px-4 py-3 text-[10px] lg:text-sm text-[var(--theme-text)] font-medium leading-snug break-all transition-colors">{log.message || `Processed cycle.`}</td></tr>))}</tbody></table></div>
                 </div>
-            )}
-
-            {activeTab === 'data' && (
-                <div className="flex-1 flex flex-col gap-4 animate-in fade-in duration-300 overflow-hidden"><div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">{[{ id: 'supply', name: '수급/거래원', icon: TrendingUp }, { id: 'theme', name: '테마', icon: Layers }, { id: 'industry', name: '업종', icon: Briefcase }].map(cat => (<button key={cat.id} onClick={() => setDataCategory(cat.id)} className={classNames("px-3 py-2 rounded-xl text-[10px] font-black whitespace-nowrap transition-all border flex items-center gap-1.5", dataCategory === cat.id ? "bg-cyan-600 border-cyan-500 text-white" : "bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 text-slate-500")}><cat.icon size={12} /> {cat.name}</button>))}</div><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 flex-1 overflow-y-auto no-scrollbar pb-4 pr-1">{allData[dataCategory]?.map(item => renderDataCard(item, dataCategory))}</div></div>
             )}
 
             {activeTab === 'next-leaders' && (

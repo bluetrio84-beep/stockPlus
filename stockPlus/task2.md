@@ -1,6 +1,16 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.11) - 차트 `관심추가`·`120일선(1D)`·`관` 상태 배지 수정 & `UN/KRX/NXT` 버튼 복구 📈 ⭐ 💎
+## 🚀 최신 업데이트 현황 (v17.12) - KIS 실시간 거래원 API(`FHKST01010600`) 전환 & 데이터 수집 관리 `데이터` 탭 정리 🏦 ⚡ 💎
+
+### 1. 차트 `거래원` 탭 KIS 실시간 API 전환 ([KisStockService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisStockService.java#L1163-L1220), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java#L65-L75))
+- 기존 DB(`stock_supply_demand`) 과거 데이터 조회 방식에서 KIS 실시간 거래원 API(`FHKST01010600`) 직접 호출로 전환해, 전 종목의 **실시간 매도·매수 상위 5대 증권사 및 외국계 합계**를 즉시 조회(장애 시에만 DB 폴백).
+
+### 2. 데이터 수집 관리 레거시 `데이터` 탭 제거 ([AdminDataCollection.jsx](file:///Projects/stockPlus/frontend/src/components/AdminDataCollection.jsx))
+- `collector_logs`와 불일치하던 빈 `데이터` 탭 및 불필요한 10초 주기 `/api/admin/collector/data/all` 폴링을 제거하여 `현황` · `로그` · `AI 전략` 3개 탭으로 경량화.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.11) - 차트 `관심추가`·`120일선(1D)`·`관` 상태 배지 수정 & `UN/KRX/NXT` 버튼 복구 📈 ⭐ 💎
 
 ### 1. 차트 화면 원클릭 관심종목 추가 ([useStockWidget.js](file:///Projects/stockPlus/frontend/src/components/useStockWidget.js), [ChartWidget_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Desktop.jsx), [ChartWidget_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Mobile.jsx), [Dashboard.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard.jsx))
 - `NEXT LEADERS` 등에서 종목을 눌러 `/stock/:stockCode` 차트로 이동했을 때, PC·모바일 차트 툴바의 **`관심추가`** 버튼(`관심 1 ~ 관심 5` 선택)으로 즉시 관심종목에 등록하고 리스트를 자동 갱신하도록 구현.
