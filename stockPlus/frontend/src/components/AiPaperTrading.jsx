@@ -350,7 +350,7 @@ const AiPaperTrading = () => {
                                         </span>
                                     </div>
                                     <div className="text-[11px] text-slate-400">
-                                        30분 AI 매수·매도 + 1분 자동손절(-3%) / 익절(+{Number(kisData?.takeProfitPct || 7).toFixed(1)}%) · 현재 매입금{' '}
+                                        30분 AI 매수·추세청산 + 1분 실시간 손절(-3%)·익절(+{Number(kisData?.takeProfitPct || 7).toFixed(1)}%) · 현재 매입금{' '}
                                         <span className="text-[var(--theme-text)] font-bold">
                                             {fmtWon(kisData?.summary?.purchaseTotal)}
                                         </span>{' '}
@@ -401,7 +401,8 @@ const AiPaperTrading = () => {
                                 {[
                                     { key: 'SCALP', label: '⚡ 단타', desc: '종목당 400만 · 익절 +3.5% · 손절 -3%' },
                                     { key: 'SWING', label: '🌊 스윙', desc: '종목당 500만 · 익절 +7.0% · 손절 -3%' },
-                                    { key: 'MID', label: '🏔️ 중기', desc: '종목당 650만 · 익절 +15.0% · 손절 -3%' }
+                                    { key: 'MID', label: '🏔️ 중기', desc: '종목당 650만 · 익절 +15.0% · 손절 -3%' },
+                                    { key: 'LONG', label: '🦅 장기', desc: '종목당 700만 · 익절 +66.0% · 손절 -3%' }
                                 ].map((m) => {
                                     const active = (kisData?.tradeStyle || 'SWING') === m.key;
                                     return (

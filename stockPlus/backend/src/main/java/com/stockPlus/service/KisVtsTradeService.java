@@ -32,7 +32,7 @@ public class KisVtsTradeService {
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicBoolean autoTradeEnabled = new AtomicBoolean(false);
-    private volatile String tradeStyle = "SWING"; // SCALP(단타) | SWING(스윙) | MID(중기)
+    private volatile String tradeStyle = "SWING"; // SCALP(단타) | SWING(스윙) | MID(중기) | LONG(장기)
     private volatile String lastAutoAction = "";
 
     @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
@@ -71,7 +71,7 @@ public class KisVtsTradeService {
 
     public Map<String, Object> setTradeStyle(String style) {
         String s = style == null ? "SWING" : style.trim().toUpperCase();
-        if (!"SCALP".equals(s) && !"SWING".equals(s) && !"MID".equals(s)) {
+        if (!"SCALP".equals(s) && !"SWING".equals(s) && !"MID".equals(s) && !"LONG".equals(s)) {
             s = "SWING";
         }
         this.tradeStyle = s;
@@ -83,6 +83,7 @@ public class KisVtsTradeService {
         return switch (tradeStyle) {
             case "SCALP" -> 4_000_000L;
             case "MID" -> 6_500_000L;
+            case "LONG" -> 7_000_000L;
             default -> 5_000_000L;
         };
     }
@@ -91,6 +92,7 @@ public class KisVtsTradeService {
         return switch (tradeStyle) {
             case "SCALP" -> 3.5;
             case "MID" -> 15.0;
+            case "LONG" -> 66.0;
             default -> 7.0;
         };
     }
@@ -99,6 +101,7 @@ public class KisVtsTradeService {
         return switch (tradeStyle) {
             case "SCALP" -> 55.0;
             case "MID" -> 45.0;
+            case "LONG" -> 40.0;
             default -> 50.0;
         };
     }
@@ -107,6 +110,7 @@ public class KisVtsTradeService {
         return switch (tradeStyle) {
             case "SCALP" -> 60.0;
             case "MID" -> 64.0;
+            case "LONG" -> 66.0;
             default -> 62.0;
         };
     }
@@ -416,13 +420,14 @@ public class KisVtsTradeService {
             if (ordQty <= 0) continue;
 
             boolean stopLoss = ret <= AUTO_STOP_LOSS_PCT;
-            boolean takeProfit = ret >= getTakeProfitPct();
+            boolean limitUpTake = !"LONG".equals(tradeStyle) && ret >= 25.0;
+            boolean takeProfit = ret >= getTakeProfitPct() || limitUpTake;
             boolean scoreDrop = leaderScores.containsKey(code) && leaderScores.get(code) < getSellScoreThreshold();
 
             if (stopLoss || takeProfit || scoreDrop) {
                 Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
-                    String tag = stopLoss ? "손절(-3%)" : (takeProfit ? String.format("익절(%+.1f%%)", getTakeProfitPct()) : "추세이탈");
+                    String tag = stopLoss ? "손절(-3%)" : (limitUpTake ? "상한가권익절(+25%↑)" : (takeProfit ? String.format("익절(%+.1f%%)", getTakeProfitPct()) : "추세이탈"));
                     actions.add(String.format("[%s] %s %d주 (수익률 %+.2f%%)", tag, name, ordQty, ret));
                     purchaseTotal = Math.max(0L, purchaseTotal - Math.round(evalAmt));
                     cashBalance += Math.round(evalAmt);
@@ -470,7 +475,7 @@ public class KisVtsTradeService {
     }
 
     /**
-     * 1분 실시간 KIS 보유종목 손절 감시
+     * 1분 실시간 KIS 보유종목 손절(-3%) & 목표 익절(모드별 + 상한가권 급등) 감시
      */
     public void monitorKisStopLoss() {
         if (!isConfigured() || !autoTradeEnabled.get() || !isMarketOpenNow()) return;
@@ -478,22 +483,29 @@ public class KisVtsTradeService {
             Map<String, Object> dash = getDashboard();
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", Collections.emptyList());
+            double tpPct = getTakeProfitPct();
             for (Map<String, Object> h : holdings) {
                 String code = String.valueOf(h.get("stockCode"));
                 String name = String.valueOf(h.get("stockName"));
                 int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
                 double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
-                if (ordQty > 0 && ret <= AUTO_STOP_LOSS_PCT) {
+                if (ordQty <= 0) continue;
+
+                boolean isStop = ret <= AUTO_STOP_LOSS_PCT;
+                boolean isLimitUpTake = !"LONG".equals(tradeStyle) && ret >= 25.0;
+                boolean isTake = ret >= tpPct || isLimitUpTake;
+                if (isStop || isTake) {
                     Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
-                        lastAutoAction = String.format("%s · [1분 자동손절] %s %d주 (%.2f%%)",
+                        String tag = isStop ? "1분 자동손절(-3%)" : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct));
+                        lastAutoAction = String.format("%s · [%s] %s %d주 (%.2f%%)",
                                 LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
-                                name, ordQty, ret);
+                                tag, name, ordQty, ret);
                     }
                 }
             }
         } catch (Exception e) {
-            log.warn(">>> [KIS VTS] Stop-loss monitor error: {}", e.getMessage());
+            log.warn(">>> [KIS VTS] Realtime monitor error: {}", e.getMessage());
         }
     }
 
