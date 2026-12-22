@@ -49,6 +49,27 @@ public class KisVtsTradeService {
     private volatile Map<String, Object> cachedDashboard = null;
     private volatile long dashboardCachedAtMs = 0L;
     private static final long DASHBOARD_CACHE_TTL_MS = 15000L;
+    private static final int DAILY_STOP_LOSS_MAX = 2; // 당일 손절 2회 이상 시 당일 신규 매수 중단
+    private volatile LocalDate stopLossCountDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
+    private int dailyStopLossCount = 0;
+
+    private synchronized void recordDailyStopLoss() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        if (!today.equals(stopLossCountDate)) {
+            stopLossCountDate = today;
+            dailyStopLossCount = 0;
+        }
+        dailyStopLossCount++;
+    }
+
+    private synchronized int getTodayStopLossCount() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        if (!today.equals(stopLossCountDate)) {
+            stopLossCountDate = today;
+            dailyStopLossCount = 0;
+        }
+        return dailyStopLossCount;
+    }
 
     @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
     private String baseUrl;
@@ -567,6 +588,7 @@ public class KisVtsTradeService {
                 Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
                     peakReturnRates.remove(code);
+                    if (stopLoss) recordDailyStopLoss();
                     String tag = stopLoss ? "손절(-3%)"
                             : (trailingStop ? String.format("트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
                             : (limitUpTake ? "상한가권익절(+25%↑)"
@@ -584,17 +606,25 @@ public class KisVtsTradeService {
             }
         }
 
-        // 2. 코스피/코스닥 -2.0% 이하 하락장 관망 브레이크 체크
+        // 2. 코스피/코스닥 -2.0% 이하 하락장 관망 + 시초가(09:00~09:09) 회피 + 당일 손절 2회↑ 중단 체크
         double kospiRate = fetchIndexChangeRate("0001");
         double kosdaqRate = fetchIndexChangeRate("1001");
         boolean isCrashMarket = (kospiRate <= MARKET_CRASH_LIMIT_PCT) || (kosdaqRate <= MARKET_CRASH_LIMIT_PCT);
         String marketToneDesc = String.format("코스피 %+.2f%% · 코스닥 %+.2f%%", kospiRate, kosdaqRate);
+        LocalTime nowKst = LocalTime.now(ZoneId.of("Asia/Seoul"));
+        boolean isOpeningVolatility = nowKst.isBefore(LocalTime.of(9, 10));
+        int todayStops = getTodayStopLossCount();
+        boolean isDailyStopLimitReached = todayStops >= DAILY_STOP_LOSS_MAX;
 
-        // 3. 최대 매수 한도(2,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터)
+        // 3. 최대 매수 한도(8,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터)
         long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
         int buyCount = 0;
         if (isCrashMarket) {
-            actions.add(String.format("[하락장관망·매수중단] %s (기준 %.1f%%↓)", marketToneDesc, MARKET_CRASH_LIMIT_PCT));
+            actions.add(String.format("[하락장관망·매수중단] %s (기준 %.1f%%↓ · 반등 시 자동재개)", marketToneDesc, MARKET_CRASH_LIMIT_PCT));
+        } else if (isOpeningVolatility) {
+            actions.add(String.format("[시초가회피·관망] 09:10 이후 신규 매수 시작 (현재 %s)", nowKst.format(DateTimeFormatter.ofPattern("HH:mm"))));
+        } else if (isDailyStopLimitReached) {
+            actions.add(String.format("[일일손절상한·매수중단] 당일 손절 %d회 도달 → 금일 신규 매수 중단", todayStops));
         } else {
         for (Map<String, Object> cand : leaders) {
             if (remainingLimit < 100_000L || cashBalance < 100_000L || buyCount >= 2) break;
@@ -703,6 +733,7 @@ public class KisVtsTradeService {
                     Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
                         peakReturnRates.remove(code);
+                        if (isStop) recordDailyStopLoss();
                         String tag = isStop ? "1분 자동손절(-3%)"
                                 : (isTrailing ? String.format("1분 트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
                                 : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct)));

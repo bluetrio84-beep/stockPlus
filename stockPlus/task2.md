@@ -1,6 +1,15 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.36) - KIS 모의투자 매수 한도 `8,000만 원` 확대 (예비현금 2,000만 원 유지) 💰 🚀
+## 🚀 최신 업데이트 현황 (v17.37) - 시초가(09:00~09:09) 회피 & 일일 손절 2회↑ 매수 중단 브레이크 🛡️ ⏰
+
+### 1. 시초가 변동성 회피 & 일일 손절 상한 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L45-L600))
+- **시초가(`09:00~09:09`) 신규 매수 회피**: 개장 직후 10분간은 신규 매수를 보류하고 **`09:10` 이후**부터 신규 진입(기존 보유종목 손절·익절 감시는 09:00부터 정상 작동).
+- **일일 손절 상한 브레이크**: 당일 `-3%` 손절이 **2회 이상** 발생하면 당일 신규 매수를 자동 중단하고 안전 관망(다음 영업일 자동 리셋).
+- 코스피/코스닥 `-2.0%` 이하 하락장 브레이크는 매 사이클 실시간 등락률을 재평가하므로, 저점 반등으로 `-1.5%` 등 `-2.0%` 위로 회복되면 자동으로 매수가 재개됨.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.36) - KIS 모의투자 매수 한도 `8,000만 원` 확대 (예비현금 2,000만 원 유지) 💰 🚀
 
 ### 1. 총 매입 한도 및 종목당 매수 한도 상향 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L29-L170), [AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L281-L330))
 - **총 매입 한도**: `2,000만 원` → **`8,000만 원`**으로 확대 (1억 원 중 `2,000만 원`은 예비·물타기용 현금 쿠션 유지).
