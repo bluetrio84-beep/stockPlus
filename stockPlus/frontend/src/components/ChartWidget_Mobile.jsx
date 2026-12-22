@@ -255,6 +255,13 @@ const ChartWidgetMobile = (props) => {
               </div>
             </div>
             <div className="flex-1 w-full relative transition-colors">
+                <div className="absolute top-2 left-2.5 z-10 pointer-events-none flex items-center gap-2 px-2 py-0.5 rounded-md bg-[var(--theme-header)]/75 backdrop-blur-sm border border-[var(--theme-border)]/50">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400 font-black"><div className="w-1.5 h-1.5 bg-green-500 rounded-sm"></div>5</div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400 font-black"><div className="w-1.5 h-1.5 bg-fuchsia-500 rounded-sm"></div>10</div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400 font-black"><div className="w-1.5 h-1.5 bg-amber-500 rounded-sm"></div>20</div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400 font-black"><div className="w-1.5 h-1.5 bg-sky-500 rounded-sm"></div>60</div>
+                    {currentPeriod === '1D' && <div className="flex items-center gap-1 text-[10px] text-slate-400 font-black"><div className="w-1.5 h-1.5 bg-violet-500 rounded-sm"></div>120</div>}
+                </div>
                 <div ref={chartContainerRef} className="w-full h-full absolute inset-0 transition-colors" />
                 {!isDataLoaded && <div className="absolute inset-0 flex items-center justify-center bg-[var(--theme-header)]/50 z-10 backdrop-blur-sm transition-colors"><Loader2 className="animate-spin text-[var(--theme-point)]" size={32} /></div>}
             </div>
