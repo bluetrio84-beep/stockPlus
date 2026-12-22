@@ -324,18 +324,61 @@ public class StockDashboardService {
      */
     public Map<String, Object> getMarketCalendarAndDisclosures() {
         Map<String, Object> res = new LinkedHashMap<>();
-        List<Map<String, String>> events = new ArrayList<>();
-        // 주요 거시경제·증시 정례 일정 (FOMC / 금통위 / CPI / 선물옵션 만기일 등)
-        events.add(Map.of("date", "매월 둘째 목", "category", "수급", "title", "한국 옵션 만기일 (3·6·9·12월은 네 마녀의 날)", "impact", "HIGH"));
-        events.add(Map.of("date", "매월 중순", "category", "미국", "title", "미국 소비자물가지수(CPI) 발표 (21:30 KST)", "impact", "HIGH"));
-        events.add(Map.of("date", "연 8회", "category", "미국", "title", "미국 연준 FOMC 금리 결정 (03:00~04:00 KST)", "impact", "HIGH"));
-        events.add(Map.of("date", "연 8회", "category", "한국", "title", "한국은행 금융통화위원회 기준금리 결정 (10:00 KST)", "impact", "MEDIUM"));
-        events.add(Map.of("date", "매월 첫째 금", "category", "미국", "title", "미국 비농업 고용보고서 & 실업률 (21:30 KST)", "impact", "HIGH"));
-        events.add(Map.of("date", "12월 말", "category", "한국", "title", "연말 배당락일 & 대주주 양도세·폐장일", "impact", "MEDIUM"));
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        List<Map<String, Object>> events = new ArrayList<>();
+
+        // 1. 자동 계산되는 정례 일정 (이번 달 + 다음 달)
+        for (int mOffset = 0; mOffset <= 2; mOffset++) {
+            java.time.LocalDate baseMonth = today.plusMonths(mOffset).withDayOfMonth(1);
+            // 옵션 만기일: 매월 둘째 목요일
+            java.time.LocalDate optExp = baseMonth.with(java.time.temporal.TemporalAdjusters.dayOfWeekInMonth(2, java.time.DayOfWeek.THURSDAY));
+            if (!optExp.isBefore(today)) {
+                boolean isQuad = (optExp.getMonthValue() % 3 == 0);
+                addCalEvent(events, today, optExp, "수급", isQuad ? "한국 선물·옵션 동시만기일 (네 마녀의 날)" : "한국 옵션 만기일", "HIGH");
+            }
+            // 미국 비농업 고용보고서: 매월 첫째 금요일
+            java.time.LocalDate nfp = baseMonth.with(java.time.temporal.TemporalAdjusters.dayOfWeekInMonth(1, java.time.DayOfWeek.FRIDAY));
+            if (!nfp.isBefore(today)) {
+                addCalEvent(events, today, nfp, "미국", "미국 비농업 고용보고서 & 실업률 (22:30 KST)", "HIGH");
+            }
+        }
+
+        // 2. 주요 연말·연초 및 2027년 1분기 거시·증시 일정
+        addCalEvent(events, today, java.time.LocalDate.of(2026, 12, 28), "한국", "2026년 한국 증시 배당락일", "HIGH");
+        addCalEvent(events, today, java.time.LocalDate.of(2026, 12, 30), "한국", "2026년 한국 증시 폐장일 (최종 거래일)", "MEDIUM");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 1, 4), "한국", "2027년 한국 증시 개장일 (10:00 개장)", "MEDIUM");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 1, 13), "미국", "미국 12월 소비자물가지수(CPI) 발표 (22:30 KST)", "HIGH");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 1, 14), "한국", "한국은행 금융통화위원회 기준금리 결정 (10:00 KST)", "HIGH");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 1, 29), "미국", "미국 연준(Fed) FOMC 기준금리 결정 (04:00 KST)", "HIGH");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 2, 10), "미국", "미국 1월 소비자물가지수(CPI) 발표 (22:30 KST)", "HIGH");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 2, 25), "한국", "한국은행 금융통화위원회 기준금리 결정 (10:00 KST)", "MEDIUM");
+        addCalEvent(events, today, java.time.LocalDate.of(2027, 3, 19), "미국", "미국 연준(Fed) FOMC 기준금리 결정 (03:00 KST)", "HIGH");
+
+        events.sort(Comparator.comparing(e -> String.valueOf(e.get("isoDate"))));
+        if (events.size() > 10) {
+            events = new ArrayList<>(events.subList(0, 10));
+        }
 
         res.put("calendar", events);
         res.put("disclosures", naverService.fetchCoreDisclosures(12));
         return res;
+    }
+
+    private void addCalEvent(List<Map<String, Object>> list, java.time.LocalDate today, java.time.LocalDate dt, String category, String title, String impact) {
+        if (dt.isBefore(today)) return;
+        long dDay = java.time.temporal.ChronoUnit.DAYS.between(today, dt);
+        String[] yoil = {"", "월", "화", "수", "목", "금", "토", "일"};
+        String dateLabel = String.format("%d.%02d.%02d (%s)", dt.getYear(), dt.getMonthValue(), dt.getDayOfMonth(), yoil[dt.getDayOfWeek().getValue()]);
+        String dDayLabel = dDay == 0 ? "D-DAY" : ("D-" + dDay);
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("isoDate", dt.toString());
+        m.put("date", dateLabel);
+        m.put("dDay", dDayLabel);
+        m.put("category", category);
+        m.put("title", title);
+        m.put("impact", impact);
+        list.add(m);
     }
 
     /**

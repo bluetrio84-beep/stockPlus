@@ -357,7 +357,12 @@ const MarketCapRankings = () => {
                                                 )}>
                                                     {ev.category}
                                                 </span>
-                                                <span className="text-[11px] font-bold text-amber-400">{ev.date}</span>
+                                                <span className="text-[11px] font-bold text-amber-400 tabular-nums">{ev.date}</span>
+                                                {ev.dDay && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-black tabular-nums">
+                                                        {ev.dDay}
+                                                    </span>
+                                                )}
                                             </div>
                                             <div className="text-xs font-bold text-[var(--theme-text)] leading-snug">{ev.title}</div>
                                         </div>
