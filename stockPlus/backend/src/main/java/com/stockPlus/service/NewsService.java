@@ -68,48 +68,57 @@ public class NewsService {
 
             try {
                 List<String> keywords = userKeywordMapper.findKeywordsByUsrId(usrId);
-                // [v54.4] 피로도 최적화: 시간당 최대 6개 수집, 키워드당 최대 2개로 컴팩트하게 엄선
-                final int MAX_PER_KEYWORD = 2; // 키워드당 최대 2건
-                final int MAX_USER_CYCLE_NEWS = 6; // 시간당 전체 최대 6건
+                if (keywords == null || keywords.isEmpty()) {
+                    log.info(">>> [News Pipeline] No keywords for user {}, skipping.", usrId);
+                    continue;
+                }
 
-                if (!keywords.isEmpty()) {
-                    for (String keyword : keywords) {
-                        if (userSavedThisCycle >= MAX_USER_CYCLE_NEWS) break;
-                        String cleanKw = keyword.trim();
-                        if (cleanKw.isEmpty()) continue;
-                        
-                        // [v36.30] Naver API Throttling: 호출 전 미세 딜레이 주입 (429 에러 방지)
-                        try { Thread.sleep(400); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                // 등록된 모든 키워드를 균등하게 1~2건씩 수집 (키워드당 최대 2건, 전체 최대 12건)
+                final int MAX_PER_KEYWORD = 2;
+                final int MAX_USER_CYCLE_NEWS = Math.min(12, Math.max(6, keywords.size() * MAX_PER_KEYWORD));
+                java.util.Set<String> seenTitles = new java.util.HashSet<>();
 
-                        List<NewsItem> items = null;
-                        try {
-                            items = naverService.searchNewsItems(cleanKw);
-                        } catch (Exception e) {
-                            if (e.getMessage() != null && e.getMessage().contains("RATE_LIMIT_EXCEEDED")) {
-                                log.error(">>> [News Pipeline] Naver API Quota exceeded. Aborting this cycle entirely.");
-                                return; // 이번 시간대 뉴스 수집 전면 중단
-                            }
-                            log.warn(">>> [News Pipeline] Search error for keyword '{}': {}", cleanKw, e.getMessage());
+                for (String keyword : keywords) {
+                    if (userSavedThisCycle >= MAX_USER_CYCLE_NEWS) break;
+                    String cleanKw = keyword.trim();
+                    if (cleanKw.isEmpty()) continue;
+
+                    // [v36.30] Naver API Throttling: 호출 전 미세 딜레이 주입 (429 에러 방지)
+                    try { Thread.sleep(400); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+
+                    List<NewsItem> items = null;
+                    try {
+                        items = naverService.searchNewsItems(cleanKw);
+                    } catch (Exception e) {
+                        if (e.getMessage() != null && e.getMessage().contains("RATE_LIMIT_EXCEEDED")) {
+                            log.error(">>> [News Pipeline] Naver API Quota exceeded. Aborting this cycle entirely.");
+                            return; // 이번 시간대 뉴스 수집 전면 중단
                         }
-                        
-                        if (items == null || items.isEmpty()) continue;
+                        log.warn(">>> [News Pipeline] Search error for keyword '{}': {}", cleanKw, e.getMessage());
+                    }
 
-                        int keywordSaved = 0;
-                        for (NewsItem item : items) {
-                            if (userSavedThisCycle >= MAX_USER_CYCLE_NEWS || keywordSaved >= MAX_PER_KEYWORD) break;
-                            if (isNotJunk(item.getTitle(), item.getDescription())) {
-                                item.setUsrId(usrId);
-                                if (newsMapper.saveNews(item) > 0) {
-                                    userSavedThisCycle++;
-                                    keywordSaved++;
-                                }
+                    if (items == null || items.isEmpty()) continue;
+
+                    String kwLower = cleanKw.toLowerCase();
+                    int keywordSaved = 0;
+                    for (NewsItem item : items) {
+                        if (userSavedThisCycle >= MAX_USER_CYCLE_NEWS || keywordSaved >= MAX_PER_KEYWORD) break;
+                        String title = item.getTitle() != null ? item.getTitle() : "";
+                        String desc = item.getDescription() != null ? item.getDescription() : "";
+                        String titleKey = title.replaceAll("\\s+", "").toLowerCase();
+                        boolean exactMatch = title.toLowerCase().contains(kwLower) || desc.toLowerCase().contains(kwLower);
+                        if (exactMatch && isNotJunk(title, desc) && seenTitles.add(titleKey)) {
+                            item.setUsrId(usrId);
+                            if (newsMapper.saveNews(item) > 0) {
+                                userSavedThisCycle++;
+                                keywordSaved++;
                             }
                         }
                     }
                 }
                 
-                // 2. [가중치 2순위] RSS 피드 보충 (키워드 매칭 강화 - 6개 미만일 때만 보충)
-                if (userSavedThisCycle < MAX_USER_CYCLE_NEWS && !keywords.isEmpty()) {
+                // 2. [가중치 2순위] RSS 피드 보충 (제목에 사용자 키워드가 직접 포함된 경우만 엄선, 없으면 수집 안 함)
+                if (userSavedThisCycle < MAX_USER_CYCLE_NEWS) {
                     for (String feedUrl : RSS_FEED_URLS) {
                         if (userSavedThisCycle >= MAX_USER_CYCLE_NEWS) break;
                         try {
@@ -119,12 +128,12 @@ public class NewsService {
                             for (SyndEntry entry : feed.getEntries()) {
                                 if (userSavedThisCycle >= MAX_NEWS_TO_SAVE) break;
                                 
-                                // [v36.66] RSS 뉴스도 제목/본문에 사용자 키워드가 포함된 것만 엄선
                                 String title = entry.getTitle() != null ? entry.getTitle().toLowerCase() : "";
                                 String desc = (entry.getDescription() != null ? entry.getDescription().getValue() : "").toLowerCase();
-                                boolean hasKeyword = keywords.stream().anyMatch(k -> title.contains(k.toLowerCase()) || desc.contains(k.toLowerCase()));
+                                boolean hasKeywordInTitle = keywords.stream().anyMatch(k -> !k.trim().isEmpty() && title.contains(k.trim().toLowerCase()));
+                                String titleKey = title.replaceAll("\\s+", "");
 
-                                if (hasKeyword && isNotJunk(title, desc)) {
+                                if (hasKeywordInTitle && isNotJunk(title, desc) && seenTitles.add(titleKey)) {
                                     NewsItem newsItem = convertToNewsItem(entry);
                                     newsItem.setUsrId(usrId);
                                     if (newsMapper.saveNews(newsItem) > 0) userSavedThisCycle++;
@@ -136,7 +145,7 @@ public class NewsService {
                     }
                 }
 
-                // 3. [핵심] 사용자별 AI 요약 생성 (최근 10개 중 요약 안 된 것 3개 채우기)
+                // 3. [핵심] 사용자별 Gemini AI 요약 생성 (최근 10개 중 미요약 기사 최대 3건만 요약)
                 List<NewsItem> recentNews = newsMapper.findRecentNews(usrId, 10);
                 for (NewsItem n : recentNews) {
                     if (userSummarizedThisCycle >= MAX_AI_SUMMARIES) break;
@@ -149,8 +158,6 @@ public class NewsService {
                             newsMapper.updateAiSummary(n);
                             userSummarizedThisCycle++;
                         }
-                    } else {
-                        userSummarizedThisCycle++;
                     }
                 }
                 totalSavedOverall += userSavedThisCycle;
