@@ -27,6 +27,17 @@
 
 ---
 
+## 🚀 이전 업데이트 현황 (v17.40) - KIS MCI 점검 시 스냅샷 유지 · 모바일 차트 이평선 범례 & 뒤로가기 수정 🛡️ 📱
+
+### 1. KIS 모의투자 MCI 점검 시 마지막 정상 스냅샷 유지 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
+- 장 마감 후 KIS 모의투자 API가 `rtCd != 0`(MCI 점검 등)으로 응답할 때 보유종목·예수금·체결내역이 빈 값으로 덮어써지지 않고 마지막 정상 스냅샷을 유지하도록 방어 로직 추가.
+
+### 2. 모바일 차트 이동평균선 범례 & 뒤로가기 경로 수정
+- [ChartWidget_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Mobile.jsx): 모바일 차트 좌상단에 `5·10·20·60·120` 이동평균선 색상 범례 오버레이 추가.
+- [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx): 모바일 종목 차트에서 뒤로가기 시 홈(`/`)이 아닌 트레이딩(`/trading`) 탭으로 복귀하도록 수정.
+
+---
+
 ## 🚀 이전 업데이트 현황 (v17.39) - KIS 모의투자 일별 평가손익·등락률 리포트 & 날짜 조회 구축 📅 📊
 
 ### 1. 일별 자산 스냅샷 테이블 & 날짜 조회 API ([schema.sql](file:///Projects/stockPlus/backend/src/main/resources/schema.sql#L537-L550), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L415-L456), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java#L75-L81))
