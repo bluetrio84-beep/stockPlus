@@ -38,6 +38,7 @@ const AiPaperTrading = () => {
     // KIS 모의투자 실계좌 단일 메인 모드
     const [activeTab] = useState('KIS_VTS');
     const [kisData, setKisData] = useState(null);
+    const [kisAutoEnabled, setKisAutoEnabled] = useState(() => localStorage.getItem('kis_auto_trade_yn') === 'Y');
     const [kisLoading, setKisLoading] = useState(false);
     const [kisOrderForm, setKisOrderForm] = useState({
         stockCode: '005930',
@@ -66,11 +67,23 @@ const AiPaperTrading = () => {
 
     const handleToggleKisAuto = async () => {
         if (kisToggling) return;
+        const prevVal = kisAutoEnabled;
+        const nextVal = !prevVal;
+        setKisAutoEnabled(nextVal);
+        localStorage.setItem('kis_auto_trade_yn', nextVal ? 'Y' : 'N');
         setKisToggling(true);
         try {
-            const nextVal = !Boolean(kisData?.autoTradeEnabled);
             const res = await toggleKisVtsAutoTrade(nextVal);
-            if (res) setKisData(res);
+            if (res) {
+                setKisData(res);
+                if (typeof res.autoTradeEnabled === 'boolean') {
+                    setKisAutoEnabled(res.autoTradeEnabled);
+                    localStorage.setItem('kis_auto_trade_yn', res.autoTradeEnabled ? 'Y' : 'N');
+                }
+            }
+        } catch (e) {
+            setKisAutoEnabled(prevVal);
+            localStorage.setItem('kis_auto_trade_yn', prevVal ? 'Y' : 'N');
         } finally {
             setKisToggling(false);
         }
@@ -95,7 +108,13 @@ const AiPaperTrading = () => {
         setKisLoading(true);
         try {
             const res = await fetchKisVtsDashboard();
-            if (res) setKisData(res);
+            if (res) {
+                setKisData(res);
+                if (typeof res.autoTradeEnabled === 'boolean') {
+                    setKisAutoEnabled(res.autoTradeEnabled);
+                    localStorage.setItem('kis_auto_trade_yn', res.autoTradeEnabled ? 'Y' : 'N');
+                }
+            }
         } catch (e) {
             console.error('Failed to load KIS VTS dashboard', e);
         } finally {
@@ -285,11 +304,11 @@ const AiPaperTrading = () => {
                                         </span>
                                         <span className={classNames(
                                             'px-2 py-0.5 rounded-full text-[10px] font-bold border',
-                                            kisData?.autoTradeEnabled
+                                            kisAutoEnabled
                                                 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                                 : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
                                         )}>
-                                            {kisData?.autoTradeEnabled ? 'AUTO ON' : 'AUTO OFF'}
+                                            {kisAutoEnabled ? 'AUTO ON' : 'AUTO OFF'}
                                         </span>
                                     </div>
                                     <div className="text-[11px] text-slate-400">
@@ -310,12 +329,12 @@ const AiPaperTrading = () => {
                                     <button
                                         type="button"
                                         role="switch"
-                                        aria-checked={Boolean(kisData?.autoTradeEnabled)}
+                                        aria-checked={kisAutoEnabled}
                                         onClick={handleToggleKisAuto}
                                         disabled={kisToggling}
                                         className={classNames(
                                             'relative inline-flex h-7 w-13 items-center rounded-full transition-colors border px-1',
-                                            kisData?.autoTradeEnabled
+                                            kisAutoEnabled
                                                 ? 'bg-emerald-600 border-emerald-400'
                                                 : 'bg-slate-700 border-slate-600'
                                         )}
@@ -323,7 +342,7 @@ const AiPaperTrading = () => {
                                         <span
                                             className={classNames(
                                                 'inline-block h-5 w-5 transform rounded-full bg-white transition-transform shadow',
-                                                kisData?.autoTradeEnabled ? 'translate-x-6' : 'translate-x-0'
+                                                kisAutoEnabled ? 'translate-x-6' : 'translate-x-0'
                                             )}
                                         />
                                     </button>

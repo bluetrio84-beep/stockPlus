@@ -353,7 +353,7 @@ public class KisVtsTradeService {
         }
 
         boolean isBuy = "BUY".equalsIgnoreCase(side);
-        String trId = isBuy ? "VTTC0802U" : "VTTC0801U";
+        String trId = isBuy ? "VTTC0012U" : "VTTC0011U";
         String dvsn = (ordDvsn == null || ordDvsn.isBlank()) ? "01" : ordDvsn.trim();
         String ordUnpr = "01".equals(dvsn) ? "0" : String.valueOf(Math.max(0, price));
 
@@ -370,7 +370,8 @@ public class KisVtsTradeService {
 
         String url = baseUrl + "/uapi/domestic-stock/v1/trading/order-cash";
         try {
-            ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+            String jsonBody = objectMapper.writeValueAsString(body);
+            ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(jsonBody, headers), String.class);
             JsonNode root = objectMapper.readTree(response.getBody());
             String rtCd = root.path("rt_cd").asText("");
             String msg = root.path("msg1").asText("").trim();

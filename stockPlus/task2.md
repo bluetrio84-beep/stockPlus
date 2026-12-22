@@ -1,10 +1,14 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.29) - KIS VTS `Hashkey` 폐지(`EGW00318`) 및 초당 거래건수 초과(`EGW00201`) 긴급 수정 🚑 ⚡
+## 🚀 최신 업데이트 현황 (v17.29) - KIS VTS `Hashkey` 폐지(`EGW00318`)·GW라우팅(`EGW00202`)·즉시 토글 UI 수정 🚑 ⚡
 
-### 1. deprecated `hashkey` 발급 제거 & TPS 쓰로틀링 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L188-L380))
-- KIS 모의투자 주문 시 `/uapi/hashkey` 호출로 발생하던 `EGW00318` 500 에러(`Hashkey는 더이상 사용하지 않습니다`)를 원천 제거.
+### 1. deprecated `hashkey` 발급 제거 & `EGW00202` 주문 직렬화/TR_ID 수정 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L188-L380))
+- KIS 모의투자 주문 시 `/uapi/hashkey` 호출로 발생하던 `EGW00318` 500 에러를 원천 제거.
+- `order-cash` 전송 시 `Map` 대신 `String jsonBody`로 직접 직렬화해 `Content-Length`가 명시되도록 수정하고, 모의투자 신규 TR_ID(`VTTC0012U` / `VTTC0011U`)를 적용해 `EGW00202` GW 라우팅 오류 해결.
 - 1분 감시(`monitorKisStopLoss`)와 자동매매 시작 조회에서 불필요한 당일 주문내역(`inquire-daily-ccld`) 조회를 생략(`getDashboard(false)`)하고, API 호출 간 `350ms` 쓰로틀링을 추가해 `EGW00201` / `EGW00215` TPS 초과 차단.
+
+### 2. `AUTO ON/OFF` 토글 0초 즉시 반응 개선 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L38-L90))
+- `localStorage` 캐시 + 낙관적 업데이트(Optimistic UI)를 적용해 페이지 진입 및 토글 클릭 시 `AUTO ON/OFF`가 3초 대기 없이 즉시 표시/전환되도록 개선.
 
 ---
 
