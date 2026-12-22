@@ -9,7 +9,7 @@
 - [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java): 장 마감 후(17시 이후) 한투 모의투자 일마감으로 `VTTC8001R`이 `msg_cd=70070000`(내역 없음) 0건을 반환할 때 당일 DB(`ai_paper_trades`) 체결 기록으로 당일 KIS 주문·체결 내역을 자동 보완.
 - [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 모바일 전용 하단 고정 탭바(홈·트레이딩·증시동향·모의투자/관심요약·부동산, `safe-area-inset-bottom` 대응) 및 당겨서 새로고침(Pull-to-Refresh, 차트 캔버스 예외 처리 포함) 추가.
 - [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx), [MobileNav.jsx](file:///Projects/stockPlus/frontend/src/components/MobileNav.jsx): 트레이딩 내부 서브 탭(`대시보드·종목검색·뉴스`)을 상단으로 이동해 어느 화면에서나 하단 고정 탭바가 가려지지 않도록 통합.
-- [RealEstateMapGrid.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateMapGrid.jsx), [capitalMapPaths.js](file:///Projects/stockPlus/frontend/src/data/capitalMapPaths.js): 무거운 외부 Leaflet·OSM 타일맵을 제거하고 통계청 시군구 경계 기반 초경량 SVG 벡터 히트맵 지도(65KB, 옹진군 및 서해 자잘한 섬 제거·강화군까지만 포함, 기본 2배 확대·서울 중심 뷰포트, 외부 호출 0회, 줌/드래그·지역별 색칠·모바일 그리드 기본 뷰)로 전면 교체.
+- [RealEstateMapGrid.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateMapGrid.jsx), [capitalMapPaths.js](file:///Projects/stockPlus/frontend/src/data/capitalMapPaths.js): 무거운 외부 Leaflet·OSM 타일맵을 제거하고 통계청 시군구 경계 기반 초경량 SVG 벡터 히트맵 지도(화성시 4개 일반구 `만세구·효행구·병점구·동탄구` 분할 반영, 옹진군 및 서해 자잘한 섬 제거·강화군까지만 포함, 기본 2배 확대·서울 중심 뷰포트, 외부 호출 0회)로 전면 교체.
 
 ### 2. 실시간 주요뉴스 키워드 정밀 매칭 & 균등 수집 ([NewsService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NewsService.java))
 - 기존 1시간 주기(`08~23시 매시 5분`) 및 Gemini 요약 상한(`MAX_AI_SUMMARIES = 3`) 유지.
