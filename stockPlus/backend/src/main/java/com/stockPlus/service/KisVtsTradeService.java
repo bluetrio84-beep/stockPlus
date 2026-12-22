@@ -32,6 +32,8 @@ public class KisVtsTradeService {
     private static final String KIS_STYLE_USR_ID = "KIS_STYLE";    // KIS 보유종목별 AI 전략 DB 영구 저장 키
 
     private final AiPaperTradingMapper paperMapper;
+    private final NaverService naverService;
+    private final GeminiService geminiService;
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
@@ -588,6 +590,19 @@ public class KisVtsTradeService {
             int qty = (int) Math.floor(budget / refPrice);
             if (qty <= 0) continue;
 
+            // [v17.33] 매수 직전 Gemini 돌발 악재 뉴스 리스크 필터링
+            String newsCheckNote = "뉴스 검증 통과";
+            try {
+                List<String> headlines = naverService.searchNewsHeadlines(name);
+                Map<String, Object> risk = geminiService.checkBuyNewsRisk(name, headlines);
+                if (Boolean.TRUE.equals(risk.get("blocked"))) {
+                    String riskReason = String.valueOf(risk.getOrDefault("reason", "돌발 악재 감지"));
+                    actions.add(String.format("[Gemini악재차단·관망] %s (%s)", name, riskReason));
+                    continue;
+                }
+                newsCheckNote = String.valueOf(risk.getOrDefault("reason", "특이 악재 없음"));
+            } catch (Exception ignored) {}
+
             Map<String, Object> ordRes = placeOrder(code, "BUY", qty, 0L, "01");
             if (Boolean.TRUE.equals(ordRes.get("success"))) {
                 stockStyles.put(code, assignedStyle);
@@ -599,8 +614,8 @@ public class KisVtsTradeService {
                 buyCount++;
                 double ptScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 0)));
                 double smScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
-                String buyReason = String.format("[AI매수·%s] %s %d주 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f)",
-                        assignedStyle, name, qty, score, ptScore, smScore);
+                String buyReason = String.format("[AI매수·%s] %s %d주 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f · Gemini: %s)",
+                        assignedStyle, name, qty, score, ptScore, smScore, newsCheckNote);
                 actions.add(buyReason);
                 try {
                     paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "BUY", qty, refPrice, estAmt, 0L, 0L, buyReason);
@@ -609,7 +624,7 @@ public class KisVtsTradeService {
         }
 
         String summaryMsg = actions.isEmpty()
-                ? String.format("조건 충족 매매 없음 (현재 매입금 %,d원 / 한도 %,d원)", purchaseTotal, MAX_TOTAL_EXPOSURE_WON)
+                ? String.format("관망 유지 (조건 충족 매매 없음 · 매입금 %,d원 / 한도 %,d원)", purchaseTotal, MAX_TOTAL_EXPOSURE_WON)
                 : String.join(" | ", actions);
         lastAutoAction = LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " · " + summaryMsg;
 

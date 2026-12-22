@@ -13,6 +13,7 @@ import reactor.core.publisher.Mono;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -140,6 +141,51 @@ public class GeminiService {
      */
     public String getFastCompletion(String prompt, String requestType, String usrId) {
         return callGeminiWithModelFallback(prompt, requestType, usrId, resolveModelChain(requestType), true);
+    }
+
+    /**
+     * KIS 모의투자 매수 직전 돌발 악재 뉴스 리스크 필터 (PASS / BLOCK)
+     */
+    public Map<String, Object> checkBuyNewsRisk(String stockName, List<String> headlines) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("blocked", false);
+        result.put("reason", "특이 악재 없음");
+        if (headlines == null || headlines.isEmpty() || !enableExternalApi || apiKey == null || apiKey.trim().isEmpty()) {
+            return result;
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            int limit = Math.min(5, headlines.size());
+            for (int i = 0; i < limit; i++) {
+                sb.append("- ").append(headlines.get(i)).append("\n");
+            }
+            String prompt = String.format(
+                "당신은 한국 주식 리스크 관리자입니다. 아래 종목 '%s'의 최신 뉴스 헤드라인을 보고 매수를 즉시 차단해야 할 치명적 돌발 악재(유상증자, 횡령·배임, 감사의견 거절, 거래정지·상장폐지 예고, 대규모 어닝쇼크·리콜 등)가 있는지 판정하세요.\n" +
+                "일반적인 주가 등락, 시황, 수급, 호재 뉴스는 모두 PASS입니다.\n" +
+                "반드시 아래 한 줄 형식으로만 답변하세요:\n" +
+                "PASS | 사유(20자 이내)\n" +
+                "또는\n" +
+                "BLOCK | 악재 사유(20자 이내)\n\n" +
+                "[최신 뉴스]\n%s",
+                stockName, sb.toString()
+            );
+            String resp = getFastCompletion(prompt, "NEWS_RISK_CHECK", "KIS_VTS");
+            if (resp != null) {
+                String trimmed = resp.trim();
+                String upper = trimmed.toUpperCase();
+                String reason = trimmed.contains("|") ? trimmed.substring(trimmed.indexOf("|") + 1).trim() : trimmed;
+                if (reason.length() > 60) reason = reason.substring(0, 60);
+                if (upper.startsWith("BLOCK")) {
+                    result.put("blocked", true);
+                    result.put("reason", reason.isEmpty() ? "돌발 악재 감지" : reason);
+                } else {
+                    result.put("reason", reason.isEmpty() ? "특이 악재 없음" : reason);
+                }
+            }
+        } catch (Exception e) {
+            log.warn(">>> [Gemini] Buy news risk check fallback PASS ({}): {}", stockName, e.getMessage());
+        }
+        return result;
     }
 
     /**

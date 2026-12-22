@@ -1,6 +1,14 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.32) - 모바일 모의투자 초기 로딩 5초+ 지연 해결 ⚡ 📱
+## 🚀 최신 업데이트 현황 (v17.33) - KIS 모의투자 매수 직전 Gemini 돌발 악재 뉴스 필터(PASS/BLOCK) 연동 🛡️ 📰
+
+### 1. Gemini 매수 전 뉴스 리스크 게이트 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L148-L190), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L540-L570))
+- 딥러닝 점수로 최종 매수 직전까지 오른 후보 종목(상위 1~2건)에 한해 네이버 최신 뉴스 헤드라인 5건을 조회하고, Gemini가 유상증자·횡령/배임·거래정지·어닝쇼크 등 치명적 돌발 악재 유무(`PASS` / `BLOCK`)를 판정.
+- 악재 감지(`BLOCK`) 시 매수를 보류하고 **관망** 전환, 정상(`PASS`) 시 매수 근거와 함께 `KIS AI 투자 판단 일지`에 검증 사유를 기록.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.32) - 모바일 모의투자 초기 로딩 5초+ 지연 해결 ⚡ 📱
 
 ### 1. 불필요한 구 가상펀드 API 호출 제거 & 즉시 캐시 렌더링 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L38-L145))
 - 마운트 시 더 이상 사용하지 않는 자체 1,000만 펀드 API(`fetchPaperTradingDashboard` — 보유종목 현재가 조회로 KIS 실전 TPS 지연 유발) 호출을 제거해 `fetchKisVtsDashboard()`만 단독 조회.
