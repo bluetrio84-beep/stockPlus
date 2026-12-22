@@ -35,9 +35,16 @@ const AiPaperTrading = () => {
     const [depositAmount, setDepositAmount] = useState('5000000');
     const [depositing, setDepositing] = useState(false);
 
-    // KIS 모의투자 실계좌 단일 메인 모드
+    // KIS 모의투자 실계좌 단일 메인 모드 (Stale-While-Revalidate 캐시로 0.1초 즉시 렌더링)
     const [activeTab] = useState('KIS_VTS');
-    const [kisData, setKisData] = useState(null);
+    const [kisData, setKisData] = useState(() => {
+        try {
+            const raw = localStorage.getItem('kis_vts_cache_v1');
+            return raw ? JSON.parse(raw) : null;
+        } catch {
+            return null;
+        }
+    });
     const [kisAutoEnabled, setKisAutoEnabled] = useState(() => localStorage.getItem('kis_auto_trade_yn') === 'Y');
     const [kisLoading, setKisLoading] = useState(false);
     const [kisOrderForm, setKisOrderForm] = useState({
@@ -110,6 +117,9 @@ const AiPaperTrading = () => {
             const res = await fetchKisVtsDashboard();
             if (res) {
                 setKisData(res);
+                try {
+                    localStorage.setItem('kis_vts_cache_v1', JSON.stringify(res));
+                } catch {}
                 if (typeof res.autoTradeEnabled === 'boolean') {
                     setKisAutoEnabled(res.autoTradeEnabled);
                     localStorage.setItem('kis_auto_trade_yn', res.autoTradeEnabled ? 'Y' : 'N');
@@ -135,9 +145,8 @@ const AiPaperTrading = () => {
     }, []);
 
     useEffect(() => {
-        loadData();
         loadKisData();
-    }, [loadData, loadKisData]);
+    }, [loadKisData]);
 
     const handleKisOrder = async (customOrder) => {
         const payload = customOrder || kisOrderForm;

@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.31) - KIS 보유종목별 AI 전략 DB 영구 저장 & D+2 가용현금 표시 💾 💰
+## 🚀 최신 업데이트 현황 (v17.32) - 모바일 모의투자 초기 로딩 5초+ 지연 해결 ⚡ 📱
+
+### 1. 불필요한 구 가상펀드 API 호출 제거 & 즉시 캐시 렌더링 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L38-L145))
+- 마운트 시 더 이상 사용하지 않는 자체 1,000만 펀드 API(`fetchPaperTradingDashboard` — 보유종목 현재가 조회로 KIS 실전 TPS 지연 유발) 호출을 제거해 `fetchKisVtsDashboard()`만 단독 조회.
+- `localStorage`(`kis_vts_cache_v1`) Stale-While-Revalidate 적용으로 모바일 진입 즉시 이전 스냅샷을 0.1초 만에 표시하고 백그라운드에서 최신 잔고/일지를 동기화.
+
+### 2. KIS VTS 대시보드 캐시 TTL 및 쓰로틀링 최적화 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L41-L265))
+- 대시보드 캐시 TTL을 `5초` → `15초`로 늘리고, 정상 호출 쓰로틀링을 `650ms` → `350ms`로 최적화(`EGW00201` 시에만 `900ms` 백오프 재시도).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.31) - KIS 보유종목별 AI 전략 DB 영구 저장 & D+2 가용현금 표시 💾 💰
 
 ### 1. 보유종목별 AI 자동 전략 DB 영구화 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L85-L165))
 - 기존 메모리(`ConcurrentHashMap`)에만 보관되어 컨테이너 재시작 시 `SWING`으로 초기화되던 종목별 전략을 `ai_paper_holdings` (`usr_id = 'KIS_STYLE'`)에 영구 저장.

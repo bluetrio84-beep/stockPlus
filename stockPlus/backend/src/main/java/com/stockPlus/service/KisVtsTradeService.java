@@ -41,7 +41,7 @@ public class KisVtsTradeService {
     private long lastVtsCallAtMs = 0L;
     private volatile Map<String, Object> cachedDashboard = null;
     private volatile long dashboardCachedAtMs = 0L;
-    private static final long DASHBOARD_CACHE_TTL_MS = 5000L;
+    private static final long DASHBOARD_CACHE_TTL_MS = 15000L;
 
     @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
     private String baseUrl;
@@ -257,7 +257,7 @@ public class KisVtsTradeService {
     private void throttleVtsCall() {
         synchronized (vtsThrottleLock) {
             long now = System.currentTimeMillis();
-            long wait = 650L - (now - lastVtsCallAtMs);
+            long wait = 350L - (now - lastVtsCallAtMs);
             if (wait > 0) {
                 sleepQuietly(wait);
             }
