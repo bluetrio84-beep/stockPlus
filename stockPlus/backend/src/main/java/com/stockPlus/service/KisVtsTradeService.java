@@ -41,6 +41,7 @@ public class KisVtsTradeService {
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
+    private final Map<String, Double> peakReturnRates = new ConcurrentHashMap<>(); // 종목별 보유 중 최고 수익률(트레일링 스탑용)
     private volatile boolean stylesLoaded = false;
     private volatile String lastAutoAction = "";
     private final Object vtsThrottleLock = new Object();
@@ -555,15 +556,21 @@ public class KisVtsTradeService {
 
             if (ordQty <= 0) continue;
 
+            double peakRet = peakReturnRates.merge(code, ret, Math::max);
             boolean stopLoss = ret <= AUTO_STOP_LOSS_PCT;
+            boolean trailingStop = (peakRet >= 5.0) && ((peakRet - ret) >= 2.5) && (ret > 0.0);
             boolean limitUpTake = !"LONG".equals(style) && ret >= 25.0;
-            boolean takeProfit = ret >= tpPct || limitUpTake;
+            boolean takeProfit = ret >= tpPct || limitUpTake || trailingStop;
             boolean scoreDrop = leaderScores.containsKey(code) && leaderScores.get(code) < getSellScoreThreshold(style);
 
             if (stopLoss || takeProfit || scoreDrop) {
                 Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
-                    String tag = stopLoss ? "손절(-3%)" : (limitUpTake ? "상한가권익절(+25%↑)" : (takeProfit ? String.format("익절(%+.1f%%)", tpPct) : "추세이탈"));
+                    peakReturnRates.remove(code);
+                    String tag = stopLoss ? "손절(-3%)"
+                            : (trailingStop ? String.format("트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
+                            : (limitUpTake ? "상한가권익절(+25%↑)"
+                            : (takeProfit ? String.format("익절(%+.1f%%)", tpPct) : "추세이탈")));
                     String actionStr = String.format("[%s/%s] %s %d주 (수익률 %+.2f%%)", style, tag, name, ordQty, ret);
                     actions.add(actionStr);
                     double curPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
@@ -687,13 +694,18 @@ public class KisVtsTradeService {
                 double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
                 if (ordQty <= 0) continue;
 
+                double peakRet = peakReturnRates.merge(code, ret, Math::max);
                 boolean isStop = ret <= AUTO_STOP_LOSS_PCT;
+                boolean isTrailing = (peakRet >= 5.0) && ((peakRet - ret) >= 2.5) && (ret > 0.0);
                 boolean isLimitUpTake = !"LONG".equals(style) && ret >= 25.0;
-                boolean isTake = ret >= tpPct || isLimitUpTake;
+                boolean isTake = ret >= tpPct || isLimitUpTake || isTrailing;
                 if (isStop || isTake) {
                     Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
-                        String tag = isStop ? "1분 자동손절(-3%)" : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct));
+                        peakReturnRates.remove(code);
+                        String tag = isStop ? "1분 자동손절(-3%)"
+                                : (isTrailing ? String.format("1분 트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
+                                : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct)));
                         String actionStr = String.format("[%s/%s] %s %d주 (%.2f%%)", style, tag, name, ordQty, ret);
                         lastAutoAction = String.format("%s · %s",
                                 LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
@@ -771,8 +783,19 @@ public class KisVtsTradeService {
                 return res;
             }
 
-            // 4. 최근 20일 일봉 기반 MA5 / MA20 / 평균거래량 검증
-            double ma5 = 0.0, ma20 = 0.0, avgVol20 = 0.0;
+            // 3-2. 장중 실시간 프로그램·외국인 수급 필터
+            long progNet = Math.round(parseDouble(p.getProgramNet()));
+            long frgnNet = Math.round(parseDouble(p.getForeignNet()));
+            if (progNet < 0 && frgnNet < 0 && (progNet + frgnNet) <= -50_000L) {
+                res.put("blocked", true);
+                res.put("reason", String.format("장중 외인·프로그램 동반순매도(%,d주)", progNet + frgnNet));
+                return res;
+            }
+            String supplyTag = (progNet > 0 && frgnNet > 0) ? "외인·프로그램 동반순매수"
+                    : (progNet > 0 ? "프로그램 순매수" : (frgnNet > 0 ? "외국인 순매수" : "수급보통"));
+
+            // 4. 최근 20일 일봉 기반 MA5 / MA20 / 볼린저밴드(20,2) / RSI(14) / 평균거래량 검증
+            double ma5 = 0.0, ma20 = 0.0, avgVol20 = 0.0, bbUpper = 0.0, rsi14 = 50.0;
             try {
                 List<StockChartDto> candles = kisStockService.fetchUnifiedChart(code, "J", "1D").block();
                 if (candles != null && candles.size() >= 5) {
@@ -790,19 +813,57 @@ public class KisVtsTradeService {
                     }
                     ma20 = s20 / c20;
                     avgVol20 = v20 / c20;
+
+                    if (c20 >= 10 && ma20 > 0) {
+                        double varSum = 0.0;
+                        for (int i = n - c20; i < n; i++) {
+                            double diff = parseDouble(candles.get(i).getClose()) - ma20;
+                            varSum += diff * diff;
+                        }
+                        double std20 = Math.sqrt(varSum / c20);
+                        bbUpper = ma20 + (2.0 * std20);
+                    }
+
+                    if (n >= 15) {
+                        double gainSum = 0.0, lossSum = 0.0;
+                        for (int i = n - 14; i < n; i++) {
+                            double prevC = parseDouble(candles.get(i - 1).getClose());
+                            double curC = parseDouble(candles.get(i).getClose());
+                            double d = curC - prevC;
+                            if (d > 0) gainSum += d;
+                            else lossSum += Math.abs(d);
+                        }
+                        double avgGain = gainSum / 14.0;
+                        double avgLoss = lossSum / 14.0;
+                        rsi14 = (avgLoss == 0.0) ? 100.0 : (100.0 - (100.0 / (1.0 + (avgGain / avgLoss))));
+                    }
                 }
             } catch (Exception ignored) {}
 
             double volRatio = (avgVol20 > 0 && vol > 0) ? (vol / avgVol20) : 1.0;
 
-            // 5. 5일선 -2% 이상 이탈 역배열 차단
+            // 5. RSI(14) 과매수 꼭지 경계 차단
+            if (rsi14 >= 78.0 && (!isYang || volRatio < 1.2)) {
+                res.put("blocked", true);
+                res.put("reason", String.format("RSI(14) %.1f 과매수 꼭지 경계", rsi14));
+                return res;
+            }
+
+            // 6. 볼린저밴드 상단(+3%↑) 과돌파 음봉 반전 차단
+            if (bbUpper > 0 && cur > bbUpper * 1.03 && !isYang) {
+                res.put("blocked", true);
+                res.put("reason", "볼린저 상단 과열 음봉반전");
+                return res;
+            }
+
+            // 7. 5일선 -2% 이상 이탈 역배열 차단
             if (ma5 > 0 && cur < ma5 * 0.98) {
                 res.put("blocked", true);
                 res.put("reason", String.format("5일선 하회(%.1f%%) 단기약세", ((cur - ma5) / ma5) * 100.0));
                 return res;
             }
 
-            // 6. +8% 이상 급등 추격 시: 양봉 + 짧은 윗꼬리(<2.5%) + 거래량 1.3배↑ 돌파 캔들만 허용
+            // 8. +8% 이상 급등 추격 시: 양봉 + 짧은 윗꼬리(<2.5%) + 거래량 1.3배↑ 돌파 캔들만 허용
             if (chgRate >= 8.0) {
                 if (!isYang || upperTailPct >= 2.5 || (avgVol20 > 0 && volRatio < 1.3)) {
                     res.put("blocked", true);
@@ -811,16 +872,50 @@ public class KisVtsTradeService {
                 }
             }
 
-            // 7. 20일선 +28% 이상 과열 음봉 차단
+            // 9. 20일선 +28% 이상 과열 음봉 차단
             if (ma20 > 0 && cur > ma20 * 1.28 && !isYang) {
                 res.put("blocked", true);
                 res.put("reason", String.format("20일선 과열(+%.1f%%) 음봉전환", ((cur - ma20) / ma20) * 100.0));
                 return res;
             }
 
+            // 10. 호가창 스프레드(>0.8%) 및 매수잔량 부족 체크
+            String obTag = "";
+            try {
+                Map<String, Object> ob = kisStockService.fetchOrderBook(code).block();
+                if (ob != null && !ob.isEmpty()) {
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Long>> asks = (List<Map<String, Long>>) ob.get("asks");
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Long>> bids = (List<Map<String, Long>>) ob.get("bids");
+                    long totAsk = ((Number) ob.getOrDefault("totalAskpRsqn", 0L)).longValue();
+                    long totBid = ((Number) ob.getOrDefault("totalBidpRsqn", 0L)).longValue();
+                    if (asks != null && !asks.isEmpty() && bids != null && !bids.isEmpty()) {
+                        long bestAsk = asks.get(0).getOrDefault("price", 0L);
+                        long bestBid = bids.get(0).getOrDefault("price", 0L);
+                        if (bestBid > 0 && bestAsk > bestBid) {
+                            double spreadPct = ((double) (bestAsk - bestBid) / bestBid) * 100.0;
+                            if (spreadPct > 0.8) {
+                                res.put("blocked", true);
+                                res.put("reason", String.format("호가 스프레드 과다(%.2f%%)", spreadPct));
+                                return res;
+                            }
+                        }
+                    }
+                    if (totBid <= 0 || (totAsk > 0 && totBid < totAsk * 0.1 && totBid < 500)) {
+                        res.put("blocked", true);
+                        res.put("reason", "호가 매수잔량 빈약(슬리피지 주의)");
+                        return res;
+                    }
+                    obTag = " · 호가안정";
+                }
+            } catch (Exception ignored) {}
+
+            String bbTag = (bbUpper > 0 && cur >= bbUpper && isYang && volRatio >= 1.3) ? " · BB상단돌파"
+                    : ((ma20 > 0 && cur >= ma20 * 0.985 && cur <= ma20 * 1.03 && isYang) ? " · BB중심선눌림목" : "");
             String maDesc = ma5 > 0 ? String.format("MA5 %+.1f%%", ((cur - ma5) / ma5) * 100.0) : "추세양호";
-            res.put("reason", String.format("실시간 %,.0f원(%+.2f%%) · %s · %s · 거래량 %.1f배 · 윗꼬리 %.1f%%",
-                    cur, chgRate, isYang ? "양봉" : "보합", maDesc, volRatio, upperTailPct));
+            res.put("reason", String.format("실시간 %,.0f원(%+.2f%%) · %s · %s · RSI %.0f · 거래량 %.1f배 · %s%s%s",
+                    cur, chgRate, isYang ? "양봉" : "보합", maDesc, rsi14, volRatio, supplyTag, bbTag, obTag));
         } catch (Exception e) {
             log.warn(">>> [KIS VTS] Candle entry check fallback ({}): {}", name, e.getMessage());
         }
