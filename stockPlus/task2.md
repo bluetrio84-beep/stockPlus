@@ -1,6 +1,14 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.35) - 실전 퀀트 5대 매매 기법 탑재 (수급·RSI·볼린저·호가·트레일링스탑) 🔥 📈
+## 🚀 최신 업데이트 현황 (v17.36) - KIS 모의투자 매수 한도 `8,000만 원` 확대 (예비현금 2,000만 원 유지) 💰 🚀
+
+### 1. 총 매입 한도 및 종목당 매수 한도 상향 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L29-L170), [AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L281-L330))
+- **총 매입 한도**: `2,000만 원` → **`8,000만 원`**으로 확대 (1억 원 중 `2,000만 원`은 예비·물타기용 현금 쿠션 유지).
+- **전략별 1종목당 1회 최대 매수 금액 상향**: `단타(SCALP) 800만` / `스윙(SWING) 1,200만` / `중기(MID) 1,600만` / `장기(LONG) 2,000만`.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.35) - 실전 퀀트 5대 매매 기법 탑재 (수급·RSI·볼린저·호가·트레일링스탑) 🔥 📈
 
 ### 1. 진입(매수 전) 4중 리스크 필터 추가 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L745-L890))
 - **장중 실시간 수급 필터**: 프로그램 + 외국인 동반 5만 주 이상 대량 순매도 투매 시 매수 보류, 동반 순매수 시 일지에 근거 기록.

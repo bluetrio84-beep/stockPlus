@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class KisVtsTradeService {
 
-    private static final long MAX_TOTAL_EXPOSURE_WON = 20_000_000L; // 1억 중 최대 매수 한도 2,000만원
+    private static final long MAX_TOTAL_EXPOSURE_WON = 80_000_000L; // 1억 중 최대 매수 한도 8,000만원 (예비현금 2,000만원)
     private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
     private static final double MARKET_CRASH_LIMIT_PCT = -2.0;     // 코스피/코스닥 -2.0% 이하 하락장 신규 매수 중단
     private static final String KIS_LOG_USR_ID = "KIS_VTS";        // KIS 모의투자 AI 판단 일지 DB 식별자
@@ -172,10 +172,10 @@ public class KisVtsTradeService {
 
     private long getMaxPerOrderWon(String style) {
         return switch (normalizeStyle(style)) {
-            case "SCALP" -> 4_000_000L;
-            case "MID" -> 6_500_000L;
-            case "LONG" -> 7_000_000L;
-            default -> 5_000_000L;
+            case "SCALP" -> 8_000_000L;
+            case "MID" -> 16_000_000L;
+            case "LONG" -> 20_000_000L;
+            default -> 12_000_000L;
         };
     }
 

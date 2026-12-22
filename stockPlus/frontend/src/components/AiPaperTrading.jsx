@@ -278,7 +278,7 @@ const AiPaperTrading = () => {
                                 KIS AI 모의투자 실계좌
                             </h1>
                             <p className="text-xs text-slate-400">
-                                한국투자증권 모의투자 계좌 연동 · 30분 주기 AI 자동매매 + 1분 실시간 손절(-3%)·목표익절 감시 (한도 2,000만원)
+                                한국투자증권 모의투자 계좌 연동 · 30분 주기 AI 자동매매 + 1분 실시간 손절(-3%)·목표익절 감시 (한도 8,000만원)
                             </p>
                         </div>
 
@@ -309,7 +309,7 @@ const AiPaperTrading = () => {
                                 <div className="space-y-1 flex-1">
                                     <div className="flex items-center gap-2">
                                         <span className="text-xs font-bold">
-                                            KIS AI 자동매매 (한도 2,000만원 / 종목별 AI 전략 자동 배정)
+                                            KIS AI 자동매매 (한도 8,000만원 / 예비현금 2,000만원)
                                         </span>
                                         <span className={classNames(
                                             'px-2 py-0.5 rounded-full text-[10px] font-bold border',
@@ -325,8 +325,8 @@ const AiPaperTrading = () => {
                                         <span className="text-[var(--theme-text)] font-bold">
                                             {fmtWon(kisData?.summary?.purchaseTotal)}
                                         </span>{' '}
-                                        / 20,000,000원 (
-                                        {Math.min(100, Math.round(((Number(kisData?.summary?.purchaseTotal) || 0) / 20000000) * 100))}% 사용)
+                                        / 80,000,000원 (
+                                        {Math.min(100, Math.round(((Number(kisData?.summary?.purchaseTotal) || 0) / 80000000) * 100))}% 사용)
                                     </div>
                                     {(kisAutoMsg || kisData?.lastAutoAction) && (
                                         <div className="text-[11px] text-emerald-400 font-medium">
