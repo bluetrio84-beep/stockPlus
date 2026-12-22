@@ -383,14 +383,14 @@ const AiPaperTrading = () => {
 
                             <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
                                 <div className="text-xs text-slate-400 flex items-center justify-between">
-                                    <span>예수금 (현금)</span>
+                                    <span>가용 현금 (D+2 정산)</span>
                                     <Building2 size={14} className="text-indigo-400" />
                                 </div>
                                 <div className="text-lg sm:text-xl font-bold tabular-nums">
-                                    {fmtWon(kisData?.summary?.cashBalance)}
+                                    {fmtWon(kisData?.summary?.d2CashBalance ?? kisData?.summary?.orderableCash ?? kisData?.summary?.cashBalance)}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
-                                    D+2 가용현금 {fmtWon(kisData?.summary?.d2CashBalance ?? kisData?.summary?.orderableCash)}
+                                    결제전 예수금 {fmtWon(kisData?.summary?.cashBalance)}
                                 </div>
                             </div>
 
