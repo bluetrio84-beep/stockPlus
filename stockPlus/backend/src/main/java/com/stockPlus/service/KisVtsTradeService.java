@@ -47,6 +47,7 @@ public class KisVtsTradeService {
     private final Object vtsThrottleLock = new Object();
     private long lastVtsCallAtMs = 0L;
     private volatile Map<String, Object> cachedDashboard = null;
+    private volatile Map<String, Object> lastGoodDashboard = null;
     private volatile long dashboardCachedAtMs = 0L;
     private static final long DASHBOARD_CACHE_TTL_MS = 15000L;
     private static final int DAILY_STOP_LOSS_MAX = 2; // 당일 손절 2회 이상 시 당일 신규 매수 중단
@@ -398,8 +399,25 @@ public class KisVtsTradeService {
                 }
             }
             result.put("holdings", holdings);
-            result.put("rtCd", balRoot.path("rt_cd").asText(""));
-            result.put("message", balRoot.path("msg1").asText("").trim());
+            String rtCd = balRoot.path("rt_cd").asText("");
+            String msg1 = balRoot.path("msg1").asText("").trim();
+            result.put("rtCd", rtCd);
+            result.put("message", msg1);
+
+            if (!"0".equals(rtCd) && lastGoodDashboard != null) {
+                Map<String, Object> fallback = new HashMap<>(lastGoodDashboard);
+                fallback.put("autoTradeEnabled", isAutoTradeEnabled());
+                fallback.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
+                fallback.put("marketOpen", isMarketOpenNow());
+                fallback.put("lastAutoAction", lastAutoAction);
+                fallback.put("rtCd", rtCd);
+                fallback.put("message", "한투 원장 정산/일시 지연(" + msg1 + ") · 직전 정상 데이터 표시");
+                try {
+                    fallback.put("aiLogs", paperMapper.findRecentLogs(KIS_LOG_USR_ID, 25));
+                    fallback.put("aiTrades", paperMapper.findRecentTrades(KIS_LOG_USR_ID, 25));
+                } catch (Exception ignored) {}
+                return fallback;
+            }
 
             // 2. 당일 주문/체결 내역 조회 (VTTC8001R)
             List<Map<String, Object>> orders = new ArrayList<>();
@@ -458,9 +476,11 @@ public class KisVtsTradeService {
                 result.put("aiLogs", Collections.emptyList());
                 result.put("aiTrades", Collections.emptyList());
             }
-            if (includeOrders) {
+            if (includeOrders && "0".equals(rtCd)) {
                 recordDailySnapshot(summary, holdings.size());
-                cachedDashboard = Collections.unmodifiableMap(new HashMap<>(result));
+                Map<String, Object> snap = Collections.unmodifiableMap(new HashMap<>(result));
+                cachedDashboard = snap;
+                lastGoodDashboard = snap;
                 dashboardCachedAtMs = System.currentTimeMillis();
             }
         } catch (Exception e) {

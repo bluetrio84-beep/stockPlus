@@ -136,10 +136,18 @@ const AiPaperTrading = () => {
         try {
             const res = await fetchKisVtsDashboard();
             if (res) {
-                setKisData(res);
-                try {
-                    localStorage.setItem('kis_vts_cache_v1', JSON.stringify(res));
-                } catch {}
+                const isHealthy = !res.error && (!res.rtCd || res.rtCd === '0');
+                setKisData(prev => {
+                    if (!isHealthy && prev?.summary?.totalAssets) {
+                        return { ...prev, message: res.message || prev.message, error: res.error || prev.error };
+                    }
+                    return res;
+                });
+                if (isHealthy) {
+                    try {
+                        localStorage.setItem('kis_vts_cache_v1', JSON.stringify(res));
+                    } catch {}
+                }
                 if (typeof res.autoTradeEnabled === 'boolean') {
                     setKisAutoEnabled(res.autoTradeEnabled);
                     localStorage.setItem('kis_auto_trade_yn', res.autoTradeEnabled ? 'Y' : 'N');
