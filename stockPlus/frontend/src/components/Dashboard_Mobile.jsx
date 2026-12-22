@@ -181,7 +181,7 @@ const Dashboard_Mobile = ({
             {/* Mobile Detail View */}
             <div className={classNames("transition-transform duration-300 absolute inset-0 bottom-[56px] bg-[var(--theme-bg)] z-20 flex flex-col transition-colors duration-500", { "translate-x-0": !!stockCodeFromUrl, "translate-x-full": !stockCodeFromUrl })}>
                  <div className="flex items-center justify-between px-3 h-12 shrink-0 bg-[var(--theme-header)] border-b border-[var(--theme-border)] transition-colors duration-500">
-                     <button onClick={() => navigate('/')} className="p-1 text-slate-400"><ArrowLeft size={20} /></button>
+                     <button onClick={() => navigate('/trading')} className="p-1 text-slate-400"><ArrowLeft size={20} /></button>
                      <button onClick={() => setShowDetailPopup(true)} className="bg-amber-500/20 text-amber-600 text-[10px] font-black px-3 py-1.5 rounded-lg flex items-center gap-1 transition-all shadow-sm active:scale-95 border border-amber-500/30">종목상세정보<ChevronRight size={12} /></button>
                  </div>
                  <div className="flex-1">{selectedStock && <ChartWidget stock={selectedStock} onPeriodChange={setCurrentPeriod} currentPeriod={currentPeriod} onExchangeChange={() => setGlobalMarketMode(m => m === 'J' ? 'NX' : (m === 'NX' ? 'UN' : 'J'))} marketMode={globalMarketMode} />}</div>
