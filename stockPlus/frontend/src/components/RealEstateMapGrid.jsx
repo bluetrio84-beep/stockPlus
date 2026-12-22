@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
     MapPin, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, 
     Flame, Sparkles, Filter, ChevronRight, Layers, Eye, Info, CheckCircle2,
-    Map, LayoutGrid, ZoomIn, ZoomOut, Compass, Navigation, Globe
+    Map, LayoutGrid, ZoomIn, ZoomOut, RotateCcw, Compass, Navigation, Globe
 } from 'lucide-react';
 import classNames from 'classnames';
+import capitalMapData from '../data/capitalMapPaths.js';
 
 // ============================================================================
 // 수도권 행정구역 82개 전수 실측 위·경도(Lat, Lng) 및 표준 메타데이터 정의
@@ -122,7 +123,6 @@ export const METRO_DISTRICTS_DATA = [
     { id: 'incheon_gyeyang', name: '인천 계양구', shortName: '계양', parent: '인천', group: 'INCHEON', subGroup: '북부', lat: 37.5374, lng: 126.7378, match: ['인천 계양구', '계양구'] },
     { id: 'incheon_michuhol', name: '인천 미추홀구', shortName: '미추홀', parent: '인천', group: 'INCHEON', subGroup: '도심', lat: 37.4636, lng: 126.6506, match: ['인천 미추홀구', '미추홀구'] },
     { id: 'incheon_ganghwa', name: '인천 강화군', shortName: '강화군', parent: '인천', group: 'INCHEON', subGroup: '도서군', lat: 37.7464, lng: 126.4880, match: ['인천 강화군', '강화군'] },
-    { id: 'incheon_ongjin', name: '인천 옹진군', shortName: '옹진군', parent: '인천', group: 'INCHEON', subGroup: '도서군', lat: 37.4468, lng: 126.3312, match: ['인천 옹진군', '옹진군'] },
 ];
 
 const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY', baseDate = '' }) => {
@@ -135,10 +135,11 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
     // 검색 필터
     const [searchTerm, setSearchTerm] = useState('');
 
-    // Leaflet 맵 DOM ref & 인스턴스 ref
-    const mapContainerRef = useRef(null);
-    const leafletMapRef = useRef(null);
-    const markersRef = useRef([]);
+    // SVG 지도 줌/팬 상태 (기본: 수도권 전체에서 확대 2회 = 2.0배, 서울 중심)
+    const [mapZoom, setMapZoom] = useState(2);
+    const [mapPan, setMapPan] = useState({ x: 62, y: -14 });
+    const [dragStart, setDragStart] = useState(null);
+    const [hoveredRegionCode, setHoveredRegionCode] = useState(null);
 
     // DB 데이터(data)를 각 지역 메타데이터에 매핑
     const mappedDistricts = useMemo(() => {
@@ -291,165 +292,108 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
     };
 
     // ========================================================================
-    // 실제 지도(Leaflet + CartoDB Dark 타일) 로딩 및 마커 주입 엔진
+    // 초경량 SVG 수도권 시군구 히트맵 데이터 매핑
     // ========================================================================
-    useEffect(() => {
-        if (viewMode !== 'map') {
-            if (leafletMapRef.current) {
-                try { leafletMapRef.current.remove(); } catch (e) {}
-                leafletMapRef.current = null;
-                markersRef.current = [];
-            }
-            return;
-        }
+    const svgRegions = useMemo(() => {
+        const filteredIds = new Set(filteredDistricts.map(d => d.id));
+        const norm = (s) => (s || '').replace(/\s+/g, '');
 
-        // 1. Leaflet CSS 및 다크모드 타일 필터 동적 주입
-        if (!document.getElementById('leaflet-css')) {
-            const link = document.createElement('link');
-            link.id = 'leaflet-css';
-            link.rel = 'stylesheet';
-            link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-            document.head.appendChild(link);
-        }
+        return (capitalMapData.regions || []).map(reg => {
+            const regNorm = norm(reg.name);
+            let matched = [];
 
-        if (!document.getElementById('leaflet-dark-filter')) {
-            const style = document.createElement('style');
-            style.id = 'leaflet-dark-filter';
-            style.innerHTML = `
-                .leaflet-tile-pane {
-                    filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(105%) !important;
-                }
-                .leaflet-container {
-                    background: #0b0f19 !important;
-                    font-family: Pretendard, -apple-system, sans-serif !important;
-                }
-                .real-estate-marker-pin:hover {
-                    transform: scale(1.12);
-                    z-index: 9999 !important;
-                }
-            `;
-            document.head.appendChild(style);
-        }
-
-        const renderMap = () => {
-            const L = window.L;
-            if (!L || !mapContainerRef.current) return;
-
-            // 기존 맵 인스턴스가 다른(언마운트된) DOM을 가리키고 있으면 정리 후 재생성
-            if (leafletMapRef.current && leafletMapRef.current.getContainer() !== mapContainerRef.current) {
-                try { leafletMapRef.current.remove(); } catch (e) {}
-                leafletMapRef.current = null;
-                markersRef.current = [];
-            }
-
-            if (!leafletMapRef.current) {
-                // OpenStreetMap 기반 실제 지도 인스턴스 생성 (서울 중심)
-                const map = L.map(mapContainerRef.current, {
-                    center: [37.53, 126.98],
-                    zoom: 10,
-                    minZoom: 8,
-                    maxZoom: 17,
-                    zoomControl: false
-                });
-
-                // 완전 무료 & 워터마크 없는 실제 도로·하천·지명 타일맵
-                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    maxZoom: 19,
-                    attribution: '&copy; OpenStreetMap contributors'
-                }).addTo(map);
-
-                // 우측 하단에 미니 줌 컨트롤 추가
-                L.control.zoom({ position: 'bottomright' }).addTo(map);
-
-                leafletMapRef.current = map;
-                setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 120);
-            }
-
-            const map = leafletMapRef.current;
-
-            // 기존 마커 전체 제거
-            markersRef.current.forEach(m => map.removeLayer(m));
-            markersRef.current = [];
-
-            // 82개 행정구역 실제 위치에 뱃지 마커 꽂기
-            filteredDistricts.forEach(district => {
-                const theme = getHeatmapColor(district.rate);
-                const rateText = district.rate !== null 
-                    ? (district.rate > 0 ? `+${district.rate}%` : `${district.rate}%`) 
-                    : '-';
-                const rateColor = district.rate > 0 ? '#fda4af' : district.rate < 0 ? '#93c5fd' : '#cbd5e1';
-
-                const iconHtml = `
-                    <div style="
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 4px;
-                        background: ${theme.fill};
-                        border: 1.5px solid ${theme.stroke};
-                        border-radius: 6px;
-                        padding: 2px 7px;
-                        min-width: 68px;
-                        box-shadow: 0 4px 14px rgba(0,0,0,0.7);
-                        cursor: pointer;
-                        font-family: Pretendard, sans-serif;
-                        transition: transform 0.15s ease;
-                    ">
-                        <span style="font-size: 10px; font-weight: 900; color: #ffffff; white-space: nowrap;">
-                            ${district.shortName}
-                        </span>
-                        <span style="font-size: 9.5px; font-weight: 900; color: ${rateColor}; font-family: monospace;">
-                            ${rateText}
-                        </span>
-                    </div>
-                `;
-
-                const customIcon = L.divIcon({
-                    className: 'real-estate-marker-pin',
-                    html: iconHtml,
-                    iconSize: [70, 24],
-                    iconAnchor: [35, 12]
-                });
-
-                const marker = L.marker([district.lat, district.lng], { icon: customIcon }).addTo(map);
-                marker.on('click', () => {
-                    setSelectedDistrict(district);
-                });
-
-                markersRef.current.push(marker);
-            });
-
-            // 권역 탭 선택 시 부드럽게 카메라 뷰포트 이동 (flyTo)
-            if (selectedGroup === 'SEOUL') {
-                map.flyTo([37.55, 126.98], 11, { duration: 1 });
-            } else if (selectedGroup === 'GG_SOUTH') {
-                map.flyTo([37.28, 127.08], 10, { duration: 1 });
-            } else if (selectedGroup === 'GG_NORTH') {
-                map.flyTo([37.75, 127.05], 10, { duration: 1 });
-            } else if (selectedGroup === 'INCHEON') {
-                map.flyTo([37.50, 126.68], 11, { duration: 1 });
+            if (reg.sido === '서울') {
+                matched = mappedDistricts.filter(d => d.group === 'SEOUL' && norm(d.name) === regNorm);
+            } else if (reg.sido === '인천') {
+                matched = mappedDistricts.filter(d => d.group === 'INCHEON' && norm(d.name.replace('인천 ', '')) === regNorm);
             } else {
-                map.flyTo([37.45, 127.00], 9.5, { duration: 1 });
+                matched = mappedDistricts.filter(d =>
+                    (d.group === 'GG_SOUTH' || d.group === 'GG_NORTH') &&
+                    (norm(d.name) === regNorm || (d.match && d.match.some(m => norm(m) === regNorm)))
+                );
+                // 부천시·화성시처럼 행정구로 세분화된 시는 하위 구들을 묶어서 대표 색상/정보 산출
+                if (matched.length === 0) {
+                    matched = mappedDistricts.filter(d => norm(d.parent) === regNorm);
+                }
             }
-        };
 
-        if (window.L) {
-            renderMap();
+            const withRates = matched.filter(d => d.rate !== null && !Number.isNaN(d.rate));
+            const avgRate = withRates.length > 0
+                ? Math.round((withRates.reduce((acc, d) => acc + d.rate, 0) / withRates.length) * 100) / 100
+                : null;
+            const primaryDistrict = matched[0] || null;
+            const isInFilter = matched.length === 0
+                ? selectedGroup === 'ALL' && !searchTerm.trim()
+                : matched.some(d => filteredIds.has(d.id));
+
+            const labelText = primaryDistrict
+                ? (matched.length > 1 ? reg.name.replace(/시$/, '') : primaryDistrict.shortName.replace(/\(.*\)/, ''))
+                : reg.name.replace(/시$|구$|군$/, '');
+
+            return {
+                ...reg,
+                rate: avgRate,
+                primaryDistrict,
+                subDistricts: matched,
+                isInFilter,
+                labelText,
+            };
+        });
+    }, [mappedDistricts, filteredDistricts, selectedGroup, searchTerm]);
+
+    const svgViewBox = useMemo(() => {
+        const baseBoxes = {
+            ALL: { x: 0, y: 0, w: 1000, h: 1000 },
+            SEOUL: { x: 310, y: 410, w: 260, h: 205 },
+            GG_SOUTH: { x: 250, y: 470, w: 570, h: 500 },
+            GG_NORTH: { x: 200, y: 30, w: 600, h: 490 },
+            INCHEON: { x: 80, y: 310, w: 280, h: 380 },
+        };
+        const base = baseBoxes[selectedGroup] || baseBoxes.ALL;
+        const w = base.w / mapZoom;
+        const h = base.h / mapZoom;
+        const x = base.x + (base.w - w) / 2 - mapPan.x;
+        const y = base.y + (base.h - h) / 2 - mapPan.y;
+        return `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`;
+    }, [selectedGroup, mapZoom, mapPan]);
+
+    const handleGroupChange = (groupId) => {
+        setSelectedGroup(groupId);
+        if (groupId === 'ALL') {
+            setMapZoom(2);
+            setMapPan({ x: 62, y: -14 });
         } else {
-            const script = document.createElement('script');
-            script.id = 'leaflet-js';
-            script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-            script.onload = () => renderMap();
-            document.head.appendChild(script);
+            setMapZoom(1);
+            setMapPan({ x: 0, y: 0 });
         }
-    }, [viewMode, selectedGroup, filteredDistricts]);
+    };
+
+    const handleSvgPointerDown = (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        setDragStart({ clientX: e.clientX, clientY: e.clientY, panX: mapPan.x, panY: mapPan.y, moved: false });
+    };
+
+    const handleSvgPointerMove = (e) => {
+        if (!dragStart) return;
+        const dx = e.clientX - dragStart.clientX;
+        const dy = e.clientY - dragStart.clientY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+            const factor = 1.4 / mapZoom;
+            setDragStart(prev => prev ? { ...prev, moved: true } : null);
+            setMapPan({ x: dragStart.panX + dx * factor, y: dragStart.panY + dy * factor });
+        }
+    };
+
+    const handleSvgPointerUp = () => {
+        setDragStart(null);
+    };
 
     const groupTabs = [
-        { id: 'ALL', label: '수도권 전체', count: 82, icon: '🌟' },
+        { id: 'ALL', label: '수도권 전체', count: 81, icon: '🌟' },
         { id: 'SEOUL', label: '서울 (25개 구)', count: 25, icon: '🏙️' },
         { id: 'GG_SOUTH', label: '경기 남부 (34개)', count: 34, icon: '🏢' },
         { id: 'GG_NORTH', label: '경기 북부 (13개)', count: 13, icon: '🌲' },
-        { id: 'INCHEON', label: '인천 (10개 구·군)', count: 10, icon: '🌊' }
+        { id: 'INCHEON', label: '인천 (9개 구·군)', count: 9, icon: '🌊' }
     ];
 
     return (
@@ -550,7 +494,7 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                             {groupTabs.map(tab => (
                                 <button
                                     key={tab.id}
-                                    onClick={() => setSelectedGroup(tab.id)}
+                                    onClick={() => handleGroupChange(tab.id)}
                                     className={classNames(
                                         "flex items-center gap-0.5 sm:gap-1 px-2 sm:px-3 py-1 sm:py-1.5 rounded-md sm:rounded-lg text-[10px] sm:text-xs font-black whitespace-nowrap transition-all",
                                         selectedGroup === tab.id
@@ -593,29 +537,133 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
             <div className="flex-1 overflow-y-auto p-2 sm:p-5 relative">
                 <div className="max-w-7xl mx-auto space-y-2.5 sm:space-y-4">
                     {/* ======================================================== */}
-                    {/* [A] 실제 지도 (Real Leaflet Dark Map) 뷰 */}
+                    {/* [A] 초경량 수도권 시군구 SVG 벡터 히트맵 지도 뷰 */}
                     {/* ======================================================== */}
                     {viewMode === 'map' && (
-                        <div className="bg-slate-950 rounded-xl sm:rounded-2xl border border-rose-500/40 p-2 sm:p-4 shadow-2xl relative overflow-hidden">
+                        <div className="bg-slate-950 rounded-xl sm:rounded-2xl border border-rose-500/30 p-2 sm:p-4 shadow-2xl relative overflow-hidden">
                             {/* 지도 안내 툴바 */}
                             <div className="flex items-center justify-between mb-1.5 sm:mb-3 px-1 border-b border-slate-800 pb-1.5 sm:pb-2">
                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                    <span className="text-rose-500 font-black text-xs sm:text-sm">🌍 실제 수도권 다크모드 타일 지도</span>
+                                    <span className="text-rose-400 font-black text-xs sm:text-sm">🗺️ 수도권 시군구 SVG 히트맵</span>
                                     <span className="hidden sm:inline text-[10px] text-slate-400 font-mono bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
-                                        OpenStreetMap & CARTO 실제 위성·도로망
+                                        통계청 행정경계 벡터 · 외부 타일 0%
                                     </span>
                                 </div>
-                                <div className="text-[10px] sm:text-[11px] font-bold text-slate-400 flex items-center gap-1.5 sm:gap-3">
+                                <div className="text-[10px] sm:text-[11px] font-bold text-slate-400 flex items-center gap-2 sm:gap-3">
                                     <span className="text-rose-400">{sourceType} {periodType} ({baseDate || '최신'})</span>
                                 </div>
                             </div>
 
-                            {/* Leaflet 실제 지도가 마운트되는 DOM 컨테이너 */}
-                            <div 
-                                ref={mapContainerRef} 
-                                className="w-full h-[500px] xs:h-[550px] sm:h-[600px] lg:h-[650px] rounded-lg sm:rounded-xl overflow-hidden border border-slate-800 shadow-inner z-10"
-                                style={{ background: '#090d16' }}
-                            />
+                            {/* SVG 벡터 지도 컨테이너 */}
+                            <div
+                                className="relative w-full h-[460px] xs:h-[500px] sm:h-[580px] lg:h-[640px] rounded-lg sm:rounded-xl overflow-hidden border border-slate-800 bg-[#090e1a] select-none touch-none cursor-grab active:cursor-grabbing"
+                                onPointerDown={handleSvgPointerDown}
+                                onPointerMove={handleSvgPointerMove}
+                                onPointerUp={handleSvgPointerUp}
+                                onPointerLeave={handleSvgPointerUp}
+                            >
+                                <svg
+                                    viewBox={svgViewBox}
+                                    className="w-full h-full transition-all duration-300 ease-out"
+                                    preserveAspectRatio="xMidYMid meet"
+                                >
+                                    {svgRegions.map(reg => {
+                                        const theme = getHeatmapColor(reg.rate);
+                                        const isSelected = selectedDistrict && reg.subDistricts.some(d => d.id === selectedDistrict.id);
+                                        const isHovered = hoveredRegionCode === reg.code;
+                                        const opacity = reg.isInFilter ? 1 : 0.18;
+                                        const showLabel = (reg.area > 380 || selectedGroup === 'SEOUL' || selectedGroup === 'INCHEON' || mapZoom >= 1.5) && reg.isInFilter;
+                                        const fontSize = selectedGroup === 'SEOUL' ? 4.8 : (selectedGroup === 'ALL' ? (reg.area > 2500 ? 11 : 7.5) : 7.5);
+
+                                        return (
+                                            <g
+                                                key={reg.code}
+                                                style={{ opacity }}
+                                                className="cursor-pointer transition-opacity duration-200"
+                                                onMouseEnter={() => setHoveredRegionCode(reg.code)}
+                                                onMouseLeave={() => setHoveredRegionCode(null)}
+                                                onClick={() => {
+                                                    if (dragStart?.moved) return;
+                                                    if (reg.primaryDistrict) {
+                                                        setSelectedDistrict({
+                                                            ...reg.primaryDistrict,
+                                                            rate: reg.rate,
+                                                            subDistricts: reg.subDistricts.length > 1 ? reg.subDistricts : undefined
+                                                        });
+                                                    }
+                                                }}
+                                            >
+                                                <path
+                                                    d={reg.d}
+                                                    fill={theme.fill}
+                                                    stroke={isSelected || isHovered ? '#ffffff' : theme.stroke}
+                                                    strokeWidth={isSelected || isHovered ? (selectedGroup === 'SEOUL' ? 1.4 : 2.2) : (selectedGroup === 'SEOUL' ? 0.5 : 0.9)}
+                                                    strokeLinejoin="round"
+                                                />
+                                                {showLabel && (
+                                                    <text
+                                                        x={reg.cx}
+                                                        y={reg.cy}
+                                                        textAnchor="middle"
+                                                        dominantBaseline="central"
+                                                        fill="#f8fafc"
+                                                        fontSize={fontSize}
+                                                        fontWeight="800"
+                                                        style={{ pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.9)' }}
+                                                    >
+                                                        <tspan x={reg.cx} dy="-0.35em">{reg.labelText}</tspan>
+                                                        <tspan
+                                                            x={reg.cx}
+                                                            dy="1.15em"
+                                                            fill={reg.rate > 0 ? '#fda4af' : reg.rate < 0 ? '#93c5fd' : '#cbd5e1'}
+                                                            fontSize={fontSize * 0.85}
+                                                        >
+                                                            {reg.rate !== null ? (reg.rate > 0 ? `+${reg.rate}%` : `${reg.rate}%`) : '-'}
+                                                        </tspan>
+                                                    </text>
+                                                )}
+                                            </g>
+                                        );
+                                    })}
+                                </svg>
+
+                                {/* 줌 컨트롤 */}
+                                <div className="absolute bottom-3 right-3 flex flex-col gap-1 z-20">
+                                    <button
+                                        type="button"
+                                        onClick={() => setMapZoom(z => Math.min(3.5, +(z + 0.5).toFixed(1)))}
+                                        className="w-8 h-8 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-200 flex items-center justify-center hover:bg-slate-800 shadow-lg"
+                                        title="확대"
+                                    >
+                                        <ZoomIn size={15} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setMapZoom(z => Math.max(1, +(z - 0.5).toFixed(1)))}
+                                        className="w-8 h-8 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-200 flex items-center justify-center hover:bg-slate-800 shadow-lg"
+                                        title="축소"
+                                    >
+                                        <ZoomOut size={15} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleGroupChange(selectedGroup)}
+                                        className="w-8 h-8 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-200 flex items-center justify-center hover:bg-slate-800 shadow-lg"
+                                        title="초기화"
+                                    >
+                                        <RotateCcw size={14} />
+                                    </button>
+                                </div>
+
+                                {/* 히트맵 색상 범례 */}
+                                <div className="absolute bottom-3 left-3 bg-slate-900/85 backdrop-blur-sm border border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-[9.5px] font-bold text-slate-300 z-20">
+                                    <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#881337] border border-[#f43f5e]" />급등</span>
+                                    <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#78350f] border border-[#f59e0b]" />상승</span>
+                                    <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#064e3b] border border-[#10b981]" />강보합</span>
+                                    <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#0f172a] border border-[#475569]" />보합</span>
+                                    <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#1e3a8a] border border-[#3b82f6]" />하락</span>
+                                </div>
+                            </div>
                         </div>
                     )}
 
