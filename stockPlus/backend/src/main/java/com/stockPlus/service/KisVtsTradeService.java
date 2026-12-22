@@ -445,7 +445,15 @@ public class KisVtsTradeService {
                     ResponseEntity<String> ordRes = callVtsWithRetry(
                             ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")));
                     JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
+                    String ordRtCd = ordRoot.path("rt_cd").asText("");
                     JsonNode ordArr = ordRoot.path("output1");
+                    if (!"0".equals(ordRtCd)) {
+                        log.warn(">>> [KIS VTS] VTTC8001R non-zero rt_cd={} msg_cd={} msg1={}",
+                                ordRtCd, ordRoot.path("msg_cd").asText(""), ordRoot.path("msg1").asText(""));
+                    } else if (!ordArr.isArray() || ordArr.isEmpty()) {
+                        log.info(">>> [KIS VTS] VTTC8001R returned 0 orders (msg_cd={} msg1={})",
+                                ordRoot.path("msg_cd").asText(""), ordRoot.path("msg1").asText(""));
+                    }
                     if (ordArr.isArray()) {
                         for (JsonNode o : ordArr) {
                             Map<String, Object> row = new HashMap<>();
@@ -468,13 +476,40 @@ public class KisVtsTradeService {
                 }
             }
             result.put("orders", orders);
+            List<Map<String, Object>> aiTrades = Collections.emptyList();
             try {
                 result.put("aiLogs", paperMapper.findRecentLogs(KIS_LOG_USR_ID, 25));
-                result.put("aiTrades", paperMapper.findRecentTrades(KIS_LOG_USR_ID, 25));
+                aiTrades = paperMapper.findRecentTrades(KIS_LOG_USR_ID, 25);
+                result.put("aiTrades", aiTrades);
             } catch (Exception ex) {
                 log.warn(">>> [KIS VTS] AI logs fetch warning: {}", ex.getMessage());
                 result.put("aiLogs", Collections.emptyList());
                 result.put("aiTrades", Collections.emptyList());
+            }
+            // 장 마감 후(17시 이후) 한투 VTS 일마감으로 VTTC8001R이 0건을 반환할 경우, 당일 DB 체결 기록으로 보완
+            if (includeOrders && orders.isEmpty() && aiTrades != null && !aiTrades.isEmpty()) {
+                String todayPrefix = LocalDate.now(ZoneId.of("Asia/Seoul")).toString(); // YYYY-MM-DD
+                for (Map<String, Object> t : aiTrades) {
+                    String tradedAt = t.get("tradedAt") != null ? String.valueOf(t.get("tradedAt")) : "";
+                    if (!tradedAt.startsWith(todayPrefix)) continue;
+                    String hhmm = tradedAt.length() >= 16 ? tradedAt.substring(11, 16).replace(":", "") + "00" : "";
+                    String side = String.valueOf(t.getOrDefault("side", "BUY"));
+                    int qty = t.get("quantity") != null ? ((Number) t.get("quantity")).intValue() : 0;
+                    double px = t.get("price") != null ? ((Number) t.get("price")).doubleValue() : 0.0;
+                    Map<String, Object> row = new HashMap<>();
+                    row.put("orderNo", "DB-" + t.get("id"));
+                    row.put("orderTime", hhmm);
+                    row.put("stockCode", t.getOrDefault("stockCode", ""));
+                    row.put("stockName", t.getOrDefault("stockName", ""));
+                    row.put("side", side);
+                    row.put("sideName", "BUY".equals(side) ? "현금매수" : "현금매도");
+                    row.put("ordQty", qty);
+                    row.put("execQty", qty);
+                    row.put("ordPrice", px);
+                    row.put("execPrice", px);
+                    row.put("ordDvsnName", "DB기록(장마감후)");
+                    orders.add(row);
+                }
             }
             if (includeOrders && "0".equals(rtCd)) {
                 recordDailySnapshot(summary, holdings.size());
