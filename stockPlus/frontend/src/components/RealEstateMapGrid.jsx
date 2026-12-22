@@ -127,7 +127,7 @@ export const METRO_DISTRICTS_DATA = [
 
 const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY', baseDate = '' }) => {
     // 뷰 모드: 'map' (실제 리얼 지도 뷰) | 'grid' (타일 블록 그리드 뷰)
-    const [viewMode, setViewMode] = useState('map');
+    const [viewMode, setViewMode] = useState(() => (typeof window !== 'undefined' && window.innerWidth < 1024 ? 'grid' : 'map'));
     // 권역 선택 필터 ('ALL' | 'SEOUL' | 'GG_SOUTH' | 'GG_NORTH' | 'INCHEON')
     const [selectedGroup, setSelectedGroup] = useState('ALL');
     // 선택된 지역 상세 팝업/인포 카드

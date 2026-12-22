@@ -9,6 +9,7 @@
 - [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java): 장 마감 후(17시 이후) 한투 모의투자 일마감으로 `VTTC8001R`이 `msg_cd=70070000`(내역 없음) 0건을 반환할 때 당일 DB(`ai_paper_trades`) 체결 기록으로 당일 KIS 주문·체결 내역을 자동 보완.
 - [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 모바일 전용 하단 고정 탭바(홈·트레이딩·증시동향·모의투자/관심요약·부동산, `safe-area-inset-bottom` 대응) 및 당겨서 새로고침(Pull-to-Refresh, 차트 캔버스 예외 처리 포함) 추가.
 - [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx), [MobileNav.jsx](file:///Projects/stockPlus/frontend/src/components/MobileNav.jsx): 트레이딩 내부 서브 탭(`대시보드·종목검색·뉴스`)을 상단으로 이동해 어느 화면에서나 하단 고정 탭바가 가려지지 않도록 통합.
+- [RealEstateMapGrid.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateMapGrid.jsx): 모바일(`width < 1024px`) 기본 뷰를 가벼운 그리드(`grid`) 모드로 설정해 초기 Leaflet/타일맵 로딩 부하 제거.
 
 ### 2. 실시간 주요뉴스 키워드 정밀 매칭 & 균등 수집 ([NewsService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NewsService.java))
 - 기존 1시간 주기(`08~23시 매시 5분`) 및 Gemini 요약 상한(`MAX_AI_SUMMARIES = 3`) 유지.
