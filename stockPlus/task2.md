@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.33) - KIS 모의투자 매수 직전 Gemini 돌발 악재 뉴스 필터(PASS/BLOCK) 연동 🛡️ 📰
+## 🚀 최신 업데이트 현황 (v17.34) - 하락장(-2%↓) 관망 브레이크 & 실시간 캔들·이평·거래량 매매 기법 탑재 🛡️ 📊
+
+### 1. 코스피/코스닥 `-2.0%` 하락장 자동 관망 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L510-L535))
+- 매수 사이클 시작 전 코스피(`0001`)·코스닥(`1001`) 실시간 등락률을 점검해 둘 중 하나라도 **`-2.0%` 이하** 하락장일 경우 신규 매수를 전면 중단하고 안전 관망(기존 보유종목 손절/익절 감시만 유지).
+
+### 2. 실시간 캔들·이평선·거래량 진입 검증 기법 (`evaluateLiveCandleEntry`)
+- 매수 직전 실시간 현재가·시가·고가·20일 일봉(`MA5`, `MA20`, 평균거래량)을 직접 검증:
+  - 시장경보/관리종목, 고점 대비 긴 윗꼬리(`≥4%`), 당일 투매 음봉(`≤-3.5%` 또는 `-1.5%↓` 음봉), 5일선 이탈(`-2%↓`) 자동 보류.
+  - `+8%` 이상 급등 추격 시에는 **양봉 + 짧은 윗꼬리(`<2.5%`) + 거래량 1.3배↑** 돌파 캔들일 때만 진입 허용.
+  - 통과 시 실시간 현재가로 매수 수량을 산정하고 차트 진입 근거를 `KIS AI 투자 판단 일지`에 상세 기록.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.33) - KIS 모의투자 매수 직전 Gemini 돌발 악재 뉴스 필터(PASS/BLOCK) 연동 🛡️ 📰
 
 ### 1. Gemini 매수 전 뉴스 리스크 게이트 ([GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java#L148-L190), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L540-L570))
 - 딥러닝 점수로 최종 매수 직전까지 오른 후보 종목(상위 1~2건)에 한해 네이버 최신 뉴스 헤드라인 5건을 조회하고, Gemini가 유상증자·횡령/배임·거래정지·어닝쇼크 등 치명적 돌발 악재 유무(`PASS` / `BLOCK`)를 판정.
