@@ -35,6 +35,11 @@ public class KisVtsTradeService {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
     private volatile String lastAutoAction = "";
+    private final Object vtsThrottleLock = new Object();
+    private long lastVtsCallAtMs = 0L;
+    private volatile Map<String, Object> cachedDashboard = null;
+    private volatile long dashboardCachedAtMs = 0L;
+    private static final long DASHBOARD_CACHE_TTL_MS = 5000L;
 
     @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
     private String baseUrl;
@@ -193,11 +198,53 @@ public class KisVtsTradeService {
         }
     }
 
+    private void invalidateDashboardCache() {
+        cachedDashboard = null;
+        dashboardCachedAtMs = 0L;
+    }
+
+    private void throttleVtsCall() {
+        synchronized (vtsThrottleLock) {
+            long now = System.currentTimeMillis();
+            long wait = 650L - (now - lastVtsCallAtMs);
+            if (wait > 0) {
+                sleepQuietly(wait);
+            }
+            lastVtsCallAtMs = System.currentTimeMillis();
+        }
+    }
+
+    private ResponseEntity<String> callVtsWithRetry(String url, HttpMethod method, HttpEntity<?> entity) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            throttleVtsCall();
+            try {
+                return restTemplate.exchange(url, method, entity, String.class);
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : "";
+                if (attempt < 2 && (msg.contains("EGW00201") || msg.contains("EGW00215"))) {
+                    log.warn(">>> [KIS VTS] TPS limit hit (attempt {}), retrying after 900ms...", attempt + 1);
+                    sleepQuietly(900L);
+                    continue;
+                }
+                throw e;
+            }
+        }
+        throw new RuntimeException("KIS VTS retry exhausted");
+    }
+
     public Map<String, Object> getDashboard() {
         return getDashboard(true);
     }
 
     public Map<String, Object> getDashboard(boolean includeOrders) {
+        long now = System.currentTimeMillis();
+        if (includeOrders && cachedDashboard != null && (now - dashboardCachedAtMs) < DASHBOARD_CACHE_TTL_MS) {
+            Map<String, Object> copy = new HashMap<>(cachedDashboard);
+            copy.put("autoTradeEnabled", isAutoTradeEnabled());
+            copy.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
+            copy.put("lastAutoAction", lastAutoAction);
+            return copy;
+        }
         Map<String, Object> result = new HashMap<>();
         result.put("configured", isConfigured());
         result.put("accountNo", isConfigured() ? (cano + "-" + acntPrdtCd) : "");
@@ -228,8 +275,8 @@ public class KisVtsTradeService {
                     .queryParam("CTX_AREA_NK100", "")
                     .toUriString();
 
-            ResponseEntity<String> balRes = restTemplate.exchange(
-                    balUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8434R")), String.class);
+            ResponseEntity<String> balRes = callVtsWithRetry(
+                    balUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8434R")));
             JsonNode balRoot = objectMapper.readTree(balRes.getBody());
 
             Map<String, Object> summary = new HashMap<>();
@@ -297,8 +344,8 @@ public class KisVtsTradeService {
                         .toUriString();
 
                 try {
-                    ResponseEntity<String> ordRes = restTemplate.exchange(
-                            ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")), String.class);
+                    ResponseEntity<String> ordRes = callVtsWithRetry(
+                            ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")));
                     JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
                     JsonNode ordArr = ordRoot.path("output1");
                     if (ordArr.isArray()) {
@@ -330,6 +377,10 @@ public class KisVtsTradeService {
                 log.warn(">>> [KIS VTS] AI logs fetch warning: {}", ex.getMessage());
                 result.put("aiLogs", Collections.emptyList());
                 result.put("aiTrades", Collections.emptyList());
+            }
+            if (includeOrders) {
+                cachedDashboard = Collections.unmodifiableMap(new HashMap<>(result));
+                dashboardCachedAtMs = System.currentTimeMillis();
             }
         } catch (Exception e) {
             log.error(">>> [KIS VTS] Dashboard error: {}", e.getMessage());
@@ -366,12 +417,12 @@ public class KisVtsTradeService {
         body.put("ORD_UNPR", ordUnpr);
 
         HttpHeaders headers = createAuthHeaders(trId);
-        sleepQuietly(350);
 
         String url = baseUrl + "/uapi/domestic-stock/v1/trading/order-cash";
         try {
             String jsonBody = objectMapper.writeValueAsString(body);
-            ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(jsonBody, headers), String.class);
+            ResponseEntity<String> response = callVtsWithRetry(url, HttpMethod.POST, new HttpEntity<>(jsonBody, headers));
+            invalidateDashboardCache();
             JsonNode root = objectMapper.readTree(response.getBody());
             String rtCd = root.path("rt_cd").asText("");
             String msg = root.path("msg1").asText("").trim();
