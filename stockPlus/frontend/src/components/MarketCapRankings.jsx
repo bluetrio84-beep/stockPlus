@@ -611,8 +611,8 @@ const MarketCapRankings = () => {
                     </div>
                 )}
 
-                {/* 하단 페이징 컨트롤 바 (1~maxPages) */}
-                {maxPages > 1 && (
+                {/* 하단 페이징 컨트롤 바 (1~maxPages, 캘린더 탭에서는 숨김) */}
+                {rankingType !== 'calendar' && maxPages > 1 && (
                     <div className="mt-4 sm:mt-6 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 pb-12">
                         <span className="text-[11px] sm:text-xs font-bold text-slate-500 text-center sm:text-left">
                             {market} {typeTabs.find(t => t.id === rankingType)?.name} {startRank}위 ~ {endRank}위 표시 중 (페이지당 50개)
