@@ -23,9 +23,10 @@ const Dashboard_Mobile = ({
 
     return (
         <div className="lg:hidden flex-1 overflow-hidden relative h-full"> 
-            <div className={classNames("transition-transform duration-300 absolute inset-0 bottom-[56px] bg-[var(--theme-bg)] transition-colors duration-500 z-10 h-full", { "translate-x-0": !stockCodeFromUrl, "-translate-x-full": !!stockCodeFromUrl })}>
+            <div className={classNames("transition-transform duration-300 absolute inset-0 bg-[var(--theme-bg)] transition-colors duration-500 z-10 h-full flex flex-col", { "translate-x-0": !stockCodeFromUrl, "-translate-x-full": !!stockCodeFromUrl })}>
+                 <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
                  {/* 1. 관심종목요약 탭 (home) */}
-                 {activeTab === 'home' && <div className="h-full p-1.5 pb-15 flex flex-col relative">
+                 {activeTab === 'home' && <div className="flex-1 overflow-hidden p-1.5 flex flex-col relative">
                      <div className="flex-1 flex flex-col bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden shadow-xl mb-0 transition-colors duration-500">
                         <div className="flex border-b border-[var(--theme-border)] bg-[var(--theme-header)] transition-colors duration-500">
                             <button 
@@ -136,7 +137,7 @@ const Dashboard_Mobile = ({
                  </div>}
 
                  {/* 2. 종목검색 탭 (watchlist) */}
-                 {activeTab === 'watchlist' && <div className="h-full p-1.5 pb-15 flex flex-col relative">
+                 {activeTab === 'watchlist' && <div className="flex-1 overflow-hidden p-1.5 flex flex-col relative">
                      <div className="flex-1 flex flex-col bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden shadow-xl transition-colors duration-500">
                         <div className="p-3 bg-[var(--theme-header)] flex items-center justify-between border-b border-[var(--theme-border)] transition-colors duration-500">
                             <div className="flex items-center gap-2">
@@ -175,11 +176,11 @@ const Dashboard_Mobile = ({
                         </div>
                      </div>
                  </div>}
-                 {activeTab === 'news' && <div className="h-full p-1.5 pb-15 flex flex-col bg-[var(--theme-bg)] transition-colors duration-500"><NewsFeed news={news} /></div>}
+                 {activeTab === 'news' && <div className="flex-1 overflow-hidden p-1.5 flex flex-col bg-[var(--theme-bg)] transition-colors duration-500"><NewsFeed news={news} /></div>}
             </div>
 
             {/* Mobile Detail View */}
-            <div className={classNames("transition-transform duration-300 absolute inset-0 bottom-[56px] bg-[var(--theme-bg)] z-20 flex flex-col transition-colors duration-500", { "translate-x-0": !!stockCodeFromUrl, "translate-x-full": !stockCodeFromUrl })}>
+            <div className={classNames("transition-transform duration-300 absolute inset-0 bg-[var(--theme-bg)] z-20 flex flex-col transition-colors duration-500", { "translate-x-0": !!stockCodeFromUrl, "translate-x-full": !stockCodeFromUrl })}>
                  <div className="flex items-center justify-between px-3 h-12 shrink-0 bg-[var(--theme-header)] border-b border-[var(--theme-border)] transition-colors duration-500">
                      <button onClick={() => navigate('/trading')} className="p-1 text-slate-400"><ArrowLeft size={20} /></button>
                      <button onClick={() => setShowDetailPopup(true)} className="bg-amber-500/20 text-amber-600 text-[10px] font-black px-3 py-1.5 rounded-lg flex items-center gap-1 transition-all shadow-sm active:scale-95 border border-amber-500/30">종목상세정보<ChevronRight size={12} /></button>
@@ -218,7 +219,6 @@ const Dashboard_Mobile = ({
                     {searchResults.length > 0 && <div className="mt-2 max-h-60 overflow-y-auto bg-[var(--theme-header)] rounded-xl border border-[var(--theme-border)] shadow-2xl transition-colors duration-500">{searchResults.map(s => <div key={s.code} onClick={() => handleSearchResultClick(s)} className="p-4 border-b border-[var(--theme-border)] last:border-0 flex justify-between items-center active:bg-[var(--theme-bg)] transition-colors"><div><div className="font-black text-[var(--theme-text)] transition-colors">{s.name}</div><div className="text-xs text-slate-500 font-bold">{s.code}</div></div><Plus size={18} className="text-[var(--theme-point)]" /></div>)}</div>}
                 </div>
             )}
-            <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
         </div>
     );
 };

@@ -104,7 +104,7 @@ const LayoutMobile = ({ logic }) => {
         isAdmin()
             ? { name: '모의투자', path: '/paper-trading', icon: Bot }
             : { name: '관심요약', path: '/summary', icon: Sparkles },
-        { name: '메뉴', path: '__menu__', icon: Menu },
+        { name: '부동산', path: '/real-estate', icon: Building2 },
     ];
 
     return (
@@ -316,23 +316,16 @@ const LayoutMobile = ({ logic }) => {
             >
                 <div className="grid grid-cols-5 items-center">
                     {bottomTabs.map((tab) => {
-                        const isMenuBtn = tab.path === '__menu__';
-                        const isActive = isMenuBtn
-                            ? isMenuOpen
-                            : (tab.path === '/'
-                                ? location.pathname === '/'
-                                : location.pathname.startsWith(tab.path) || (tab.path === '/trading' && location.pathname.startsWith('/stock/')));
+                        const isActive = tab.path === '/'
+                            ? location.pathname === '/'
+                            : location.pathname.startsWith(tab.path) || (tab.path === '/trading' && location.pathname.startsWith('/stock/'));
                         return (
                             <button
                                 key={tab.name}
                                 type="button"
                                 onClick={() => {
-                                    if (isMenuBtn) {
-                                        setIsMenuOpen(prev => !prev);
-                                    } else {
-                                        setIsMenuOpen(false);
-                                        navigate(tab.path);
-                                    }
+                                    setIsMenuOpen(false);
+                                    navigate(tab.path);
                                 }}
                                 className={classNames(
                                     "flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-all active:scale-95",

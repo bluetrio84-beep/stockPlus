@@ -7,7 +7,8 @@
 - [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java): `getMarketCalendarAndDisclosures()` / `addCalEvent()`에서 한국 옵션만기일(매월 둘째 목요일)·미국 비농업 고용보고서(매월 첫째 금요일) 자동 계산 및 연말·2027년 1분기 거시·증시 일정 날짜순 정렬(`YYYY.MM.DD (요일)` + `D-Day` 배지).
 - [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): `AI 성과 리포트` 메뉴에 사용된 `Brain` 아이콘 import 누락 보완(모바일 빈 화면 렌더링 오류 수정).
 - [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java): 장 마감 후(17시 이후) 한투 모의투자 일마감으로 `VTTC8001R`이 `msg_cd=70070000`(내역 없음) 0건을 반환할 때 당일 DB(`ai_paper_trades`) 체결 기록으로 당일 KIS 주문·체결 내역을 자동 보완.
-- [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 모바일 전용 하단 고정 탭바(홈·트레이딩·증시동향·모의투자/관심요약·메뉴, `safe-area-inset-bottom` 대응) 및 당겨서 새로고침(Pull-to-Refresh, 차트 캔버스 예외 처리 포함) 추가.
+- [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 모바일 전용 하단 고정 탭바(홈·트레이딩·증시동향·모의투자/관심요약·부동산, `safe-area-inset-bottom` 대응) 및 당겨서 새로고침(Pull-to-Refresh, 차트 캔버스 예외 처리 포함) 추가.
+- [Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx), [MobileNav.jsx](file:///Projects/stockPlus/frontend/src/components/MobileNav.jsx): 트레이딩 내부 서브 탭(`대시보드·종목검색·뉴스`)을 상단으로 이동해 어느 화면에서나 하단 고정 탭바가 가려지지 않도록 통합.
 
 ### 2. 실시간 주요뉴스 키워드 정밀 매칭 & 균등 수집 ([NewsService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NewsService.java))
 - 기존 1시간 주기(`08~23시 매시 5분`) 및 Gemini 요약 상한(`MAX_AI_SUMMARIES = 3`) 유지.
