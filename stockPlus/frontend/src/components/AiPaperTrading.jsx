@@ -381,7 +381,7 @@ const AiPaperTrading = () => {
                                     {fmtWon(kisData?.summary?.cashBalance)}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
-                                    익일정산 {fmtWon(kisData?.summary?.orderableCash)}
+                                    D+2 가용현금 {fmtWon(kisData?.summary?.d2CashBalance ?? kisData?.summary?.orderableCash)}
                                 </div>
                             </div>
 
@@ -526,7 +526,7 @@ const AiPaperTrading = () => {
                                             <th className="text-right px-3 py-2.5 font-semibold">현재가</th>
                                             <th className="text-right px-3 py-2.5 font-semibold">평가금액</th>
                                             <th className="text-right px-4 py-2.5 font-semibold">평가손익(수익률)</th>
-                                            <th className="text-center px-3 py-2.5 font-semibold">전략(익절목표)</th>
+                                            <th className="text-center px-3 py-2.5 font-semibold">AI 자동 전략 (변경가능)</th>
                                             <th className="text-right px-4 py-2.5 font-semibold">주문</th>
                                         </tr>
                                     </thead>

@@ -29,11 +29,13 @@ public class KisVtsTradeService {
     private static final long MAX_TOTAL_EXPOSURE_WON = 20_000_000L; // 1억 중 최대 매수 한도 2,000만원
     private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
     private static final String KIS_LOG_USR_ID = "KIS_VTS";        // KIS 모의투자 AI 판단 일지 DB 식별자
+    private static final String KIS_STYLE_USR_ID = "KIS_STYLE";    // KIS 보유종목별 AI 전략 DB 영구 저장 키
 
     private final AiPaperTradingMapper paperMapper;
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
+    private volatile boolean stylesLoaded = false;
     private volatile String lastAutoAction = "";
     private final Object vtsThrottleLock = new Object();
     private long lastVtsCallAtMs = 0L;
@@ -85,9 +87,42 @@ public class KisVtsTradeService {
         String s = normalizeStyle(style);
         if (!code.isEmpty()) {
             stockStyles.put(code, s);
+            saveStyleToDb(code, s);
+            invalidateDashboardCache();
             log.info(">>> [KIS VTS] Stock {} style changed to: {}", code, s);
         }
         return getDashboard();
+    }
+
+    private void loadPersistedStylesIfNeeded() {
+        if (stylesLoaded) return;
+        synchronized (stockStyles) {
+            if (stylesLoaded) return;
+            try {
+                List<Map<String, Object>> saved = paperMapper.findHoldings(KIS_STYLE_USR_ID);
+                if (saved != null) {
+                    for (Map<String, Object> row : saved) {
+                        String c = String.valueOf(row.getOrDefault("stockCode", "")).trim();
+                        String st = String.valueOf(row.getOrDefault("stockName", "")).trim();
+                        if (!c.isEmpty() && !st.isEmpty()) {
+                            stockStyles.put(c, normalizeStyle(st));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn(">>> [KIS VTS] Load persisted styles warning: {}", e.getMessage());
+            } finally {
+                stylesLoaded = true;
+            }
+        }
+    }
+
+    private void saveStyleToDb(String code, String style) {
+        try {
+            paperMapper.upsertHolding(KIS_STYLE_USR_ID, code, normalizeStyle(style), 1, 0.0);
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] Save style warning ({}): {}", code, e.getMessage());
+        }
     }
 
     private String normalizeStyle(String style) {
@@ -99,7 +134,23 @@ public class KisVtsTradeService {
     }
 
     private String getStyleForStock(String stockCode) {
-        return stockStyles.getOrDefault(stockCode, "SWING");
+        loadPersistedStylesIfNeeded();
+        String existing = stockStyles.get(stockCode);
+        if (existing != null) return existing;
+
+        String autoAssigned = "SWING";
+        try {
+            List<Map<String, Object>> leaders = paperMapper.findTopAiLeadersForKis();
+            for (Map<String, Object> cand : leaders) {
+                if (stockCode.equals(String.valueOf(cand.get("stockCode")))) {
+                    autoAssigned = determineAiStyleForCandidate(cand);
+                    break;
+                }
+            }
+        } catch (Exception ignored) {}
+        stockStyles.put(stockCode, autoAssigned);
+        saveStyleToDb(stockCode, autoAssigned);
+        return autoAssigned;
     }
 
     private String determineAiStyleForCandidate(Map<String, Object> cand) {
@@ -285,6 +336,7 @@ public class KisVtsTradeService {
                 JsonNode s = output2.get(0);
                 summary.put("cashBalance", parseDouble(s.path("dnca_tot_amt").asText("0")));
                 summary.put("orderableCash", parseDouble(s.path("nxdy_excc_amt").asText("0")));
+                summary.put("d2CashBalance", parseDouble(s.path("prvs_rcdl_excc_amt").asText("0")));
                 summary.put("stockEvalTotal", parseDouble(s.path("scts_evlu_amt").asText("0")));
                 summary.put("totalAssets", parseDouble(s.path("tot_evlu_amt").asText("0")));
                 summary.put("purchaseTotal", parseDouble(s.path("pchs_amt_smtl_amt").asText("0")));
@@ -539,6 +591,7 @@ public class KisVtsTradeService {
             Map<String, Object> ordRes = placeOrder(code, "BUY", qty, 0L, "01");
             if (Boolean.TRUE.equals(ordRes.get("success"))) {
                 stockStyles.put(code, assignedStyle);
+                saveStyleToDb(code, assignedStyle);
                 long estAmt = Math.round(qty * refPrice);
                 remainingLimit = Math.max(0L, remainingLimit - estAmt);
                 cashBalance = Math.max(0L, cashBalance - estAmt);

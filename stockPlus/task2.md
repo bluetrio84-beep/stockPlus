@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.29) - KIS VTS `Hashkey` 폐지(`EGW00318`)·GW라우팅(`EGW00202`)·즉시 토글 UI 수정 🚑 ⚡
+## 🚀 최신 업데이트 현황 (v17.31) - KIS 보유종목별 AI 전략 DB 영구 저장 & D+2 가용현금 표시 💾 💰
+
+### 1. 보유종목별 AI 자동 전략 DB 영구화 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L85-L165))
+- 기존 메모리(`ConcurrentHashMap`)에만 보관되어 컨테이너 재시작 시 `SWING`으로 초기화되던 종목별 전략을 `ai_paper_holdings` (`usr_id = 'KIS_STYLE'`)에 영구 저장.
+- 수동 매수 종목이나 미지정 보유 종목도 `ai_next_leaders` 최신 AI 점수를 기반으로 `SCALP`/`SWING`/`MID`/`LONG`을 자동 판정해 배정·저장.
+- 한투 API `prvs_rcdl_excc_amt`(D+2 가수도정산금액 = 실제 매수 가능 현금)를 `d2CashBalance`로 내려 매수 당일에도 잔액 변동을 즉시 확인 가능.
+
+### 2. UI 가용현금 및 전략 헤더 명확화 ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L370-L568))
+- `예수금 (현금)` 카드 하단에 `D+2 가용현금` 표시, 보유 종목 테이블 전략 헤더를 `AI 자동 전략 (변경가능)`으로 개선.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.29) - KIS VTS `Hashkey` 폐지(`EGW00318`)·GW라우팅(`EGW00202`)·즉시 토글 UI 수정 🚑 ⚡
 
 ### 1. deprecated `hashkey` 발급 제거 & `EGW00202` 주문 직렬화/TR_ID 수정 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L188-L380))
 - KIS 모의투자 주문 시 `/uapi/hashkey` 호출로 발생하던 `EGW00318` 500 에러를 원천 제거.
