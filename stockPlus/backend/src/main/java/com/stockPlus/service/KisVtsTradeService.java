@@ -185,9 +185,9 @@ public class KisVtsTradeService {
         double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
         double pScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 50)));
         double sScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
-        if (score >= 66.0 && pScore >= 60.0 && sScore >= 50.0) return "LONG";
-        if (pScore >= 62.0 || score >= 65.0) return "MID";
-        if (score >= 62.0) return "SWING";
+        if (score >= 69.0 && pScore >= 63.0 && sScore >= 45.0) return "LONG";
+        if (score >= 67.5 && pScore >= 61.0 && sScore >= 35.0) return "MID";
+        if (score >= 65.0 && sScore >= 30.0) return "SWING";
         return "SCALP";
     }
 

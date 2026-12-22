@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.37) - 시초가(09:00~09:09) 회피 & 일일 손절 2회↑ 매수 중단 브레이크 🛡️ ⏰
+## 🚀 최신 업데이트 현황 (v17.38) - AI 전략 배정 기준 현실화(`LONG/MID/SWING/SCALP` 균형 분산) 🎯 ⚖️
+
+### 1. 실제 점수 분포 기반 전략 판별식 개편 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L145-L155))
+- 기존 `MID(≥65점)` 구간 과밀 현상을 해소하기 위해 실제 상위권 점수 분포(`67~70점`)에 맞춰 기준 재조정:
+  - `LONG(+66%)`: 종합 ≥ `69.0` & PatchTST ≥ `63.0` & 스마트머니 ≥ `45.0`
+  - `MID(+15%)`: 종합 ≥ `67.5` & PatchTST ≥ `61.0` & 스마트머니 ≥ `35.0`
+  - `SWING(+7%)`: 종합 ≥ `65.0` & 스마트머니 ≥ `30.0`
+  - `SCALP(+3.5%)`: 그 외(수급이 얇거나 단기 모멘텀 구간)
+- 기존 보유 종목 `251970(LONG)` · `140860(MID)` · `241710(SWING)` · `483650(SCALP)` DB 전략도 즉시 동기화.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.37) - 시초가(09:00~09:09) 회피 & 일일 손절 2회↑ 매수 중단 브레이크 🛡️ ⏰
 
 ### 1. 시초가 변동성 회피 & 일일 손절 상한 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L45-L600))
 - **시초가(`09:00~09:09`) 신규 매수 회피**: 개장 직후 10분간은 신규 매수를 보류하고 **`09:10` 이후**부터 신규 진입(기존 보유종목 손절·익절 감시는 09:00부터 정상 작동).
