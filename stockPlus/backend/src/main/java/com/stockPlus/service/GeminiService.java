@@ -291,11 +291,6 @@ public class GeminiService {
             );
         } else if ("SPECIAL_ANALYSIS".equalsIgnoreCase(requestType)) {
             return generateDynamicSpecialAnalysisFallback(prompt, today);
-        } else if ("MAGAZINE_ANALYSIS".equalsIgnoreCase(requestType)) {
-            return "[MARKET_BRIEF]글로벌 매크로 변동성 속에서 국내 증시는 외국인 및 기관의 수급 유입 업종을 중심으로 차별화된 반등 흐름을 전개하고 있습니다. S&P 500 및 나스닥의 기술주 흐름과 원/달러 환율 추이를 주시하며, 실적 턴어라운드와 저평가 매력을 갖춘 바닥 탈출 주도 섹터에 선별적으로 접근하는 전략이 유리합니다. " +
-                   "[STOCK_1]외국인과 기관의 강력한 동반 순매수가 포착되며 기술적 바닥권을 탈출하는 강력한 양봉 캔들을 형성하고 있습니다. " +
-                   "[STOCK_2]업종 내 밸류에이션 매력과 함께 프로그램 순매수가 꾸준히 유입되며 중기 이동평균선 안착을 시도하고 있습니다. " +
-                   "[STOCK_3]낙폭 과대 구간에서의 거래량 급증과 함께 스마트머니의 선제적 매집 시그널이 뚜렷하게 관측됩니다.";
         } else if ("AI_PAPER_TRADING".equalsIgnoreCase(requestType)) {
             return "{\"marketSummary\":\"Gemini 서버 일시 지연(503/Fallback)으로 이번 사이클은 안전하게 관망했습니다.\",\"decisions\":[]}";
         }

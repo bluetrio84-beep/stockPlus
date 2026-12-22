@@ -1,0 +1,259 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { Award, Bot, Brain, RefreshCw, TrendingUp, BarChart3, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { fetchAiPerformanceReport } from '../api/stockApi';
+import classNames from 'classnames';
+
+const fmtWon = (v) => `${Math.round(Number(v) || 0).toLocaleString()}원`;
+
+const AdminAiPerformanceReport = () => {
+    const [report, setReport] = useState(null);
+    const [loading, setLoading] = useState(true);
+
+    const loadReport = useCallback(async () => {
+        setLoading(true);
+        try {
+            const data = await fetchAiPerformanceReport();
+            if (data) setReport(data);
+        } catch (e) {
+            console.error('Failed to load AI performance report:', e);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadReport();
+    }, [loadReport]);
+
+    const ms = report?.modelSummary || {};
+    const kt = report?.kisTradeStats || {};
+    const trend = Array.isArray(report?.dailyModelTrend) ? report.dailyModelTrend : [];
+    const kisDaily = Array.isArray(report?.kisDailyList) ? report.kisDailyList : [];
+
+    const hitCount = Number(ms.hitCount || 0);
+    const missCount = Number(ms.missCount || 0);
+    const evaluatedCount = hitCount + missCount;
+    const hitRatePct = evaluatedCount > 0 ? ((hitCount / evaluatedCount) * 100).toFixed(1) : '-';
+
+    const winCount = Number(kt.winCount || 0);
+    const lossCount = Number(kt.lossCount || 0);
+    const settledCount = winCount + lossCount;
+    const kisWinRate = settledCount > 0 ? ((winCount / settledCount) * 100).toFixed(1) : '-';
+    const realizedPnl = Number(kt.totalRealizedPnl || 0);
+
+    const models = [
+        { name: 'PatchTST (시계열 트랜스포머)', score: Number(ms.avgPatchtst || 0), color: 'bg-indigo-500' },
+        { name: 'LSTM (순환 신경망)', score: Number(ms.avgLstm || 0), color: 'bg-cyan-500' },
+        { name: 'TCN (시간 합성곱)', score: Number(ms.avgTcn || 0), color: 'bg-emerald-500' },
+        { name: 'XGBoost (앙상블 트리)', score: Number(ms.avgXgb || 0), color: 'bg-amber-500' },
+        { name: '스마트머니 (기관·외인 수급)', score: Number(ms.avgSmartMoney || 0), color: 'bg-rose-500' },
+    ];
+
+    return (
+        <div className="h-full overflow-y-auto custom-scrollbar bg-[var(--theme-bg)] text-[var(--theme-text)] p-4 sm:p-6">
+            <div className="max-w-7xl mx-auto space-y-6">
+                {/* 헤더 */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg">
+                    <div>
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 mb-1.5">
+                            <Brain size={12} />
+                            AI MODEL & TRADING PERFORMANCE
+                        </div>
+                        <h1 className="text-xl sm:text-2xl font-black tracking-tight">AI 성과 리포트</h1>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                            딥러닝 4대 모델(LSTM·TCN·PatchTST·XGBoost) 적중률 및 KIS 모의투자 실전 성적표
+                        </p>
+                    </div>
+                    <button
+                        onClick={loadReport}
+                        disabled={loading}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] hover:border-indigo-500 text-xs font-bold transition-all self-start sm:self-auto"
+                    >
+                        <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+                        새로고침
+                    </button>
+                </div>
+
+                {/* 상단 KPI 4종 */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>업종 AI 7일 적중률</span>
+                            <TrendingUp size={14} className="text-emerald-400" />
+                        </div>
+                        <div className="text-2xl font-black tabular-nums text-emerald-400">
+                            {Number(report?.industryHitRate || 0).toFixed(1)}%
+                        </div>
+                        <div className="text-[11px] text-slate-500">BUY 시그널 업종 상승 비율</div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>주도주 3일 검증 적중률</span>
+                            <Award size={14} className="text-amber-400" />
+                        </div>
+                        <div className="text-2xl font-black tabular-nums">
+                            {hitRatePct === '-' ? '집계 중' : `${hitRatePct}%`}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                            HIT {hitCount} · MISS {missCount} · 대기 {Number(ms.pendingCount || 0)}
+                        </div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>KIS 모의투자 매매 승률</span>
+                            <Bot size={14} className="text-indigo-400" />
+                        </div>
+                        <div className="text-2xl font-black tabular-nums text-indigo-400">
+                            {kisWinRate === '-' ? '청산 대기' : `${kisWinRate}%`}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                            매수 {Number(kt.buyCount || 0)}회 · 익절 {winCount} · 손절 {lossCount}
+                        </div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
+                        <div className="text-xs text-slate-400 flex items-center justify-between">
+                            <span>KIS 누적 실현손익</span>
+                            <BarChart3 size={14} className="text-cyan-400" />
+                        </div>
+                        <div className={classNames(
+                            'text-2xl font-black tabular-nums',
+                            realizedPnl > 0 ? 'text-rose-400' : realizedPnl < 0 ? 'text-blue-400' : 'text-[var(--theme-text)]'
+                        )}>
+                            {realizedPnl > 0 ? '+' : ''}{fmtWon(realizedPnl)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                            3일 평균 수익률 {ms.avgReturn3d !== null && ms.avgReturn3d !== undefined ? `${Number(ms.avgReturn3d) >= 0 ? '+' : ''}${ms.avgReturn3d}%` : '집계 중'}
+                        </div>
+                    </div>
+                </div>
+
+                {/* 모델별 평균 점수 비교 + 일자별 추이 */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <div className="lg:col-span-5 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-5 space-y-4">
+                        <h2 className="text-sm font-black flex items-center gap-2">
+                            <Brain size={16} className="text-indigo-400" />
+                            최근 30일 모델별 평균 신뢰 점수
+                        </h2>
+                        <div className="space-y-3.5">
+                            {models.map((m) => (
+                                <div key={m.name} className="space-y-1.5">
+                                    <div className="flex justify-between text-xs font-bold">
+                                        <span>{m.name}</span>
+                                        <span className="tabular-nums text-[var(--theme-point)]">{m.score.toFixed(1)}점</span>
+                                    </div>
+                                    <div className="h-2.5 rounded-full bg-[var(--theme-bg)] overflow-hidden border border-[var(--theme-border)]/60">
+                                        <div
+                                            className={classNames('h-full rounded-full transition-all duration-500', m.color)}
+                                            style={{ width: `${Math.min(100, Math.max(4, m.score))}%` }}
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-7 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                        <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between">
+                            <h2 className="text-sm font-black flex items-center gap-2">
+                                <Clock size={15} className="text-cyan-400" />
+                                최근 14일 AI 모델 일자별 점수 추이
+                            </h2>
+                            <span className="text-[11px] text-slate-400">{trend.length}일</span>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-xs">
+                                <thead className="bg-[var(--theme-bg)]/50 text-slate-400 border-b border-[var(--theme-border)]">
+                                    <tr>
+                                        <th className="text-left px-4 py-2.5 font-semibold">일자</th>
+                                        <th className="text-right px-2.5 py-2.5 font-semibold">종목수</th>
+                                        <th className="text-right px-2.5 py-2.5 font-semibold">종합</th>
+                                        <th className="text-right px-2.5 py-2.5 font-semibold">PatchTST</th>
+                                        <th className="text-right px-2.5 py-2.5 font-semibold">LSTM</th>
+                                        <th className="text-right px-2.5 py-2.5 font-semibold">TCN</th>
+                                        <th className="text-right px-4 py-2.5 font-semibold">스마트머니</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--theme-border)] tabular-nums">
+                                    {trend.length === 0 ? (
+                                        <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">데이터가 없습니다.</td></tr>
+                                    ) : (
+                                        trend.map((t) => (
+                                            <tr key={t.dt} className="hover:bg-[var(--theme-bg)]/30">
+                                                <td className="px-4 py-2 font-mono font-bold">{t.dt}</td>
+                                                <td className="px-2.5 py-2 text-right text-slate-400">{t.cnt}</td>
+                                                <td className="px-2.5 py-2 text-right font-black text-[var(--theme-point)]">{t.avgTotal}</td>
+                                                <td className="px-2.5 py-2 text-right">{t.avgPatchtst}</td>
+                                                <td className="px-2.5 py-2 text-right">{t.avgLstm}</td>
+                                                <td className="px-2.5 py-2 text-right">{t.avgTcn}</td>
+                                                <td className="px-4 py-2 text-right">{t.avgSmartMoney}</td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                {/* KIS 모의투자 일별 성적표 */}
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between">
+                        <h2 className="text-sm font-black flex items-center gap-2">
+                            <Bot size={15} className="text-emerald-400" />
+                            KIS 모의투자 일별 성적표 요약 ({kisDaily.length}일)
+                        </h2>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                            <thead className="bg-[var(--theme-bg)]/50 text-slate-400 border-b border-[var(--theme-border)]">
+                                <tr>
+                                    <th className="text-left px-4 py-2.5 font-semibold">일자</th>
+                                    <th className="text-right px-3 py-2.5 font-semibold">총 평가자산</th>
+                                    <th className="text-right px-3 py-2.5 font-semibold">평가손익</th>
+                                    <th className="text-right px-3 py-2.5 font-semibold">일일 증감</th>
+                                    <th className="text-right px-4 py-2.5 font-semibold">누적 수익률</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--theme-border)] tabular-nums">
+                                {kisDaily.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                                            아직 누적된 KIS 일별 성적표가 없습니다. (장중 KIS 모의투자 조회 시 자동 기록)
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    kisDaily.map((d) => {
+                                        const ep = Number(d.evalPnl || 0);
+                                        const dp = Number(d.dailyPnl || 0);
+                                        const dr = Number(d.dailyReturnRate || 0);
+                                        const cr = Number(d.cumReturnRate || 0);
+                                        return (
+                                            <tr key={d.dt} className="hover:bg-[var(--theme-bg)]/30">
+                                                <td className="px-4 py-2.5 font-mono font-bold">{d.dt}</td>
+                                                <td className="px-3 py-2.5 text-right font-bold">{fmtWon(d.totalAssets)}</td>
+                                                <td className={classNames('px-3 py-2.5 text-right font-bold', ep > 0 ? 'text-rose-400' : ep < 0 ? 'text-blue-400' : 'text-slate-300')}>
+                                                    {ep > 0 ? '+' : ''}{fmtWon(ep)}
+                                                </td>
+                                                <td className={classNames('px-3 py-2.5 text-right font-bold', dp > 0 ? 'text-rose-400' : dp < 0 ? 'text-blue-400' : 'text-slate-300')}>
+                                                    {dp > 0 ? '+' : ''}{fmtWon(dp)} ({dr > 0 ? '+' : ''}{dr.toFixed(2)}%)
+                                                </td>
+                                                <td className={classNames('px-4 py-2.5 text-right font-bold', cr > 0 ? 'text-rose-400' : cr < 0 ? 'text-blue-400' : 'text-slate-300')}>
+                                                    {cr > 0 ? '+' : ''}{cr.toFixed(2)}%
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default AdminAiPerformanceReport;

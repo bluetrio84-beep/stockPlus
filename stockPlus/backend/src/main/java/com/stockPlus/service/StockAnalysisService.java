@@ -32,45 +32,6 @@ public class StockAnalysisService {
     private final NaverService naverService; // 뉴스 검색 서비스
     private final KisStockService kisStockService; // 주가 조회 서비스
 
-    // [v16.21] 데일리 매거진용 통합 브리핑 생성 (오늘의 증시 + 해외 시황 모드)
-    public String generateMagazineBriefing(List<java.util.Map<String, Object>> heatmap, List<java.util.Map<String, Object>> leaders, List<java.util.Map<String, Object>> indices) {
-        StringBuilder prompt = new StringBuilder();
-        prompt.append("당신은 'StockPlus Intelligence'의 수석 애널리스트입니다. **글로벌 거시경제와 오늘 국내 증시 개장 전략**을 중심으로 투자 보고서를 작성해주세요.\n\n");
-        
-        prompt.append("[데이터 1: 해외 지수 및 환율 현황]\n");
-        if (indices != null) {
-            indices.forEach(idx -> prompt.append("- ").append(idx.get("index_name")).append(": ").append(idx.get("index_value")).append(" (").append(idx.get("change_rate")).append("%)\n"));
-        }
-
-        prompt.append("\n[데이터 2: 국내 업종별 수급 동향]\n");
-        if (heatmap != null) {
-            heatmap.stream().limit(8).forEach(h -> prompt.append("- ").append(h.get("industry_name")).append(": ").append(h.get("change_rate")).append("%\n"));
-        }
-        
-        prompt.append("\n[데이터 3: 포착된 오늘의 주도주 후보]\n");
-        if (leaders != null) {
-            leaders.stream().limit(3).forEach(l -> {
-                prompt.append("- ").append(l.get("stock_name")).append(" (AI 점수: ").append(l.get("total_score")).append(", 분석근거: ").append(l.get("reason")).append(")\n");
-            });
-        }
-        
-        prompt.append("\n[작성 필수 지침]\n");
-        prompt.append("1. **글로벌 인사이트**: 먼저 S&P 500, 나스닥 등 해외 증시 마감 상황이 오늘 국내 증시에 미칠 영향을 분석하세요.\n");
-        prompt.append("2. **오늘의 시황 중심**: 전일의 나열이 아닌, '오늘 우리가 주목해야 할 섹터와 테마'를 명확히 제시하세요.\n");
-        prompt.append("3. **구조적 브리핑 (규격 엄수)**: \n");
-        prompt.append("   - 'MARKET_BRIEF': 해외 증시 요약과 오늘 국내 증시 개장 전략 (250자 내외)\n");
-        prompt.append("   - 'STOCK_1, 2, 3': 글로벌 시황과 맞물려 이 종목들이 왜 오늘 강력한 주도주가 될 수 있는지 코멘트 (각 120자 내외)\n");
-        prompt.append("   - **주의**: 대괄호 형식 [MARKET_BRIEF], [STOCK_1] 등을 반드시 지키세요.\n");
-        prompt.append("형식: [MARKET_BRIEF]... [STOCK_1]... [STOCK_2]... [STOCK_3]...");
-        
-        try {
-            // [v16.25] 매거진 분석 사용량 추적 포함 호출
-            return geminiService.getCompletion(prompt.toString(), "MAGAZINE_ANALYSIS", "ADMIN");
-        } catch (Exception e) {
-            return "[MARKET_BRIEF]글로벌 증시 데이터를 분석 중입니다. 잠시 후 시황 브리핑이 업데이트됩니다. [STOCK_1]수급 유입 대기 중입니다. [STOCK_2]기술적 반등 구간입니다. [STOCK_3]추세 전환 초기 국면입니다.";
-        }
-    }
-
     // [v36.50] 현재 로그인한 사용자 ID 조회 (하드코딩 제거 및 보안 강화)
     private String getCurrentUsrId() {
         String principal = SecurityContextHolder.getContext().getAuthentication().getName();

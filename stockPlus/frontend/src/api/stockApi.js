@@ -182,6 +182,14 @@ export async function fetchKisDailyHistory(startDate, endDate) {
     return await safeFetch(`api/paper-trading/kis/daily-history?${params.toString()}`);
 }
 
+export async function fetchAiPerformanceReport() {
+    return await safeFetch('api/admin/ai-performance-report');
+}
+
+export async function fetchMarketCalendarDisclosures() {
+    return await safeFetch('api/dashboard/market-calendar-disclosures');
+}
+
 // 종합 시장 인사이트(AI 요약) 수동 갱신 (Gemini 3.5 Flash 호출)
 export async function refreshMarketInsight() {
     try {

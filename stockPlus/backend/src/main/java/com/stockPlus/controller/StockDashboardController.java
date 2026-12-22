@@ -268,6 +268,14 @@ public class StockDashboardController {
     }
 
     /**
+     * 증시 동향용 주요 거시 캘린더 & 핵심 공시 레이더를 조회합니다.
+     */
+    @GetMapping("/market-calendar-disclosures")
+    public Map<String, Object> getMarketCalendarAndDisclosures() {
+        return dashboardService.getMarketCalendarAndDisclosures();
+    }
+
+    /**
      * AI 시장 분석 리포트를 즉시 수동 갱신합니다. (Gemini 3.5 Flash 호출)
      */
     @PostMapping("/market-insight/refresh")

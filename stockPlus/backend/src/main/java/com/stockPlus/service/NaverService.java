@@ -41,6 +41,8 @@ public class NaverService {
     private volatile long mainNewsCachedAtMs = 0L;
     private volatile List<Map<String, Object>> cachedRealEstateNews = Collections.emptyList();
     private volatile long realEstateNewsCachedAtMs = 0L;
+    private volatile List<Map<String, Object>> cachedDisclosures = Collections.emptyList();
+    private volatile long disclosuresCachedAtMs = 0L;
     private static final long MAIN_NEWS_CACHE_TTL_MS = 5 * 60 * 1000L;
 
     // 네이버 뉴스 pubDate 포맷 예시: "Tue, 04 Feb 2026 14:30:00 +0900" (RFC 1123)
@@ -251,6 +253,90 @@ public class NaverService {
             log.warn("Failed to fetch Naver real estate news: {}", e.getMessage());
         }
         return cachedRealEstateNews;
+    }
+
+    /**
+     * 네이버 뉴스 검색 API로 핵심 공시성 뉴스(유상증자·전환사채·공급계약·잠정실적)를 조회합니다. (Gemini 미사용, 10분 캐시)
+     */
+    public List<Map<String, Object>> fetchCoreDisclosures(int limit) {
+        long now = System.currentTimeMillis();
+        if (!cachedDisclosures.isEmpty() && (now - disclosuresCachedAtMs) < (MAIN_NEWS_CACHE_TTL_MS * 2)) {
+            return cachedDisclosures;
+        }
+        int safeSize = Math.max(1, Math.min(20, limit));
+        List<Map<String, Object>> list = new ArrayList<>();
+        java.util.Set<String> seenLinks = new java.util.HashSet<>();
+        String[][] queries = {
+                {"공시 유상증자", "유증"},
+                {"공시 전환사채", "CB"},
+                {"단일판매 공급계약 체결", "수주"},
+                {"잠정실적 영업이익", "실적"}
+        };
+        try {
+            WebClient webClient = webClientBuilder.build();
+            DateTimeFormatter outFmt = DateTimeFormatter.ofPattern("MM.dd HH:mm");
+            for (String[] qPair : queries) {
+                String query = qPair[0];
+                String defaultTag = qPair[1];
+                try {
+                    String response = webClient.get()
+                            .uri(uriBuilder -> uriBuilder
+                                    .scheme("https")
+                                    .host("openapi.naver.com")
+                                    .path("/v1/search/news.json")
+                                    .queryParam("query", query)
+                                    .queryParam("display", 4)
+                                    .queryParam("sort", "date")
+                                    .build())
+                            .header("X-Naver-Client-Id", clientId)
+                            .header("X-Naver-Client-Secret", clientSecret)
+                            .retrieve()
+                            .bodyToMono(String.class)
+                            .block();
+
+                    JsonNode root = objectMapper.readTree(response);
+                    JsonNode items = root.path("items");
+                    if (items != null && items.isArray()) {
+                        for (JsonNode item : items) {
+                            String title = cleanText(item.path("title").asText(""));
+                            String link = item.path("link").asText("");
+                            if (title.isEmpty() || link.isEmpty() || !seenLinks.add(link)) continue;
+
+                            String summary = cleanText(item.path("description").asText(""));
+                            String pubDateStr = item.path("pubDate").asText("");
+                            String publishedAt = "";
+                            String sortKey = "";
+                            try {
+                                LocalDateTime ldt = ZonedDateTime.parse(pubDateStr, PUB_DATE_FORMATTER).toLocalDateTime();
+                                publishedAt = ldt.format(outFmt);
+                                sortKey = ldt.toString();
+                            } catch (Exception ignored) {}
+
+                            Map<String, Object> row = new LinkedHashMap<>();
+                            row.put("tag", defaultTag);
+                            row.put("title", title);
+                            row.put("summary", summary);
+                            row.put("publishedAt", publishedAt);
+                            row.put("sortKey", sortKey);
+                            row.put("link", link);
+                            list.add(row);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            list.sort((a, b) -> String.valueOf(b.getOrDefault("sortKey", "")).compareTo(String.valueOf(a.getOrDefault("sortKey", ""))));
+            if (list.size() > safeSize) {
+                list = new ArrayList<>(list.subList(0, safeSize));
+            }
+            if (!list.isEmpty()) {
+                cachedDisclosures = Collections.unmodifiableList(list);
+                disclosuresCachedAtMs = now;
+                return cachedDisclosures;
+            }
+        } catch (Exception e) {
+            log.warn("Failed to fetch core disclosures: {}", e.getMessage());
+        }
+        return cachedDisclosures;
     }
 
     /**

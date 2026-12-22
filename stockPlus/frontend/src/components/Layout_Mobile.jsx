@@ -23,7 +23,7 @@ const LayoutMobile = ({ logic }) => {
 
     if (isAdmin()) {
         navItems.push({ name: 'ADMIN 대시보드', path: '/admin/intel', icon: LayoutDashboard });
-        navItems.push({ name: 'DAILY 매거진', path: '/admin/magazine', icon: Newspaper });
+        navItems.push({ name: 'AI 성과 리포트', path: '/admin/ai-report', icon: Brain });
         navItems.push({ name: 'NEXT LEADERS', path: '/admin/next-leaders', icon: Award });
         navItems.push({ name: 'MARKET BUBBLE CHART', path: '/admin/chart', icon: BarChart2 });
         navItems.push({ name: 'SMART MONEY', path: '/admin/smart-money', icon: Sparkles });

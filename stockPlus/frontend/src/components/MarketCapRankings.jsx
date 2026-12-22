@@ -1,16 +1,17 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { fetchMarketCapRankings, fetchStockPrice, toggleFavorite } from '../api/stockApi';
-import { Search, ChevronLeft, ChevronRight, RefreshCw, Star, TrendingUp, TrendingDown, Minus, ArrowUpRight, ArrowDownRight, Flame, Sparkles, CheckSquare, Square } from 'lucide-react';
+import { fetchMarketCapRankings, fetchStockPrice, toggleFavorite, fetchMarketCalendarDisclosures } from '../api/stockApi';
+import { Search, ChevronLeft, ChevronRight, RefreshCw, Star, TrendingUp, TrendingDown, Minus, ArrowUpRight, ArrowDownRight, Flame, Sparkles, CheckSquare, Square, Calendar, FileText, ExternalLink } from 'lucide-react';
 import classNames from 'classnames';
 import { getStockStatusBadge } from '../utils/stockUtils';
 
 const MarketCapRankings = () => {
     const navigate = useNavigate();
     const [market, setMarket] = useState('KOSPI'); // ALL | KOSPI | KOSDAQ
-    const [rankingType, setRankingType] = useState('marketValue'); // marketValue | up | down | high52week | low52week
+    const [rankingType, setRankingType] = useState('calendar'); // calendar | marketValue | up | down | high52week | low52week
     const [excludeEtf, setExcludeEtf] = useState(true); // ETF/ETN 제외 여부 (기본값: true)
     const [currentPage, setCurrentPage] = useState(1);
+    const [disclosurePage, setDisclosurePage] = useState(1);
     const pageSize = 50;
     const [stocks, setStocks] = useState([]);
     const [totalCount, setTotalCount] = useState(0);
@@ -18,6 +19,27 @@ const MarketCapRankings = () => {
     const [searchKeyword, setSearchKeyword] = useState('');
     const [favorites, setFavorites] = useState(new Set());
     const [stockBadges, setStockBadges] = useState({});
+    const [calendarData, setCalendarData] = useState({ calendar: [], disclosures: [] });
+    const [calendarLoading, setCalendarLoading] = useState(false);
+
+    const loadCalendarDisclosures = useCallback(async () => {
+        setCalendarLoading(true);
+        try {
+            const res = await fetchMarketCalendarDisclosures();
+            if (res) {
+                setCalendarData(res);
+                setDisclosurePage(1);
+            }
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setCalendarLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadCalendarDisclosures();
+    }, [loadCalendarDisclosures]);
 
     const maxPages = useMemo(() => {
         const pagesByCount = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -134,6 +156,7 @@ const MarketCapRankings = () => {
     const endRank = Math.min(currentPage * pageSize, totalCount || (startRank + stocks.length - 1));
 
     const typeTabs = [
+        { id: 'calendar', name: '증시 캘린더·공시', icon: Calendar, color: 'text-emerald-500' },
         { id: 'marketValue', name: '시가총액', icon: Sparkles, color: 'text-amber-500' },
         { id: 'up', name: '상승', icon: TrendingUp, color: 'text-red-500' },
         { id: 'down', name: '하락', icon: TrendingDown, color: 'text-blue-500' },
@@ -162,6 +185,8 @@ const MarketCapRankings = () => {
 
                     {/* 시장 선택 탭 & 새로고침 */}
                     <div className="flex items-center gap-2">
+                        {rankingType !== 'calendar' && (
+                        <>
                         <div className="flex bg-[var(--theme-bg)] p-1 rounded-xl border border-[var(--theme-border)]">
                             <button
                                 onClick={() => handleMarketChange('ALL')}
@@ -216,14 +241,16 @@ const MarketCapRankings = () => {
                             )}
                             <span>ETF/ETN 제외</span>
                         </button>
+                        </>
+                        )}
 
                         <button 
-                            onClick={() => loadRankings(market, rankingType, currentPage, excludeEtf)}
-                            disabled={isLoading}
+                            onClick={() => rankingType === 'calendar' ? loadCalendarDisclosures() : loadRankings(market, rankingType, currentPage, excludeEtf)}
+                            disabled={rankingType === 'calendar' ? calendarLoading : isLoading}
                             className="p-2 rounded-xl bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:bg-slate-700/20 text-slate-400 hover:text-[var(--theme-text)] transition-all active:scale-95 shrink-0"
                             title="새로고침"
                         >
-                            <RefreshCw size={18} className={classNames({ "animate-spin": isLoading })} />
+                            <RefreshCw size={18} className={classNames({ "animate-spin": rankingType === 'calendar' ? calendarLoading : isLoading })} />
                         </button>
                     </div>
                 </div>
@@ -236,7 +263,14 @@ const MarketCapRankings = () => {
                         return (
                             <button
                                 key={tab.id}
-                                onClick={() => handleTypeChange(tab.id)}
+                                onClick={() => {
+                                    if (tab.id === 'calendar') {
+                                        setRankingType('calendar');
+                                        loadCalendarDisclosures();
+                                    } else {
+                                        handleTypeChange(tab.id);
+                                    }
+                                }}
                                 className={classNames(
                                     "flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all shrink-0 border",
                                     isSelected
@@ -251,7 +285,8 @@ const MarketCapRankings = () => {
                     })}
                 </div>
 
-                {/* 검색창 & 순위 인덱스 */}
+                {/* 검색창 & 순위 인덱스 (캘린더 탭에서는 숨김) */}
+                {rankingType !== 'calendar' && (
                 <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="relative w-full sm:w-72">
                         <input
@@ -293,11 +328,137 @@ const MarketCapRankings = () => {
                         )}
                     </div>
                 </div>
+                )}
             </div>
 
             {/* 메인 리스트 영역 */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-1.5 sm:p-6">
-                {isLoading ? (
+                {rankingType === 'calendar' ? (
+                    <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
+                        {/* 좌측: 주요 증시 캘린더 */}
+                        <div className="lg:col-span-5 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 space-y-4 shadow-md">
+                            <div className="flex items-center justify-between">
+                                <h2 className="text-sm font-black flex items-center gap-2">
+                                    <Calendar size={16} className="text-amber-400" />
+                                    핵심 거시·증시 정례 캘린더
+                                </h2>
+                                <span className="text-[11px] text-slate-400 font-bold">주요 변동성 일정</span>
+                            </div>
+                            <div className="space-y-2.5">
+                                {(calendarData?.calendar || []).map((ev, idx) => (
+                                    <div key={idx} className="p-3 rounded-xl bg-[var(--theme-bg)]/60 border border-[var(--theme-border)]/70 flex items-start justify-between gap-3">
+                                        <div className="space-y-1">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className={classNames(
+                                                    'px-2 py-0.5 rounded text-[10px] font-black border',
+                                                    ev.impact === 'HIGH'
+                                                        ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                                                        : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+                                                )}>
+                                                    {ev.category}
+                                                </span>
+                                                <span className="text-[11px] font-bold text-amber-400">{ev.date}</span>
+                                            </div>
+                                            <div className="text-xs font-bold text-[var(--theme-text)] leading-snug">{ev.title}</div>
+                                        </div>
+                                        {ev.impact === 'HIGH' && (
+                                            <span className="text-[10px] font-black text-rose-400 shrink-0">핵심</span>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* 우측: 실시간 핵심 공시 레이더 */}
+                        <div className="lg:col-span-7 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 space-y-4 shadow-md">
+                            <div className="flex items-center justify-between">
+                                <h2 className="text-sm font-black flex items-center gap-2">
+                                    <FileText size={16} className="text-emerald-400" />
+                                    핵심 공시 레이더 (유증·CB·수주·실적)
+                                </h2>
+                                <button
+                                    type="button"
+                                    onClick={loadCalendarDisclosures}
+                                    disabled={calendarLoading}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px] font-bold"
+                                >
+                                    <RefreshCw size={11} className={calendarLoading ? 'animate-spin' : ''} />
+                                    새로고침
+                                </button>
+                            </div>
+                            <div className="space-y-2.5">
+                                {calendarLoading && (calendarData?.disclosures || []).length === 0 ? (
+                                    <div className="py-12 text-center text-xs text-slate-400">핵심 공시를 불러오는 중...</div>
+                                ) : (calendarData?.disclosures || []).length === 0 ? (
+                                    <div className="py-12 text-center text-xs text-slate-400">조회된 최신 공시 뉴스가 없습니다.</div>
+                                ) : (
+                                    (calendarData?.disclosures || []).slice((disclosurePage - 1) * 6, disclosurePage * 6).map((d, idx) => (
+                                        <a
+                                            key={d.link || idx}
+                                            href={d.link}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="group block p-3.5 rounded-xl bg-[var(--theme-bg)]/50 hover:bg-[var(--theme-bg)] border border-[var(--theme-border)]/70 hover:border-emerald-500/40 transition-all space-y-1.5"
+                                        >
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className={classNames(
+                                                        'px-2 py-0.5 rounded text-[10px] font-black border shrink-0',
+                                                        d.tag === '유증' || d.tag === 'CB'
+                                                            ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                                                            : d.tag === '수주'
+                                                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                                            : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+                                                    )}>
+                                                        {d.tag}
+                                                    </span>
+                                                    <h3 className="text-xs font-bold text-[var(--theme-text)] group-hover:text-emerald-400 transition-colors line-clamp-1">
+                                                        {d.title}
+                                                    </h3>
+                                                </div>
+                                                <span className="text-[10px] text-slate-500 shrink-0 flex items-center gap-1">
+                                                    {d.publishedAt}
+                                                    <ExternalLink size={10} />
+                                                </span>
+                                            </div>
+                                            {d.summary && (
+                                                <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">{d.summary}</p>
+                                            )}
+                                        </a>
+                                    ))
+                                )}
+                            </div>
+                            {(calendarData?.disclosures || []).length > 6 && (
+                                <div className="pt-2 border-t border-[var(--theme-border)]/60 flex items-center justify-between text-xs">
+                                    <span className="text-[11px] text-slate-400">
+                                        총 {(calendarData?.disclosures || []).length}건 중 {((disclosurePage - 1) * 6) + 1}~{Math.min(disclosurePage * 6, (calendarData?.disclosures || []).length)}건
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            disabled={disclosurePage <= 1}
+                                            onClick={() => setDisclosurePage(p => Math.max(1, p - 1))}
+                                            className="px-2.5 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px] font-bold disabled:opacity-35"
+                                        >
+                                            이전
+                                        </button>
+                                        <span className="px-2 text-[11px] font-mono font-bold">
+                                            {disclosurePage} / {Math.ceil((calendarData?.disclosures || []).length / 6)}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            disabled={disclosurePage >= Math.ceil((calendarData?.disclosures || []).length / 6)}
+                                            onClick={() => setDisclosurePage(p => Math.min(Math.ceil((calendarData?.disclosures || []).length / 6), p + 1))}
+                                            className="px-2.5 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px] font-bold disabled:opacity-35"
+                                        >
+                                            다음
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                ) : isLoading ? (
                     <div className="h-64 flex flex-col items-center justify-center gap-3 text-slate-500">
                         <RefreshCw size={28} className="animate-spin text-indigo-500" />
                         <span className="text-xs font-black">증시 동향 순위를 불러오는 중...</span>

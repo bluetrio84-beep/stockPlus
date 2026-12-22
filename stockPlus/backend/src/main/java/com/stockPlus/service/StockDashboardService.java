@@ -320,6 +320,25 @@ public class StockDashboardService {
     }
 
     /**
+     * 증시 동향용 주요 거시 캘린더 & 핵심 공시 레이더 데이터를 반환합니다.
+     */
+    public Map<String, Object> getMarketCalendarAndDisclosures() {
+        Map<String, Object> res = new LinkedHashMap<>();
+        List<Map<String, String>> events = new ArrayList<>();
+        // 주요 거시경제·증시 정례 일정 (FOMC / 금통위 / CPI / 선물옵션 만기일 등)
+        events.add(Map.of("date", "매월 둘째 목", "category", "수급", "title", "한국 옵션 만기일 (3·6·9·12월은 네 마녀의 날)", "impact", "HIGH"));
+        events.add(Map.of("date", "매월 중순", "category", "미국", "title", "미국 소비자물가지수(CPI) 발표 (21:30 KST)", "impact", "HIGH"));
+        events.add(Map.of("date", "연 8회", "category", "미국", "title", "미국 연준 FOMC 금리 결정 (03:00~04:00 KST)", "impact", "HIGH"));
+        events.add(Map.of("date", "연 8회", "category", "한국", "title", "한국은행 금융통화위원회 기준금리 결정 (10:00 KST)", "impact", "MEDIUM"));
+        events.add(Map.of("date", "매월 첫째 금", "category", "미국", "title", "미국 비농업 고용보고서 & 실업률 (21:30 KST)", "impact", "HIGH"));
+        events.add(Map.of("date", "12월 말", "category", "한국", "title", "연말 배당락일 & 대주주 양도세·폐장일", "impact", "MEDIUM"));
+
+        res.put("calendar", events);
+        res.put("disclosures", naverService.fetchCoreDisclosures(12));
+        return res;
+    }
+
+    /**
      * 최신 맞춤형 특별 리포트를 조회합니다.
      * @return 리포트 내용
      */

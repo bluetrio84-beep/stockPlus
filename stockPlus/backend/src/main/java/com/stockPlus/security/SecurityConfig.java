@@ -58,8 +58,7 @@ public class SecurityConfig {
                     "/api/admin/portfolio/**", // [v36.53] 포트폴리오 분석 전격 개방
                     "/api/admin/intelligence/sync-financials/**", 
                     "/api/admin/trigger-review", 
-                    "/api/admin/dump-investor", 
-                    "/api/admin/magazine/data"
+                    "/api/admin/dump-investor"
                 ).permitAll()
 
                 // [v36.52] 관리자 전용 API (접두어 포함 대응)

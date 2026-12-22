@@ -8,6 +8,7 @@ import com.stockPlus.domain.User;
 import com.stockPlus.domain.StockMaster;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import reactor.core.publisher.Flux;
@@ -29,6 +30,87 @@ public class AdminController {
     private final com.stockPlus.service.StockAnalysisService stockAnalysisService;
     private final com.stockPlus.service.KisStockService kisStockService; // [추가] 실적 수집용 서비스
     private final com.stockPlus.service.SystemMonitoringService systemMonitoringService; // [신규] 시스템 관제 서비스
+    private final JdbcTemplate jdbcTemplate;
+
+    @GetMapping("/ai-performance-report")
+    public Map<String, Object> getAiPerformanceReport(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        Map<String, Object> res = new LinkedHashMap<>();
+
+        // 1. 업종 AI 적중률
+        Double industryHitRate = adminMapper.getAiHitRate();
+        res.put("industryHitRate", industryHitRate != null ? industryHitRate : 0.0);
+
+        // 2. Next Leaders 모델별 요약 및 검증 결과 (hit_result 기준)
+        try {
+            Map<String, Object> nlSummary = jdbcTemplate.queryForMap(
+                "SELECT COUNT(*) AS totalCount, " +
+                "SUM(CASE WHEN hit_result = 'HIT' THEN 1 ELSE 0 END) AS hitCount, " +
+                "SUM(CASE WHEN hit_result = 'MISS' THEN 1 ELSE 0 END) AS missCount, " +
+                "SUM(CASE WHEN hit_result = 'PENDING' OR hit_result IS NULL THEN 1 ELSE 0 END) AS pendingCount, " +
+                "ROUND(AVG(lstm_score), 1) AS avgLstm, " +
+                "ROUND(AVG(tcn_score), 1) AS avgTcn, " +
+                "ROUND(AVG(patchtst_score), 1) AS avgPatchtst, " +
+                "ROUND(AVG(xgb_score), 1) AS avgXgb, " +
+                "ROUND(AVG(smart_money_score), 1) AS avgSmartMoney, " +
+                "ROUND(AVG(CASE WHEN price_at_recom > 0 AND price_after_3d > 0 THEN ((price_after_3d - price_at_recom) / price_at_recom) * 100 END), 2) AS avgReturn3d " +
+                "FROM ai_next_leaders WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)"
+            );
+            res.put("modelSummary", nlSummary);
+        } catch (Exception e) {
+            res.put("modelSummary", Collections.emptyMap());
+        }
+
+        // 3. 일자별 모델 평균 점수 추이 (최근 14일)
+        try {
+            List<Map<String, Object>> dailyTrend = jdbcTemplate.queryForList(
+                "SELECT DATE_FORMAT(captured_at, '%m.%d') AS dt, " +
+                "COUNT(*) AS cnt, " +
+                "ROUND(AVG(total_score), 1) AS avgTotal, " +
+                "ROUND(AVG(lstm_score), 1) AS avgLstm, " +
+                "ROUND(AVG(tcn_score), 1) AS avgTcn, " +
+                "ROUND(AVG(patchtst_score), 1) AS avgPatchtst, " +
+                "ROUND(AVG(xgb_score), 1) AS avgXgb, " +
+                "ROUND(AVG(smart_money_score), 1) AS avgSmartMoney " +
+                "FROM ai_next_leaders " +
+                "WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) " +
+                "GROUP BY DATE(captured_at), DATE_FORMAT(captured_at, '%m.%d') ORDER BY DATE(captured_at) ASC"
+            );
+            res.put("dailyModelTrend", dailyTrend);
+        } catch (Exception e) {
+            res.put("dailyModelTrend", Collections.emptyList());
+        }
+
+        // 4. KIS 모의투자 성과 통계 (ai_paper_trades usr_id='KIS_VTS')
+        try {
+            Map<String, Object> kisSummary = jdbcTemplate.queryForMap(
+                "SELECT " +
+                "SUM(CASE WHEN side = 'BUY' THEN 1 ELSE 0 END) AS buyCount, " +
+                "SUM(CASE WHEN side = 'SELL' THEN 1 ELSE 0 END) AS sellCount, " +
+                "SUM(CASE WHEN side = 'SELL' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS winCount, " +
+                "SUM(CASE WHEN side = 'SELL' AND realized_pnl < 0 THEN 1 ELSE 0 END) AS lossCount, " +
+                "COALESCE(SUM(CASE WHEN side = 'SELL' THEN realized_pnl ELSE 0 END), 0) AS totalRealizedPnl " +
+                "FROM ai_paper_trades WHERE usr_id = 'KIS_VTS'"
+            );
+            res.put("kisTradeStats", kisSummary);
+        } catch (Exception e) {
+            res.put("kisTradeStats", Collections.emptyMap());
+        }
+
+        // 5. KIS 일별 수익률 추이 (최근 30일)
+        try {
+            List<Map<String, Object>> kisDaily = jdbcTemplate.queryForList(
+                "SELECT DATE_FORMAT(trade_date, '%m.%d') AS dt, total_assets AS totalAssets, " +
+                "eval_pnl AS evalPnl, daily_pnl AS dailyPnl, daily_return_rate AS dailyReturnRate, cum_return_rate AS cumReturnRate " +
+                "FROM kis_daily_performance ORDER BY trade_date DESC LIMIT 30"
+            );
+            res.put("kisDailyList", kisDaily);
+        } catch (Exception e) {
+            res.put("kisDailyList", Collections.emptyList());
+        }
+
+        return res;
+    }
 
     // --- 0. 상장종목 관리 (CRUD) ---
     @GetMapping("/stocks")
@@ -174,25 +256,6 @@ public class AdminController {
         return response;
     }
 
-    // [v15.1] 매거진 전용 지수 동기화 트리거 (실시간 웹 수집 실행)
-    @PostMapping("/magazine/trigger-index-sync")
-    public Map<String, String> triggerIndexSync(org.springframework.security.core.Authentication authentication) {
-        validateAdmin(authentication);
-        Map<String, String> response = new HashMap<>();
-        try {
-            // Docker 컨테이너(collector) 내부의 스크립트 실행 명령
-            String[] cmd = { "docker", "exec", "projects-collector-1", "python3", "/app/fetch_indices_once.py" };
-            Process process = Runtime.getRuntime().exec(cmd);
-            process.waitFor(); // 실행 완료 대기 (약 3-5초 소요)
-            response.put("status", "SUCCESS");
-            response.put("message", "Global indices synchronized successfully.");
-        } catch (Exception e) {
-            response.put("status", "ERROR");
-            response.put("message", e.getMessage());
-        }
-        return response;
-    }
-
     @GetMapping("/intelligence/industry")
     public Map<String, String> getLeadStocks(@RequestParam String industryName, org.springframework.security.core.Authentication authentication) {
         validateAdmin(authentication);
@@ -307,45 +370,6 @@ public class AdminController {
         if (!isAdmin) {
             throw new RuntimeException("Forbidden: Only ADMIN can access intelligence data.");
         }
-    }
-
-    @GetMapping("/magazine/data")
-    public Map<String, Object> getMagazineData(org.springframework.security.core.Authentication authentication) {
-        // [v36.74] 유연한 보안 체계: 파이썬 수집기 및 헤더 유실 대응 (인증 정보가 있을 때만 관리자 체크)
-        if (authentication != null && authentication.isAuthenticated()) {
-            boolean isAdmin = authentication.getAuthorities().stream()
-                    .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-            if (!isAdmin) {
-                throw new RuntimeException("Forbidden: Only ADMIN can access magazine data.");
-            }
-        }
-
-        Map<String, Object> response = new HashMap<>();
-        String today = java.time.LocalDate.now().toString();
-        
-        // 1. 히트맵 및 랭킹, 지수 조회
-        List<Map<String, Object>> heatmap = adminMapper.getIndustryHeatmap();
-        List<Map<String, Object>> leaders = adminMapper.getNextLeadersByDate(today).stream().limit(10).toList();
-        List<Map<String, Object>> indices = adminMapper.getLatestIndices();
-        
-        // 2. DB에서 오늘의 브리핑 조회 (캐싱 로직 v18.0)
-        String briefing = adminMapper.getDailyReport(today);
-        
-        // [v16.21 Patch] 사용자 요청 시 실시간 재분석 수행 (프롬프트 변경 반영)
-        if (briefing == null || briefing.trim().isEmpty()) {
-            // DB에 없거나 비어있으면 새 프롬프트(해외 지수 포함)로 Gemini 호출
-            briefing = stockAnalysisService.generateMagazineBriefing(heatmap, leaders, indices);
-            try {
-                adminMapper.insertDailyReport(today, briefing);
-            } catch (Exception e) {}
-        }
-        
-        response.put("date", today);
-        response.put("heatmap", heatmap);
-        response.put("leaders", leaders);
-        response.put("indices", indices);
-        response.put("briefing", briefing);
-        return response;
     }
 
     // --- 3. 공휴일 관리 API (v17.8 유지) ---

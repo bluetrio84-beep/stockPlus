@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.39) - KIS 모의투자 일별 평가손익·등락률 리포트 & 날짜 조회 구축 📅 📊
+## 🚀 최신 업데이트 현황 (v17.41) - `DAILY 매거진` 완전 제거 · `AI 성과 리포트` 신설 · `증시 캘린더·공시` 통합 🗑️ 🏆 📅
+
+### 1. `DAILY 매거진` 프론트·백엔드 완전 제거
+- `AdminTheDailyMagazine.jsx` 삭제, [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx) 메뉴/라우트 제거.
+- [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [StockAnalysisService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockAnalysisService.java), [GeminiService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/GeminiService.java), [SecurityConfig.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/security/SecurityConfig.java) 내 `/magazine/*` 및 `MAGAZINE_ANALYSIS` 코드 완전 제거.
+
+### 2. `AI 성과 리포트` (`/admin/ai-report`) 신설 ([AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx), [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java))
+- 업종 AI 7일 적중률, `Next Leaders` 30일 검증 적중률(HIT/MISS) 및 3일 평균 수익률, 4대 딥러닝(`PatchTST·LSTM·TCN·XGBoost`)+스마트머니 모델별 평균 점수 및 14일 일자별 추이, KIS 모의투자 매매 승률·실현손익·일별 성적표 통합 제공.
+
+### 3. `증시 동향` 내 `증시 캘린더·공시` 탭 통합 ([MarketCapRankings.jsx](file:///Projects/stockPlus/frontend/src/components/MarketCapRankings.jsx), [NaverService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NaverService.java), [StockDashboardController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockDashboardController.java))
+- FOMC·CPI·금통위·선물옵션 만기일·고용보고서 등 핵심 거시경제 캘린더 및 네이버 API 기반 핵심 공시 레이더(`유증·CB·수주·실적`, Gemini 미사용 10분 캐시) 추가.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.39) - KIS 모의투자 일별 평가손익·등락률 리포트 & 날짜 조회 구축 📅 📊
 
 ### 1. 일별 자산 스냅샷 테이블 & 날짜 조회 API ([schema.sql](file:///Projects/stockPlus/backend/src/main/resources/schema.sql#L537-L550), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L415-L456), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java#L75-L81))
 - `kis_daily_performance` 테이블 신설 및 KIS 대시보드 조회 시 당일 평가자산·가용현금·매입금·평가손익·전일대비 등락률·초기 1억 대비 누적 수익률 자동 upsert.
