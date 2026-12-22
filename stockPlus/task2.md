@@ -1,6 +1,14 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.28) - `KIS AI 모의투자 실계좌` 단일 메인 통합 & 자체 가상펀드 스케줄러 종료 🏦 🎯
+## 🚀 최신 업데이트 현황 (v17.29) - KIS VTS `Hashkey` 폐지(`EGW00318`) 및 초당 거래건수 초과(`EGW00201`) 긴급 수정 🚑 ⚡
+
+### 1. deprecated `hashkey` 발급 제거 & TPS 쓰로틀링 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L188-L380))
+- KIS 모의투자 주문 시 `/uapi/hashkey` 호출로 발생하던 `EGW00318` 500 에러(`Hashkey는 더이상 사용하지 않습니다`)를 원천 제거.
+- 1분 감시(`monitorKisStopLoss`)와 자동매매 시작 조회에서 불필요한 당일 주문내역(`inquire-daily-ccld`) 조회를 생략(`getDashboard(false)`)하고, API 호출 간 `350ms` 쓰로틀링을 추가해 `EGW00201` / `EGW00215` TPS 초과 차단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.28) - `KIS AI 모의투자 실계좌` 단일 메인 통합 & 자체 가상펀드 스케줄러 종료 🏦 🎯
 
 ### 1. 백엔드 스케줄러 KIS 모의투자 단일화 ([AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java#L202-L299))
 - 자체 1,000만 원 가상 펀드 30분 매매·1분 손절 스케줄러 호출을 중단하고, **KIS 모의투자(`KisVtsTradeService`) 스케줄러만 단독 실행**하도록 경량화.

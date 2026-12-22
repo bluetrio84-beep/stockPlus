@@ -185,24 +185,19 @@ public class KisVtsTradeService {
         return headers;
     }
 
-    private String issueHashKey(Map<String, Object> payload) {
-        String url = baseUrl + "/uapi/hashkey";
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set("appkey", appKey);
-        headers.set("appsecret", appSecret);
-
-        ResponseEntity<String> res = restTemplate.postForEntity(url, new HttpEntity<>(payload, headers), String.class);
+    private void sleepQuietly(long ms) {
         try {
-            JsonNode root = objectMapper.readTree(res.getBody());
-            return root.path("HASH").asText("");
-        } catch (Exception e) {
-            log.warn(">>> [KIS VTS] Hashkey issue failed: {}", e.getMessage());
-            return "";
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
     }
 
     public Map<String, Object> getDashboard() {
+        return getDashboard(true);
+    }
+
+    public Map<String, Object> getDashboard(boolean includeOrders) {
         Map<String, Object> result = new HashMap<>();
         result.put("configured", isConfigured());
         result.put("accountNo", isConfigured() ? (cano + "-" + acntPrdtCd) : "");
@@ -280,49 +275,52 @@ public class KisVtsTradeService {
             result.put("message", balRoot.path("msg1").asText("").trim());
 
             // 2. 당일 주문/체결 내역 조회 (VTTC8001R)
-            String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
-            String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
-                    .queryParam("CANO", cano)
-                    .queryParam("ACNT_PRDT_CD", acntPrdtCd)
-                    .queryParam("INQR_STRT_DT", today)
-                    .queryParam("INQR_END_DT", today)
-                    .queryParam("SLL_BUY_DVSN_CD", "00")
-                    .queryParam("INQR_DVSN", "00")
-                    .queryParam("PDNO", "")
-                    .queryParam("CCLD_DVSN", "00")
-                    .queryParam("ORD_GNO_BRNO", "")
-                    .queryParam("ODNO", "")
-                    .queryParam("INQR_DVSN_3", "00")
-                    .queryParam("INQR_DVSN_1", "")
-                    .queryParam("CTX_AREA_FK100", "")
-                    .queryParam("CTX_AREA_NK100", "")
-                    .toUriString();
-
             List<Map<String, Object>> orders = new ArrayList<>();
-            try {
-                ResponseEntity<String> ordRes = restTemplate.exchange(
-                        ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")), String.class);
-                JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
-                JsonNode ordArr = ordRoot.path("output1");
-                if (ordArr.isArray()) {
-                    for (JsonNode o : ordArr) {
-                        Map<String, Object> row = new HashMap<>();
-                        row.put("orderNo", o.path("odno").asText(""));
-                        row.put("orderTime", o.path("ord_tmd").asText(""));
-                        row.put("stockCode", o.path("pdno").asText(""));
-                        row.put("stockName", o.path("prdt_name").asText(""));
-                        row.put("side", "02".equals(o.path("sll_buy_dvsn_cd").asText("")) ? "BUY" : "SELL");
-                        row.put("sideName", o.path("sll_buy_dvsn_cd_name").asText(""));
-                        row.put("ordQty", (int) parseDouble(o.path("ord_qty").asText("0")));
-                        row.put("execQty", (int) parseDouble(o.path("tot_ccld_qty").asText("0")));
-                        row.put("ordPrice", parseDouble(o.path("ord_unpr").asText("0")));
-                        row.put("execPrice", parseDouble(o.path("avg_prvs").asText("0")));
-                        row.put("ordDvsnName", o.path("ord_dvsn_name").asText(""));
-                        orders.add(row);
+            if (includeOrders) {
+                sleepQuietly(350);
+                String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
+                String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
+                        .queryParam("CANO", cano)
+                        .queryParam("ACNT_PRDT_CD", acntPrdtCd)
+                        .queryParam("INQR_STRT_DT", today)
+                        .queryParam("INQR_END_DT", today)
+                        .queryParam("SLL_BUY_DVSN_CD", "00")
+                        .queryParam("INQR_DVSN", "00")
+                        .queryParam("PDNO", "")
+                        .queryParam("CCLD_DVSN", "00")
+                        .queryParam("ORD_GNO_BRNO", "")
+                        .queryParam("ODNO", "")
+                        .queryParam("INQR_DVSN_3", "00")
+                        .queryParam("INQR_DVSN_1", "")
+                        .queryParam("CTX_AREA_FK100", "")
+                        .queryParam("CTX_AREA_NK100", "")
+                        .toUriString();
+
+                try {
+                    ResponseEntity<String> ordRes = restTemplate.exchange(
+                            ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")), String.class);
+                    JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
+                    JsonNode ordArr = ordRoot.path("output1");
+                    if (ordArr.isArray()) {
+                        for (JsonNode o : ordArr) {
+                            Map<String, Object> row = new HashMap<>();
+                            row.put("orderNo", o.path("odno").asText(""));
+                            row.put("orderTime", o.path("ord_tmd").asText(""));
+                            row.put("stockCode", o.path("pdno").asText(""));
+                            row.put("stockName", o.path("prdt_name").asText(""));
+                            row.put("side", "02".equals(o.path("sll_buy_dvsn_cd").asText("")) ? "BUY" : "SELL");
+                            row.put("sideName", o.path("sll_buy_dvsn_cd_name").asText(""));
+                            row.put("ordQty", (int) parseDouble(o.path("ord_qty").asText("0")));
+                            row.put("execQty", (int) parseDouble(o.path("tot_ccld_qty").asText("0")));
+                            row.put("ordPrice", parseDouble(o.path("ord_unpr").asText("0")));
+                            row.put("execPrice", parseDouble(o.path("avg_prvs").asText("0")));
+                            row.put("ordDvsnName", o.path("ord_dvsn_name").asText(""));
+                            orders.add(row);
+                        }
                     }
+                } catch (Exception ex) {
+                    log.warn(">>> [KIS VTS] Order history fetch warning: {}", ex.getMessage());
                 }
-            } catch (Exception ex) {
-                log.warn(">>> [KIS VTS] Order history fetch warning: {}", ex.getMessage());
             }
             result.put("orders", orders);
             try {
@@ -368,10 +366,7 @@ public class KisVtsTradeService {
         body.put("ORD_UNPR", ordUnpr);
 
         HttpHeaders headers = createAuthHeaders(trId);
-        String hashKey = issueHashKey(body);
-        if (!hashKey.isEmpty()) {
-            headers.set("hashkey", hashKey);
-        }
+        sleepQuietly(350);
 
         String url = baseUrl + "/uapi/domestic-stock/v1/trading/order-cash";
         try {
@@ -414,7 +409,7 @@ public class KisVtsTradeService {
             return res;
         }
 
-        Map<String, Object> dash = getDashboard();
+        Map<String, Object> dash = getDashboard(false);
         if (dash.containsKey("error")) {
             dash.put("autoActionMessage", dash.get("error"));
             return dash;
@@ -536,7 +531,7 @@ public class KisVtsTradeService {
     public void monitorKisStopLoss() {
         if (!isConfigured() || !isAutoTradeEnabled() || !isMarketOpenNow()) return;
         try {
-            Map<String, Object> dash = getDashboard();
+            Map<String, Object> dash = getDashboard(false);
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", Collections.emptyList());
             for (Map<String, Object> h : holdings) {
