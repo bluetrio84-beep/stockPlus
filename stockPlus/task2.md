@@ -4,7 +4,7 @@
 
 ### 1. `증시 캘린더·공시` 탭 우선 배치 및 날짜/D-Day/페이징 보완
 - [MarketCapRankings.jsx](file:///Projects/stockPlus/frontend/src/components/MarketCapRankings.jsx): 기본 탭을 `증시 캘린더·공시`(`calendar`)로 변경하고 탭 목록 최상단 배치. 공시 레이더 페이지네이션(`disclosurePage`) 상태 추가(페이지당 6건 정상 전환) 및 캘린더 탭에서 하단 순위 페이징 바(1~6) 숨김 처리.
-- [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java): `getMarketCalendarAndDisclosures()` / `addCalEvent()`에서 한국 옵션만기일(매월 둘째 목요일)·미국 비농업 고용보고서(매월 첫째 금요일) 자동 계산 및 연말·2027년 1분기 거시·증시 일정 날짜순 정렬(`YYYY.MM.DD (요일)` + `D-Day` 배지).
+- [MacroCalendarService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/MacroCalendarService.java), [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java), [schema.sql](file:///Projects/stockPlus/backend/src/main/resources/schema.sql): `macro_economic_calendar` 테이블 및 매일 06:15 KST 외부 경제캘린더 JSON(`ff_calendar_thisweek/nextweek` — PCE·GDP·CPI·FOMC 등 예상치/이전치 포함) + 한국 수출입동향(매월 1일)·옵션만기일·미국 고용보고서 자동 수집/DB 저장 구축.
 - [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): `AI 성과 리포트` 메뉴에 사용된 `Brain` 아이콘 import 누락 보완(모바일 빈 화면 렌더링 오류 수정).
 - [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java): 장 마감 후(17시 이후) 한투 모의투자 일마감으로 `VTTC8001R`이 `msg_cd=70070000`(내역 없음) 0건을 반환할 때 당일 DB(`ai_paper_trades`) 체결 기록으로 당일 KIS 주문·체결 내역을 자동 보완.
 - [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 모바일 전용 하단 고정 탭바(홈·트레이딩·증시동향·모의투자/관심요약·부동산, `safe-area-inset-bottom` 대응) 및 당겨서 새로고침(Pull-to-Refresh, 차트 캔버스 예외 처리 포함) 추가.

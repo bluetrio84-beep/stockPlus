@@ -417,10 +417,10 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                         </div>
                     </div>
 
-                    <div className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 flex items-center justify-between">
-                        <div>
+                    <div className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 flex items-center justify-between gap-1.5">
+                        <div className="min-w-0 flex-1">
                             <span className="text-[9px] sm:text-[10px] font-black text-slate-400 block">최고 상승 지역 🔥</span>
-                            <span className="text-[10.5px] sm:text-sm font-black text-rose-400 truncate max-w-[110px] sm:max-w-[120px] block mt-0 sm:mt-0.5">
+                            <span className="text-[10.5px] sm:text-sm font-black text-rose-400 leading-tight block mt-0 sm:mt-0.5 break-keep">
                                 {stats.max ? `${stats.max.name} (+${stats.max.rate}%)` : '-'}
                             </span>
                         </div>
@@ -472,7 +472,7 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                             >
                                 <Globe size={13} className="shrink-0" />
                                 <span className="sm:hidden">지도 뷰</span>
-                                <span className="hidden sm:inline">🗺️ 실제 지도 뷰 (위성·도로)</span>
+                                <span className="hidden sm:inline">🗺️ 수도권 히트맵 지도</span>
                             </button>
                             <button
                                 onClick={() => setViewMode('grid')}

@@ -549,3 +549,17 @@ CREATE TABLE IF NOT EXISTS `kis_daily_performance` (
   PRIMARY KEY (`trade_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
+CREATE TABLE IF NOT EXISTS `macro_economic_calendar` (
+  `event_key` varchar(120) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `event_date` date NOT NULL,
+  `event_time_kst` varchar(24) COLLATE utf8mb4_unicode_ci DEFAULT '',
+  `category` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `title` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `impact` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'MEDIUM',
+  `source` varchar(24) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'RULE',
+  `forecast` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT '',
+  `previous` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT '',
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`event_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
