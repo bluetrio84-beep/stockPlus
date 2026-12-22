@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.41) - `DAILY 매거진` 완전 제거 · `AI 성과 리포트` 신설 · `증시 캘린더·공시` 통합 🗑️ 🏆 📅
+## 🚀 최신 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍
+
+### 1. `증시 캘린더·공시` 탭 우선 배치 및 날짜/D-Day/페이징 보완
+- [MarketCapRankings.jsx](file:///Projects/stockPlus/frontend/src/components/MarketCapRankings.jsx): 기본 탭을 `증시 캘린더·공시`(`calendar`)로 변경하고 탭 목록 최상단 배치. 공시 레이더 페이지네이션(`disclosurePage`) 상태 추가(페이지당 6건 정상 전환) 및 캘린더 탭에서 하단 순위 페이징 바(1~6) 숨김 처리.
+- [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java): `getMarketCalendarAndDisclosures()` / `addCalEvent()`에서 한국 옵션만기일(매월 둘째 목요일)·미국 비농업 고용보고서(매월 첫째 금요일) 자동 계산 및 연말·2027년 1분기 거시·증시 일정 날짜순 정렬(`YYYY.MM.DD (요일)` + `D-Day` 배지).
+
+### 2. 실시간 주요뉴스 키워드 정밀 매칭 & 균등 수집 ([NewsService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NewsService.java))
+- 기존 1시간 주기(`08~23시 매시 5분`) 및 Gemini 요약 상한(`MAX_AI_SUMMARIES = 3`) 유지.
+- 등록된 키워드가 없으면 수집을 스킵하고, 키워드가 있을 경우 모든 등록 키워드에서 최대 2건씩(전체 최대 12건) 제목/요약 내 실제 키워드 포함 여부 검증 + 중복 제목 제거. RSS 보충 시에도 제목 내 키워드 직접 포함 기사만 수집.
+- 미요약 신규 기사 카운터 버그 수정.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.41) - `DAILY 매거진` 완전 제거 · `AI 성과 리포트` 신설 · `증시 캘린더·공시` 통합 🗑️ 🏆 📅
 
 ### 1. `DAILY 매거진` 프론트·백엔드 완전 제거
 - `AdminTheDailyMagazine.jsx` 삭제, [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx) 메뉴/라우트 제거.
