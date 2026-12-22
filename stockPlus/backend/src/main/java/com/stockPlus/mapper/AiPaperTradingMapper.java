@@ -50,4 +50,20 @@ public interface AiPaperTradingMapper {
     List<Map<String, Object>> findTopAiLeadersForKis();
     String getKisAutoTradeYn();
     void updateKisAutoTradeYn(@Param("yn") String yn);
+
+    void upsertKisDailyPerformance(@Param("tradeDate") String tradeDate,
+                                   @Param("totalAssets") long totalAssets,
+                                   @Param("cashBalance") long cashBalance,
+                                   @Param("stockEvalTotal") long stockEvalTotal,
+                                   @Param("purchaseTotal") long purchaseTotal,
+                                   @Param("evalPnl") long evalPnl,
+                                   @Param("dailyPnl") long dailyPnl,
+                                   @Param("dailyReturnRate") double dailyReturnRate,
+                                   @Param("cumReturnRate") double cumReturnRate,
+                                   @Param("holdingsCount") int holdingsCount);
+
+    List<Map<String, Object>> findKisDailyPerformance(@Param("startDate") String startDate,
+                                                      @Param("endDate") String endDate);
+
+    Map<String, Object> findLatestKisDailyBefore(@Param("tradeDate") String tradeDate);
 }

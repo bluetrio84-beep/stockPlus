@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     Bot, Play, RotateCcw, TrendingUp, TrendingDown, Wallet,
-    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw, PlusCircle, X, Building2, Send
+    PieChart, Clock, ArrowUpRight, ArrowDownRight, Sparkles, RefreshCw, PlusCircle, X, Building2, Send, Calendar
 } from 'lucide-react';
 import {
     fetchPaperTradingDashboard,
@@ -14,7 +14,8 @@ import {
     placeKisVtsOrder,
     toggleKisVtsAutoTrade,
     runKisVtsAutoTradeNow,
-    setKisVtsStockStyle
+    setKisVtsStockStyle,
+    fetchKisDailyHistory
 } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -60,6 +61,25 @@ const AiPaperTrading = () => {
     const [kisAiRunning, setKisAiRunning] = useState(false);
     const [kisAutoMsg, setKisAutoMsg] = useState('');
     const [kisStyleSaving, setKisStyleSaving] = useState(false);
+
+    const todayIso = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    const defaultStartIso = new Date(Date.now() + 9 * 3600 * 1000 - 30 * 86400 * 1000).toISOString().slice(0, 10);
+    const [dailyStartDate, setDailyStartDate] = useState(defaultStartIso);
+    const [dailyEndDate, setDailyEndDate] = useState(todayIso);
+    const [dailyHistory, setDailyHistory] = useState([]);
+    const [dailyLoading, setDailyLoading] = useState(false);
+
+    const loadDailyHistory = useCallback(async (sDate, eDate) => {
+        setDailyLoading(true);
+        try {
+            const rows = await fetchKisDailyHistory(sDate ?? dailyStartDate, eDate ?? dailyEndDate);
+            if (Array.isArray(rows)) setDailyHistory(rows);
+        } catch (e) {
+            console.error('Failed to load daily history', e);
+        } finally {
+            setDailyLoading(false);
+        }
+    }, [dailyStartDate, dailyEndDate]);
 
     const handleChangeKisStockStyle = async (stockCode, style) => {
         if (kisStyleSaving) return;
@@ -145,8 +165,8 @@ const AiPaperTrading = () => {
     }, []);
 
     useEffect(() => {
-        loadKisData();
-    }, [loadKisData]);
+        loadKisData().then(() => loadDailyHistory());
+    }, [loadKisData, loadDailyHistory]);
 
     const handleKisOrder = async (customOrder) => {
         const payload = customOrder || kisOrderForm;
@@ -731,6 +751,118 @@ const AiPaperTrading = () => {
                                         })}
                                     </div>
                                 )}
+                            </div>
+                        </div>
+
+                        {/* 일별 투자 손익 & 상승/하락률 리포트 (날짜 조회) */}
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                            <div className="px-4 py-3 border-b border-[var(--theme-border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                                <div className="flex items-center gap-2">
+                                    <Calendar size={15} className="text-indigo-400" />
+                                    <h2 className="text-sm font-bold">일별 평가손익 · 등락률 리포트 ({dailyHistory.length}일)</h2>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const s = new Date(Date.now() + 9 * 3600 * 1000 - 7 * 86400 * 1000).toISOString().slice(0, 10);
+                                            const e = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+                                            setDailyStartDate(s);
+                                            setDailyEndDate(e);
+                                            loadDailyHistory(s, e);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-indigo-500 text-[11px] font-semibold"
+                                    >
+                                        7일
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const s = new Date(Date.now() + 9 * 3600 * 1000 - 30 * 86400 * 1000).toISOString().slice(0, 10);
+                                            const e = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+                                            setDailyStartDate(s);
+                                            setDailyEndDate(e);
+                                            loadDailyHistory(s, e);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-indigo-500 text-[11px] font-semibold"
+                                    >
+                                        30일
+                                    </button>
+                                    <input
+                                        type="date"
+                                        value={dailyStartDate}
+                                        onChange={(e) => setDailyStartDate(e.target.value)}
+                                        className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px]"
+                                    />
+                                    <span className="text-slate-500">~</span>
+                                    <input
+                                        type="date"
+                                        value={dailyEndDate}
+                                        onChange={(e) => setDailyEndDate(e.target.value)}
+                                        className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px]"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => loadDailyHistory(dailyStartDate, dailyEndDate)}
+                                        disabled={dailyLoading}
+                                        className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold disabled:opacity-50"
+                                    >
+                                        {dailyLoading ? '조회중' : '조회'}
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead className="bg-[var(--theme-bg)]/50 text-slate-400 border-b border-[var(--theme-border)]">
+                                        <tr>
+                                            <th className="text-left px-4 py-2.5 font-semibold">일자</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">총 평가자산</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">주식 평가(매입)</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">평가손익(+-)</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">일일 증감(등락률)</th>
+                                            <th className="text-right px-3 py-2.5 font-semibold">누적 수익률</th>
+                                            <th className="text-center px-4 py-2.5 font-semibold">보유</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[var(--theme-border)]">
+                                        {dailyHistory.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                                                    선택한 기간의 일별 기록이 없습니다.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            dailyHistory.map((d) => {
+                                                const evalPnl = Number(d.evalPnl || 0);
+                                                const dailyPnl = Number(d.dailyPnl || 0);
+                                                const dailyRt = Number(d.dailyReturnRate || 0);
+                                                const cumRt = Number(d.cumReturnRate || 0);
+                                                return (
+                                                    <tr key={d.tradeDate} className="hover:bg-[var(--theme-bg)]/30 tabular-nums">
+                                                        <td className="px-4 py-2.5 font-mono font-semibold">
+                                                            {d.tradeDate}
+                                                            {d.updatedTime && <span className="text-[10px] text-slate-500 ml-1.5">({d.updatedTime})</span>}
+                                                        </td>
+                                                        <td className="px-3 py-2.5 text-right font-bold">{fmtWon(d.totalAssets)}</td>
+                                                        <td className="px-3 py-2.5 text-right text-slate-400">
+                                                            {fmtWon(d.stockEvalTotal)} <span className="text-[10px]">({fmtWon(d.purchaseTotal)})</span>
+                                                        </td>
+                                                        <td className={classNames('px-3 py-2.5 text-right font-bold', evalPnl > 0 ? 'text-rose-400' : evalPnl < 0 ? 'text-blue-400' : 'text-slate-300')}>
+                                                            {evalPnl > 0 ? '+' : ''}{fmtWon(evalPnl)}
+                                                        </td>
+                                                        <td className={classNames('px-3 py-2.5 text-right font-bold', dailyPnl > 0 ? 'text-rose-400' : dailyPnl < 0 ? 'text-blue-400' : 'text-slate-300')}>
+                                                            {dailyPnl > 0 ? '+' : ''}{fmtWon(dailyPnl)} ({dailyRt > 0 ? '+' : ''}{dailyRt.toFixed(2)}%)
+                                                        </td>
+                                                        <td className={classNames('px-3 py-2.5 text-right font-bold', cumRt > 0 ? 'text-rose-400' : cumRt < 0 ? 'text-blue-400' : 'text-slate-300')}>
+                                                            {cumRt > 0 ? '+' : ''}{cumRt.toFixed(2)}%
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-center">{d.holdingsCount}종목</td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )}
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </div>

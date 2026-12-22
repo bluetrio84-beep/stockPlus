@@ -459,6 +459,7 @@ public class KisVtsTradeService {
                 result.put("aiTrades", Collections.emptyList());
             }
             if (includeOrders) {
+                recordDailySnapshot(summary, holdings.size());
                 cachedDashboard = Collections.unmodifiableMap(new HashMap<>(result));
                 dashboardCachedAtMs = System.currentTimeMillis();
             }
@@ -951,6 +952,48 @@ public class KisVtsTradeService {
             log.warn(">>> [KIS VTS] Candle entry check fallback ({}): {}", name, e.getMessage());
         }
         return res;
+    }
+
+    public List<Map<String, Object>> getDailyHistory(String startDate, String endDate) {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        String end = (endDate == null || endDate.isBlank()) ? today.toString() : endDate.trim();
+        String start = (startDate == null || startDate.isBlank()) ? today.minusDays(30).toString() : startDate.trim();
+        try {
+            return paperMapper.findKisDailyPerformance(start, end);
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] Daily history query error: {}", e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    private void recordDailySnapshot(Map<String, Object> summary, int holdingsCount) {
+        try {
+            long totalAssets = Math.round(parseDouble(String.valueOf(summary.getOrDefault("totalAssets", 0))));
+            if (totalAssets <= 0) return;
+
+            long cashBalance = Math.round(parseDouble(String.valueOf(summary.getOrDefault("d2CashBalance", summary.getOrDefault("cashBalance", 0)))));
+            long stockEvalTotal = Math.round(parseDouble(String.valueOf(summary.getOrDefault("stockEvalTotal", 0))));
+            long purchaseTotal = Math.round(parseDouble(String.valueOf(summary.getOrDefault("purchaseTotal", 0))));
+            long evalPnl = Math.round(parseDouble(String.valueOf(summary.getOrDefault("evalPnl", 0))));
+
+            String todayStr = LocalDate.now(ZoneId.of("Asia/Seoul")).toString();
+            long prevAssets = 100_000_000L;
+            Map<String, Object> prevRow = paperMapper.findLatestKisDailyBefore(todayStr);
+            if (prevRow != null && prevRow.get("totalAssets") != null) {
+                long p = ((Number) prevRow.get("totalAssets")).longValue();
+                if (p > 0) prevAssets = p;
+            }
+            long dailyPnl = totalAssets - prevAssets;
+            double dailyReturnRate = Math.round(((double) dailyPnl / prevAssets) * 10000.0) / 100.0;
+            double cumReturnRate = Math.round(((double) (totalAssets - 100_000_000L) / 100_000_000L) * 10000.0) / 100.0;
+
+            paperMapper.upsertKisDailyPerformance(
+                    todayStr, totalAssets, cashBalance, stockEvalTotal, purchaseTotal,
+                    evalPnl, dailyPnl, dailyReturnRate, cumReturnRate, holdingsCount
+            );
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] Daily snapshot save warning: {}", e.getMessage());
+        }
     }
 
     private double parseDouble(String s) {

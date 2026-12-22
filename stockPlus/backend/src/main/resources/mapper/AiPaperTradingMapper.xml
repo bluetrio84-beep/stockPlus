@@ -150,4 +150,51 @@
         UPDATE collector_config SET kis_auto_trade_yn = #{yn} WHERE id = 1
     </update>
 
+    <insert id="upsertKisDailyPerformance">
+        INSERT INTO kis_daily_performance (
+            trade_date, total_assets, cash_balance, stock_eval_total, purchase_total,
+            eval_pnl, daily_pnl, daily_return_rate, cum_return_rate, holdings_count
+        ) VALUES (
+            #{tradeDate}, #{totalAssets}, #{cashBalance}, #{stockEvalTotal}, #{purchaseTotal},
+            #{evalPnl}, #{dailyPnl}, #{dailyReturnRate}, #{cumReturnRate}, #{holdingsCount}
+        )
+        ON DUPLICATE KEY UPDATE
+            total_assets = VALUES(total_assets),
+            cash_balance = VALUES(cash_balance),
+            stock_eval_total = VALUES(stock_eval_total),
+            purchase_total = VALUES(purchase_total),
+            eval_pnl = VALUES(eval_pnl),
+            daily_pnl = VALUES(daily_pnl),
+            daily_return_rate = VALUES(daily_return_rate),
+            cum_return_rate = VALUES(cum_return_rate),
+            holdings_count = VALUES(holdings_count),
+            updated_at = NOW()
+    </insert>
+
+    <select id="findKisDailyPerformance" resultType="map">
+        SELECT DATE_FORMAT(trade_date, '%Y-%m-%d') as tradeDate,
+               total_assets as totalAssets,
+               cash_balance as cashBalance,
+               stock_eval_total as stockEvalTotal,
+               purchase_total as purchaseTotal,
+               eval_pnl as evalPnl,
+               daily_pnl as dailyPnl,
+               daily_return_rate as dailyReturnRate,
+               cum_return_rate as cumReturnRate,
+               holdings_count as holdingsCount,
+               DATE_FORMAT(updated_at, '%H:%i') as updatedTime
+        FROM kis_daily_performance
+        WHERE trade_date BETWEEN #{startDate} AND #{endDate}
+        ORDER BY trade_date DESC
+    </select>
+
+    <select id="findLatestKisDailyBefore" resultType="map">
+        SELECT DATE_FORMAT(trade_date, '%Y-%m-%d') as tradeDate,
+               total_assets as totalAssets
+        FROM kis_daily_performance
+        WHERE trade_date &lt; #{tradeDate}
+        ORDER BY trade_date DESC
+        LIMIT 1
+    </select>
+
 </mapper>

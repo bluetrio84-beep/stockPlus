@@ -175,6 +175,13 @@ export async function setKisVtsStockStyle(stockCode, style) {
     });
 }
 
+export async function fetchKisDailyHistory(startDate, endDate) {
+    const params = new URLSearchParams();
+    if (startDate) params.set('startDate', startDate);
+    if (endDate) params.set('endDate', endDate);
+    return await safeFetch(`api/paper-trading/kis/daily-history?${params.toString()}`);
+}
+
 // 종합 시장 인사이트(AI 요약) 수동 갱신 (Gemini 3.5 Flash 호출)
 export async function refreshMarketInsight() {
     try {

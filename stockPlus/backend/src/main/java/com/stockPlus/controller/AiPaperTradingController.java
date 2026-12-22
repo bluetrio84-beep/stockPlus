@@ -5,6 +5,7 @@ import com.stockPlus.service.KisVtsTradeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -72,5 +73,12 @@ public class AiPaperTradingController {
         String stockCode = payload.get("stockCode") != null ? String.valueOf(payload.get("stockCode")) : "";
         String style = payload.get("style") != null ? String.valueOf(payload.get("style")) : "SWING";
         return kisVtsTradeService.setStockStyle(stockCode, style);
+    }
+
+    @GetMapping("/kis/daily-history")
+    public List<Map<String, Object>> getKisDailyHistory(
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate) {
+        return kisVtsTradeService.getDailyHistory(startDate, endDate);
     }
 }

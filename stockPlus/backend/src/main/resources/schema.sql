@@ -534,3 +534,18 @@ CREATE TABLE IF NOT EXISTS `youtube_feeds` (
   PRIMARY KEY (`video_id`,`usr_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `kis_daily_performance` (
+  `trade_date` date NOT NULL,
+  `total_assets` bigint NOT NULL DEFAULT '0',
+  `cash_balance` bigint NOT NULL DEFAULT '0',
+  `stock_eval_total` bigint NOT NULL DEFAULT '0',
+  `purchase_total` bigint NOT NULL DEFAULT '0',
+  `eval_pnl` bigint NOT NULL DEFAULT '0',
+  `daily_pnl` bigint NOT NULL DEFAULT '0',
+  `daily_return_rate` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `cum_return_rate` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `holdings_count` int NOT NULL DEFAULT '0',
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`trade_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+

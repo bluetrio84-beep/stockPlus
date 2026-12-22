@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.38) - AI 전략 배정 기준 현실화(`LONG/MID/SWING/SCALP` 균형 분산) 🎯 ⚖️
+## 🚀 최신 업데이트 현황 (v17.39) - KIS 모의투자 일별 평가손익·등락률 리포트 & 날짜 조회 구축 📅 📊
+
+### 1. 일별 자산 스냅샷 테이블 & 날짜 조회 API ([schema.sql](file:///Projects/stockPlus/backend/src/main/resources/schema.sql#L537-L550), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L415-L456), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java#L75-L81))
+- `kis_daily_performance` 테이블 신설 및 KIS 대시보드 조회 시 당일 평가자산·가용현금·매입금·평가손익·전일대비 등락률·초기 1억 대비 누적 수익률 자동 upsert.
+- `GET /api/paper-trading/kis/daily-history?startDate=...&endDate=...` 날짜 범위 조회 엔드포인트 추가.
+
+### 2. 일별 손익·등락률 리포트 UI ([AiPaperTrading.jsx](file:///Projects/stockPlus/frontend/src/components/AiPaperTrading.jsx#L755-L845))
+- `7일`/`30일` 빠른 버튼 및 시작일~종료일 날짜 선택기(`input type="date"`)로 일자별 평가손익(`+-`)과 상승·하락률을 한눈에 조회 가능.
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.38) - AI 전략 배정 기준 현실화(`LONG/MID/SWING/SCALP` 균형 분산) 🎯 ⚖️
 
 ### 1. 실제 점수 분포 기반 전략 판별식 개편 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java#L145-L155))
 - 기존 `MID(≥65점)` 구간 과밀 현상을 해소하기 위해 실제 상위권 점수 분포(`67~70점`)에 맞춰 기준 재조정:
