@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
-import { Bell, Menu, BarChart2, Home, X, Sparkles, Tag, LogOut, Settings, LayoutDashboard, Award, Activity, Newspaper, Book, ShieldAlert, Palette, ChevronRight, PieChart, TrendingUp, Building2, Bot, Brain } from 'lucide-react';
+import { Bell, Menu, BarChart2, Home, X, Sparkles, Tag, LogOut, Settings, LayoutDashboard, Award, Activity, Book, ShieldAlert, Palette, ChevronRight, PieChart, TrendingUp, Building2, Bot, Brain, RefreshCw } from 'lucide-react';
 import classNames from 'classnames';
 import { isAdmin } from '../api/authApi';
 
@@ -41,6 +41,71 @@ const LayoutMobile = ({ logic }) => {
         else if (msg.includes("외인 집중 수급")) navigate('/admin/intel');
         logic.setIsNotificationOpen(false);
     };
+
+    // 당겨서 새로고침 (Pull-to-Refresh) 상태 및 핸들러
+    const [pullDistance, setPullDistance] = useState(0);
+    const [isRefreshing, setIsRefreshing] = useState(false);
+    const touchStartYRef = useRef(0);
+    const canPullRef = useRef(false);
+    const PULL_THRESHOLD = 68;
+
+    const handleTouchStart = (e) => {
+        if (isRefreshing || e.touches.length !== 1) return;
+        const target = e.target;
+        // 차트 캔버스나 가로 스크롤 테이블 위에서는 당겨서 새로고침 비활성화
+        if (target && target.closest && target.closest('canvas')) {
+            canPullRef.current = false;
+            return;
+        }
+        const scrollable = target && target.closest ? target.closest('.overflow-y-auto, .overflow-auto') : null;
+        const scrollTop = scrollable ? scrollable.scrollTop : 0;
+        if (scrollTop <= 2) {
+            canPullRef.current = true;
+            touchStartYRef.current = e.touches[0].clientY;
+        } else {
+            canPullRef.current = false;
+        }
+    };
+
+    const handleTouchMove = (e) => {
+        if (!canPullRef.current || isRefreshing || e.touches.length !== 1) return;
+        const deltaY = e.touches[0].clientY - touchStartYRef.current;
+        if (deltaY > 12) {
+            // 감쇠 적용 (최대 96px)
+            const damped = Math.min(96, (deltaY - 12) * 0.55);
+            setPullDistance(damped);
+        } else if (deltaY < -5) {
+            canPullRef.current = false;
+            setPullDistance(0);
+        }
+    };
+
+    const handleTouchEnd = () => {
+        if (!canPullRef.current || isRefreshing) {
+            setPullDistance(0);
+            return;
+        }
+        canPullRef.current = false;
+        if (pullDistance >= PULL_THRESHOLD) {
+            setIsRefreshing(true);
+            setPullDistance(52);
+            setTimeout(() => {
+                window.location.reload();
+            }, 220);
+        } else {
+            setPullDistance(0);
+        }
+    };
+
+    const bottomTabs = [
+        { name: '홈', path: '/', icon: Home },
+        { name: '트레이딩', path: '/trading', icon: BarChart2 },
+        { name: '증시동향', path: '/market-cap', icon: TrendingUp },
+        isAdmin()
+            ? { name: '모의투자', path: '/paper-trading', icon: Bot }
+            : { name: '관심요약', path: '/summary', icon: Sparkles },
+        { name: '메뉴', path: '__menu__', icon: Menu },
+    ];
 
     return (
         <div className="flex flex-col h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] font-sans overflow-hidden select-none transition-colors duration-500">
@@ -212,7 +277,87 @@ const LayoutMobile = ({ logic }) => {
                 </>
             )}
 
-            <main className="flex-1 overflow-hidden relative pb-4 transition-colors duration-500"><Outlet /></main>
+            <main
+                className="flex-1 overflow-hidden relative transition-colors duration-500"
+                onTouchStart={handleTouchStart}
+                onTouchMove={handleTouchMove}
+                onTouchEnd={handleTouchEnd}
+            >
+                {(pullDistance > 8 || isRefreshing) && (
+                    <div
+                        className="absolute left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-150"
+                        style={{ top: `${Math.max(8, pullDistance - 36)}px` }}
+                    >
+                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--theme-header)] border border-[var(--theme-border)] shadow-xl text-[11px] font-bold text-[var(--theme-text)]">
+                            <RefreshCw
+                                size={13}
+                                className={classNames(
+                                    "text-[var(--theme-point)]",
+                                    (isRefreshing || pullDistance >= PULL_THRESHOLD) ? "animate-spin" : ""
+                                )}
+                            />
+                            <span>
+                                {isRefreshing
+                                    ? '새로고침 중...'
+                                    : pullDistance >= PULL_THRESHOLD
+                                        ? '놓으면 새로고침'
+                                        : '당겨서 새로고침'}
+                            </span>
+                        </div>
+                    </div>
+                )}
+                <Outlet />
+            </main>
+
+            {/* 모바일 하단 고정 탭바 */}
+            <nav
+                aria-label="모바일 하단 내비게이션"
+                className="shrink-0 bg-[var(--theme-header)]/95 backdrop-blur-md border-t border-[var(--theme-border)] z-40 px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] transition-colors duration-500"
+            >
+                <div className="grid grid-cols-5 items-center">
+                    {bottomTabs.map((tab) => {
+                        const isMenuBtn = tab.path === '__menu__';
+                        const isActive = isMenuBtn
+                            ? isMenuOpen
+                            : (tab.path === '/'
+                                ? location.pathname === '/'
+                                : location.pathname.startsWith(tab.path) || (tab.path === '/trading' && location.pathname.startsWith('/stock/')));
+                        return (
+                            <button
+                                key={tab.name}
+                                type="button"
+                                onClick={() => {
+                                    if (isMenuBtn) {
+                                        setIsMenuOpen(prev => !prev);
+                                    } else {
+                                        setIsMenuOpen(false);
+                                        navigate(tab.path);
+                                    }
+                                }}
+                                className={classNames(
+                                    "flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-all active:scale-95",
+                                    isActive
+                                        ? "text-[var(--theme-point)]"
+                                        : "text-slate-500 hover:text-[var(--theme-text)]"
+                                )}
+                            >
+                                <div className={classNames(
+                                    "p-1 rounded-lg transition-colors",
+                                    isActive ? "bg-[var(--theme-point)]/15" : ""
+                                )}>
+                                    <tab.icon size={18} strokeWidth={isActive ? 2.4 : 2} />
+                                </div>
+                                <span className={classNames(
+                                    "text-[10px] leading-none tracking-tight",
+                                    isActive ? "font-black" : "font-bold"
+                                )}>
+                                    {tab.name}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+            </nav>
         </div>
     );
 };
