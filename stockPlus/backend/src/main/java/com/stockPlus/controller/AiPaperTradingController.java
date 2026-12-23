@@ -54,7 +54,7 @@ public class AiPaperTradingController {
         int qty = payload.get("qty") != null ? ((Number) payload.get("qty")).intValue() : 0;
         long price = payload.get("price") != null ? ((Number) payload.get("price")).longValue() : 0L;
         String ordDvsn = payload.get("ordDvsn") != null ? String.valueOf(payload.get("ordDvsn")) : "01";
-        return kisVtsTradeService.placeOrder(stockCode, side, qty, price, ordDvsn);
+        return kisVtsTradeService.placeOrder(stockCode, side, qty, price, ordDvsn, true);
     }
 
     @PostMapping("/kis/auto-toggle")

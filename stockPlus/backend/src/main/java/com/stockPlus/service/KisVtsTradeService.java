@@ -568,7 +568,7 @@ public class KisVtsTradeService {
                     row.put("execQty", qty);
                     row.put("ordPrice", px);
                     row.put("execPrice", px);
-                    row.put("ordDvsnName", "DB기록(장마감후)");
+                    row.put("ordDvsnName", "DB체결기록");
                     orders.add(row);
                 }
             }
@@ -587,6 +587,10 @@ public class KisVtsTradeService {
     }
 
     public Map<String, Object> placeOrder(String stockCode, String side, int qty, long price, String ordDvsn) {
+        return placeOrder(stockCode, side, qty, price, ordDvsn, false);
+    }
+
+    public Map<String, Object> placeOrder(String stockCode, String side, int qty, long price, String ordDvsn, boolean recordToDb) {
         Map<String, Object> resMap = new HashMap<>();
         if (!isConfigured()) {
             resMap.put("success", false);
@@ -631,6 +635,34 @@ public class KisVtsTradeService {
             resMap.put("orderNo", odno);
             log.info(">>> [KIS VTS ORDER] {} {} {}주 ({}) => rt_cd={}, odno={}, msg={}",
                     side, cleanCode, qty, dvsn, rtCd, odno, msg);
+            if (recordToDb && "0".equals(rtCd)) {
+                try {
+                    String sName = cleanCode;
+                    try {
+                        String found = jdbcTemplate.queryForObject(
+                                "SELECT stock_name FROM stock_master WHERE stock_code = ? LIMIT 1",
+                                String.class, cleanCode);
+                        if (found != null && !found.isBlank()) sName = found;
+                    } catch (Exception ignored) {}
+                    double execPx = price > 0 ? price : 0.0;
+                    if (execPx <= 0) {
+                        try {
+                            StockPriceDto dto = kisStockService.getCurrentPrice(cleanCode);
+                            if (dto != null && dto.getCurrentPrice() != null) {
+                                execPx = parseDouble(dto.getCurrentPrice());
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                    long amt = Math.round(execPx * qty);
+                    String reason = String.format("[수동주문] %s%s",
+                            isBuy ? "현금매수" : "현금매도",
+                            odno.isEmpty() ? "" : (" (" + odno + ")"));
+                    paperMapper.insertTrade(KIS_LOG_USR_ID, cleanCode, sName, isBuy ? "BUY" : "SELL",
+                            qty, execPx, amt, 0L, 0L, reason);
+                } catch (Exception ex) {
+                    log.warn(">>> [KIS VTS ORDER] DB trade record warning: {}", ex.getMessage());
+                }
+            }
         } catch (Exception e) {
             log.error(">>> [KIS VTS ORDER ERROR] {}", e.getMessage());
             resMap.put("success", false);
