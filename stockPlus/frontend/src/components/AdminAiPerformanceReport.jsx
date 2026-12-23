@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Award, Bot, Brain, RefreshCw, TrendingUp, BarChart3, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from 'recharts';
 import { fetchAiPerformanceReport } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -29,6 +30,8 @@ const AdminAiPerformanceReport = () => {
     const kt = report?.kisTradeStats || {};
     const trend = Array.isArray(report?.dailyModelTrend) ? report.dailyModelTrend : [];
     const kisDaily = Array.isArray(report?.kisDailyList) ? report.kisDailyList : [];
+    const kisDailyAsc = [...kisDaily].reverse();
+    const kisStrategyStats = Array.isArray(report?.kisStrategyStats) ? report.kisStrategyStats : [];
 
     const hitCount = Number(ms.hitCount || 0);
     const missCount = Number(ms.missCount || 0);
@@ -195,6 +198,89 @@ const AdminAiPerformanceReport = () => {
                                 </tbody>
                             </table>
                         </div>
+                    </div>
+                </div>
+
+                {/* KIS 포트폴리오 자산 추이 & 전략별 실현손익 차트 */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4">
+                        <div className="flex items-center justify-between mb-3">
+                            <h2 className="text-sm font-black flex items-center gap-2">
+                                <TrendingUp size={15} className="text-emerald-400" />
+                                KIS 일별 총 평가자산 추이
+                            </h2>
+                            <span className="text-[11px] text-slate-400">최근 {kisDailyAsc.length}일</span>
+                        </div>
+                        {kisDailyAsc.length === 0 ? (
+                            <div className="h-44 flex items-center justify-center text-xs text-slate-500">
+                                누적된 일별 자산 데이터가 없습니다.
+                            </div>
+                        ) : (
+                            <div className="h-44">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <AreaChart data={kisDailyAsc} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                                        <defs>
+                                            <linearGradient id="kisAssetsGrad" x1="0" y1="0" x2="0" y2="1">
+                                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                                                <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                                            </linearGradient>
+                                        </defs>
+                                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                                        <XAxis dataKey="dt" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                                        <YAxis
+                                            domain={['auto', 'auto']}
+                                            tickFormatter={(v) => `${Math.round(v / 10000).toLocaleString()}만`}
+                                            tick={{ fontSize: 10, fill: '#94a3b8' }}
+                                            width={58}
+                                        />
+                                        <Tooltip
+                                            formatter={(v) => [fmtWon(v), '총 평가자산']}
+                                            contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '11px', borderRadius: '10px' }}
+                                        />
+                                        <Area type="monotone" dataKey="totalAssets" stroke="#10b981" strokeWidth={2.2} fill="url(#kisAssetsGrad)" />
+                                    </AreaChart>
+                                </ResponsiveContainer>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4">
+                        <div className="flex items-center justify-between mb-3">
+                            <h2 className="text-sm font-black flex items-center gap-2">
+                                <BarChart3 size={15} className="text-indigo-400" />
+                                전략별 실현손익 비교
+                            </h2>
+                            <span className="text-[11px] text-slate-400">청산 기준</span>
+                        </div>
+                        {kisStrategyStats.length === 0 ? (
+                            <div className="h-44 flex items-center justify-center text-xs text-slate-500">
+                                아직 청산(매도) 완료된 전략별 데이터가 없습니다.
+                            </div>
+                        ) : (
+                            <div className="h-44">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <BarChart data={kisStrategyStats} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                                        <XAxis dataKey="strategy" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                                        <YAxis
+                                            tickFormatter={(v) => `${Math.round(v / 10000).toLocaleString()}만`}
+                                            tick={{ fontSize: 10, fill: '#94a3b8' }}
+                                            width={50}
+                                        />
+                                        <ReferenceLine y={0} stroke="#475569" />
+                                        <Tooltip
+                                            formatter={(v, _name, item) => [`${fmtWon(v)} (${item?.payload?.sellCount || 0}건)`, '실현손익']}
+                                            contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '11px', borderRadius: '10px' }}
+                                        />
+                                        <Bar dataKey="realizedPnl" radius={[6, 6, 0, 0]}>
+                                            {kisStrategyStats.map((entry, idx) => (
+                                                <Cell key={idx} fill={Number(entry.realizedPnl || 0) >= 0 ? '#f43f5e' : '#3b82f6'} />
+                                            ))}
+                                        </Bar>
+                                    </BarChart>
+                                </ResponsiveContainer>
+                            </div>
+                        )}
                     </div>
                 </div>
 

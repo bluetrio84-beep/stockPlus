@@ -109,6 +109,29 @@ public class AdminController {
             res.put("kisDailyList", Collections.emptyList());
         }
 
+        // 6. KIS 전략별 실현손익 분석 (SCALP / SWING / MID / LONG / 수동)
+        try {
+            List<Map<String, Object>> strategyStats = jdbcTemplate.queryForList(
+                "SELECT " +
+                "  CASE " +
+                "    WHEN reason LIKE '%SCALP%' THEN '단타(SCALP)' " +
+                "    WHEN reason LIKE '%SWING%' THEN '스윙(SWING)' " +
+                "    WHEN reason LIKE '%MID%' THEN '중기(MID)' " +
+                "    WHEN reason LIKE '%LONG%' THEN '장기(LONG)' " +
+                "    ELSE '수동매도' " +
+                "  END AS strategy, " +
+                "  COUNT(*) AS sellCount, " +
+                "  SUM(CASE WHEN realized_pnl > 0 THEN 1 ELSE 0 END) AS winCount, " +
+                "  COALESCE(SUM(realized_pnl), 0) AS realizedPnl " +
+                "FROM ai_paper_trades " +
+                "WHERE usr_id = 'KIS_VTS' AND side = 'SELL' " +
+                "GROUP BY strategy ORDER BY realizedPnl DESC"
+            );
+            res.put("kisStrategyStats", strategyStats);
+        } catch (Exception e) {
+            res.put("kisStrategyStats", Collections.emptyList());
+        }
+
         return res;
     }
 

@@ -25,7 +25,7 @@ const LayoutMobile = ({ logic }) => {
         navItems.push({ name: 'ADMIN 대시보드', path: '/admin/intel', icon: LayoutDashboard });
         navItems.push({ name: 'AI 성과 리포트', path: '/admin/ai-report', icon: Brain });
         navItems.push({ name: 'NEXT LEADERS', path: '/admin/next-leaders', icon: Award });
-        navItems.push({ name: 'MARKET BUBBLE CHART', path: '/admin/chart', icon: BarChart2 });
+        navItems.push({ name: 'SECTOR TREEMAP', path: '/admin/chart', icon: BarChart2 });
         navItems.push({ name: 'SMART MONEY', path: '/admin/smart-money', icon: Sparkles });
         navItems.push({ name: 'AI 모의투자', path: '/paper-trading', icon: Bot });
         navItems.push({ name: '데이터 수집 관리', path: '/admin', icon: Activity });
