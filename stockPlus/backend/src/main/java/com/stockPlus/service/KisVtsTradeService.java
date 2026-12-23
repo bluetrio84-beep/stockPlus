@@ -656,11 +656,22 @@ public class KisVtsTradeService {
                         } catch (Exception ignored) {}
                     }
                     long amt = Math.round(execPx * qty);
+                    long realizedPnl = 0L;
+                    if (!isBuy && execPx > 0) {
+                        try {
+                            Double buyPx = jdbcTemplate.queryForObject(
+                                    "SELECT price FROM ai_paper_trades WHERE usr_id = ? AND stock_code = ? AND side = 'BUY' ORDER BY id DESC LIMIT 1",
+                                    Double.class, KIS_LOG_USR_ID, cleanCode);
+                            if (buyPx != null && buyPx > 0) {
+                                realizedPnl = Math.round((execPx - buyPx) * qty);
+                            }
+                        } catch (Exception ignored) {}
+                    }
                     String reason = String.format("[수동주문] %s%s",
                             isBuy ? "현금매수" : "현금매도",
                             odno.isEmpty() ? "" : (" (" + odno + ")"));
                     paperMapper.insertTrade(KIS_LOG_USR_ID, cleanCode, sName, isBuy ? "BUY" : "SELL",
-                            qty, execPx, amt, 0L, 0L, reason);
+                            qty, execPx, amt, 0L, realizedPnl, reason);
                     paperMapper.insertLog(KIS_LOG_USR_ID,
                             String.format("사용자 수동 주문 · %s (%s) %d주", sName, cleanCode, qty),
                             reason);
