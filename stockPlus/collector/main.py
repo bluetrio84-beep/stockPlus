@@ -201,19 +201,20 @@ class MegaCollector:
                                         try:
                                             url = "https://finance.daum.net" + s['link'] if not s['link'].startswith('http') else s['link']
                                             page.goto(url, timeout=15000, wait_until="domcontentloaded")
-                                            time.sleep(1.5)
-                                            rows = page.locator("tr:has(a[href*='/quotes/A'])").all()
+                                            time.sleep(1.8)
+                                            rows = page.locator("tr").all()
                                             stock_items = []
                                             for row in rows:
                                                 try:
-                                                    stock_a = row.locator("a[href*='/quotes/A']").first
-                                                    name = stock_a.inner_text().strip()
                                                     parts = [pt.strip() for pt in re.split(r'[\n\t]', row.inner_text()) if pt.strip()]
-                                                    rate_str = next((p for p in parts if '%' in p), "")
-                                                    rate_m = re.search(r'([-+]?\d*\.?\d+)', rate_str)
-                                                    if name and rate_m and name != '종목명' and not name.isdigit():
-                                                        raw_val = float(rate_m.group(1)); sign = "+" if raw_val > 0 else ""
-                                                        stock_items.append(f"{name}({sign}{raw_val:.2f}%)")
+                                                    # 구성 종목 테이블 행은 [순위(숫자), 종목명, 현재가, 등락률(%), ...] 구조
+                                                    if len(parts) >= 4 and parts[0].isdigit():
+                                                        name = parts[1]
+                                                        rate_str = next((p for p in parts[2:] if '%' in p), "")
+                                                        rate_m = re.search(r'([-+]?\d*\.?\d+)', rate_str)
+                                                        if name and rate_m and name != '종목명':
+                                                            raw_val = float(rate_m.group(1)); sign = "+" if raw_val > 0 else ""
+                                                            stock_items.append(f"{name}({sign}{raw_val:.2f}%)")
                                                 except: continue
                                                 if len(stock_items) >= 5: break
                                             if stock_items:
