@@ -344,20 +344,43 @@ const AdminChartDashboard = () => {
                                     <TrendingUp size={12} /> 주도주 TOP 5 (클릭 시 차트 이동)
                                 </h4>
                                 <div className="space-y-1.5">
-                                    {leadStocksInfo.split(',').map((s, idx) => (
-                                        <button
-                                            key={idx}
-                                            type="button"
-                                            onClick={() => handleLeadStockClick(s)}
-                                            className="w-full flex items-center justify-between gap-2 text-left text-[11px] text-[var(--theme-text)] hover:text-indigo-400 font-bold px-1.5 py-1 rounded-lg hover:bg-indigo-500/10 transition-colors"
-                                        >
-                                            <span className="flex items-center gap-2 min-w-0 truncate">
-                                                <span className="w-4 h-4 shrink-0 bg-indigo-600/30 text-[9px] flex items-center justify-center rounded-full text-indigo-300 font-black">{idx + 1}</span>
-                                                <span className="truncate">{s.trim()}</span>
-                                            </span>
-                                            <ArrowUpRight size={12} className="shrink-0 opacity-60" />
-                                        </button>
-                                    ))}
+                                    {leadStocksInfo
+                                        .split(/,\s*(?![^(]*\))/)
+                                        .map(s => s.trim())
+                                        .filter(Boolean)
+                                        .map((s, idx) => {
+                                            const m = s.match(/^(.+?)\(([^)]+)\)$/);
+                                            const stockLabel = (m ? m[1] : s).trim();
+                                            const rateLabel = m ? m[2].trim() : '';
+                                            const isPos = rateLabel.startsWith('+');
+                                            const isNeg = rateLabel.startsWith('-');
+                                            const isValidStock = stockLabel.length > 0 && !/^\d+$/.test(stockLabel);
+                                            return (
+                                                <button
+                                                    key={idx}
+                                                    type="button"
+                                                    disabled={!isValidStock}
+                                                    onClick={() => isValidStock && handleLeadStockClick(stockLabel)}
+                                                    className="w-full flex items-center justify-between gap-2 text-left text-[11px] text-[var(--theme-text)] hover:text-indigo-400 font-bold px-1.5 py-1 rounded-lg hover:bg-indigo-500/10 transition-colors disabled:opacity-50 disabled:cursor-default"
+                                                >
+                                                    <span className="flex items-center gap-2 min-w-0 truncate">
+                                                        <span className="w-4 h-4 shrink-0 bg-indigo-600/30 text-[9px] flex items-center justify-center rounded-full text-indigo-300 font-black">{idx + 1}</span>
+                                                        <span className="truncate">{stockLabel}</span>
+                                                    </span>
+                                                    <span className="flex items-center gap-1 shrink-0">
+                                                        {rateLabel && (
+                                                            <span className={classNames(
+                                                                "font-mono text-[10.5px] font-black",
+                                                                isPos ? "text-rose-400" : isNeg ? "text-blue-400" : "text-slate-400"
+                                                            )}>
+                                                                {rateLabel}
+                                                            </span>
+                                                        )}
+                                                        {isValidStock && <ArrowUpRight size={12} className="opacity-60" />}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
                                 </div>
                             </div>
                         ) : (

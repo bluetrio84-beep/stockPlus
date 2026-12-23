@@ -9,12 +9,17 @@ const fmtWon = (v) => `${Math.round(Number(v) || 0).toLocaleString()}원`;
 const AdminAiPerformanceReport = () => {
     const [report, setReport] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [kisDailyPage, setKisDailyPage] = useState(1);
+    const KIS_DAILY_PAGE_SIZE = 5;
 
     const loadReport = useCallback(async () => {
         setLoading(true);
         try {
             const data = await fetchAiPerformanceReport();
-            if (data) setReport(data);
+            if (data) {
+                setReport(data);
+                setKisDailyPage(1);
+            }
         } catch (e) {
             console.error('Failed to load AI performance report:', e);
         } finally {
@@ -31,6 +36,8 @@ const AdminAiPerformanceReport = () => {
     const trend = Array.isArray(report?.dailyModelTrend) ? report.dailyModelTrend : [];
     const kisDaily = Array.isArray(report?.kisDailyList) ? report.kisDailyList : [];
     const kisDailyAsc = [...kisDaily].reverse();
+    const kisDailyTotalPages = Math.max(1, Math.ceil(kisDaily.length / KIS_DAILY_PAGE_SIZE));
+    const pagedKisDaily = kisDaily.slice((kisDailyPage - 1) * KIS_DAILY_PAGE_SIZE, kisDailyPage * KIS_DAILY_PAGE_SIZE);
     const kisStrategyStats = Array.isArray(report?.kisStrategyStats) ? report.kisStrategyStats : [];
 
     const hitCount = Number(ms.hitCount || 0);
@@ -286,11 +293,34 @@ const AdminAiPerformanceReport = () => {
 
                 {/* KIS 모의투자 일별 성적표 */}
                 <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
-                    <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between">
+                    <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between gap-2">
                         <h2 className="text-sm font-black flex items-center gap-2">
                             <Bot size={15} className="text-emerald-400" />
                             KIS 모의투자 일별 성적표 요약 ({kisDaily.length}일)
                         </h2>
+                        {kisDailyTotalPages > 1 && (
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                                <button
+                                    type="button"
+                                    disabled={kisDailyPage <= 1}
+                                    onClick={() => setKisDailyPage(p => Math.max(1, p - 1))}
+                                    className="px-2 py-1 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)]/60 disabled:opacity-30 font-bold"
+                                >
+                                    이전
+                                </button>
+                                <span className="font-mono font-bold text-slate-400 px-1">
+                                    {kisDailyPage} / {kisDailyTotalPages}
+                                </span>
+                                <button
+                                    type="button"
+                                    disabled={kisDailyPage >= kisDailyTotalPages}
+                                    onClick={() => setKisDailyPage(p => Math.min(kisDailyTotalPages, p + 1))}
+                                    className="px-2 py-1 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)]/60 disabled:opacity-30 font-bold"
+                                >
+                                    다음
+                                </button>
+                            </div>
+                        )}
                     </div>
                     <div className="overflow-x-auto">
                         <table className="w-full text-xs">
@@ -304,14 +334,14 @@ const AdminAiPerformanceReport = () => {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[var(--theme-border)] tabular-nums">
-                                {kisDaily.length === 0 ? (
+                                {pagedKisDaily.length === 0 ? (
                                     <tr>
                                         <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
                                             아직 누적된 KIS 일별 성적표가 없습니다. (장중 KIS 모의투자 조회 시 자동 기록)
                                         </td>
                                     </tr>
                                 ) : (
-                                    kisDaily.map((d) => {
+                                    pagedKisDaily.map((d) => {
                                         const ep = Number(d.evalPnl || 0);
                                         const dp = Number(d.dailyPnl || 0);
                                         const dr = Number(d.dailyReturnRate || 0);
