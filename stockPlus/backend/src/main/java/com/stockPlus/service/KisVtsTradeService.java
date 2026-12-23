@@ -31,6 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class KisVtsTradeService {
 
     private static final long MAX_TOTAL_EXPOSURE_WON = 80_000_000L; // 1억 중 최대 매수 한도 8,000만원 (예비현금 2,000만원)
+    private static final int MAX_HOLDINGS_COUNT = 7;               // 최대 보유 종목 수 상한 (6~7종목 압축 운용)
+    private static final long MIN_ORDER_BUDGET_WON = 1_000_000L;   // 최소 주문 금액 100만원 (자투리 매수 방지)
     private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
     private static final double MARKET_CRASH_LIMIT_PCT = -2.0;     // 코스피/코스닥 -2.0% 이하 하락장 신규 매수 중단
     private static final double MARKET_RECOVERY_PCT = -1.3;        // 하락장 락 해제 기준 (-1.3% 이상 회복)
@@ -249,10 +251,10 @@ public class KisVtsTradeService {
 
     private long getMaxPerOrderWon(String style) {
         return switch (normalizeStyle(style)) {
-            case "SCALP" -> 8_000_000L;
+            case "SCALP" -> 10_000_000L;
             case "MID" -> 16_000_000L;
             case "LONG" -> 20_000_000L;
-            default -> 12_000_000L;
+            default -> 13_000_000L;
         };
     }
 
@@ -800,6 +802,7 @@ public class KisVtsTradeService {
         // 3. 최대 매수 한도(8,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터)
         long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
         int buyCount = 0;
+        int currentHoldingsCount = heldCodes.size();
         boolean isManualBuyHold = isBuyHoldEnabled();
         if (isManualBuyHold) {
             actions.add("[수동관망중·신규매수중단] 사용자 관망 설정 적용중 (보유종목 손절·익절 감시는 정상 유지)");
@@ -809,9 +812,11 @@ public class KisVtsTradeService {
             actions.add(String.format("[시초가회피·관망] 09:10 이후 신규 매수 시작 (현재 %s)", nowKst.format(DateTimeFormatter.ofPattern("HH:mm"))));
         } else if (isDailyStopLimitReached) {
             actions.add(String.format("[일일손절상한·매수중단] 당일 손절 %d회 도달 → 금일 신규 매수 중단", todayStops));
+        } else if (currentHoldingsCount >= MAX_HOLDINGS_COUNT) {
+            actions.add(String.format("[보유상한·관망] 현재 %d종목 보유중 (최대 %d종목 압축 운용)", currentHoldingsCount, MAX_HOLDINGS_COUNT));
         } else {
         for (Map<String, Object> cand : leaders) {
-            if (remainingLimit < 100_000L || cashBalance < 100_000L || buyCount >= 2) break;
+            if (currentHoldingsCount >= MAX_HOLDINGS_COUNT || remainingLimit < MIN_ORDER_BUDGET_WON || cashBalance < MIN_ORDER_BUDGET_WON || buyCount >= 2) break;
             String code = String.valueOf(cand.get("stockCode"));
             String name = String.valueOf(cand.get("stockName"));
             double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
@@ -855,6 +860,7 @@ public class KisVtsTradeService {
                 remainingLimit = Math.max(0L, remainingLimit - estAmt);
                 cashBalance = Math.max(0L, cashBalance - estAmt);
                 heldCodes.add(code);
+                currentHoldingsCount++;
                 buyCount++;
                 double ptScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 0)));
                 double smScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
