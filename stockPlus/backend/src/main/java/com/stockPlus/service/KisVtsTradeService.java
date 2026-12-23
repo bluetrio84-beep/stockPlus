@@ -31,6 +31,8 @@ public class KisVtsTradeService {
     private static final long MAX_TOTAL_EXPOSURE_WON = 80_000_000L; // 1억 중 최대 매수 한도 8,000만원 (예비현금 2,000만원)
     private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
     private static final double MARKET_CRASH_LIMIT_PCT = -2.0;     // 코스피/코스닥 -2.0% 이하 하락장 신규 매수 중단
+    private static final double MARKET_RECOVERY_PCT = -1.3;        // 하락장 락 해제 기준 (-1.3% 이상 회복)
+    private static final int RECOVERY_CONFIRM_STREAK = 3;          // 허수 반등 방어: 연속 3회(약 9분) 유지 시 해제
     private static final String KIS_LOG_USR_ID = "KIS_VTS";        // KIS 모의투자 AI 판단 일지 DB 식별자
     private static final String KIS_STYLE_USR_ID = "KIS_STYLE";    // KIS 보유종목별 AI 전략 DB 영구 저장 키
 
@@ -53,6 +55,9 @@ public class KisVtsTradeService {
     private static final int DAILY_STOP_LOSS_MAX = 2; // 당일 손절 2회 이상 시 당일 신규 매수 중단
     private volatile LocalDate stopLossCountDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
     private int dailyStopLossCount = 0;
+    private volatile LocalDate crashLockDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
+    private volatile boolean crashLockActive = false;
+    private int crashRecoveryStreak = 0;
 
     private synchronized void recordDailyStopLoss() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
@@ -662,10 +667,39 @@ public class KisVtsTradeService {
             }
         }
 
-        // 2. 코스피/코스닥 -2.0% 이하 하락장 관망 + 시초가(09:00~09:09) 회피 + 당일 손절 2회↑ 중단 체크
+        // 2. 코스피/코스닥 -2.0% 이하 하락장 관망 + 허수 반등 방어(연속 3회 -1.3%↑ 유지 시 해제) + 시초가 회피 + 당일 손절 2회↑ 중단 체크
         double kospiRate = fetchIndexChangeRate("0001");
         double kosdaqRate = fetchIndexChangeRate("1001");
-        boolean isCrashMarket = (kospiRate <= MARKET_CRASH_LIMIT_PCT) || (kosdaqRate <= MARKET_CRASH_LIMIT_PCT);
+        LocalDate todayKst = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        boolean isCrashMarket;
+        String crashStatusNote = "";
+        synchronized (this) {
+            if (!todayKst.equals(crashLockDate)) {
+                crashLockDate = todayKst;
+                crashLockActive = false;
+                crashRecoveryStreak = 0;
+            }
+            if (kospiRate <= MARKET_CRASH_LIMIT_PCT || kosdaqRate <= MARKET_CRASH_LIMIT_PCT) {
+                crashLockActive = true;
+                crashRecoveryStreak = 0;
+                crashStatusNote = String.format("기준 %.1f%%↓ 진입중단", MARKET_CRASH_LIMIT_PCT);
+            } else if (crashLockActive) {
+                if (kospiRate >= MARKET_RECOVERY_PCT && kosdaqRate >= MARKET_RECOVERY_PCT) {
+                    crashRecoveryStreak++;
+                    if (crashRecoveryStreak >= RECOVERY_CONFIRM_STREAK) {
+                        crashLockActive = false;
+                        crashRecoveryStreak = 0;
+                    } else {
+                        crashStatusNote = String.format("허수반등 검증중 (%d/%d회 · 기준 %.1f%%↑)",
+                                crashRecoveryStreak, RECOVERY_CONFIRM_STREAK, MARKET_RECOVERY_PCT);
+                    }
+                } else {
+                    crashRecoveryStreak = 0;
+                    crashStatusNote = String.format("반등 미흡·관망유지 (해제기준 %.1f%%↑)", MARKET_RECOVERY_PCT);
+                }
+            }
+            isCrashMarket = crashLockActive;
+        }
         String marketToneDesc = String.format("코스피 %+.2f%% · 코스닥 %+.2f%%", kospiRate, kosdaqRate);
         LocalTime nowKst = LocalTime.now(ZoneId.of("Asia/Seoul"));
         boolean isOpeningVolatility = nowKst.isBefore(LocalTime.of(9, 10));
@@ -676,7 +710,7 @@ public class KisVtsTradeService {
         long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
         int buyCount = 0;
         if (isCrashMarket) {
-            actions.add(String.format("[하락장관망·매수중단] %s (기준 %.1f%%↓ · 반등 시 자동재개)", marketToneDesc, MARKET_CRASH_LIMIT_PCT));
+            actions.add(String.format("[하락장관망·매수중단] %s (%s)", marketToneDesc, crashStatusNote));
         } else if (isOpeningVolatility) {
             actions.add(String.format("[시초가회피·관망] 09:10 이후 신규 매수 시작 (현재 %s)", nowKst.format(DateTimeFormatter.ofPattern("HH:mm"))));
         } else if (isDailyStopLimitReached) {
