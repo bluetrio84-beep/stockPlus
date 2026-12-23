@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stockPlus.domain.StockChartDto;
 import com.stockPlus.domain.StockPriceDto;
 import com.stockPlus.mapper.AiPaperTradingMapper;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -40,6 +42,7 @@ public class KisVtsTradeService {
     private final NaverService naverService;
     private final GeminiService geminiService;
     private final KisStockService kisStockService;
+    private final JdbcTemplate jdbcTemplate;
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, String> stockStyles = new ConcurrentHashMap<>(); // 종목별: SCALP | SWING | MID | LONG
@@ -113,6 +116,53 @@ public class KisVtsTradeService {
         String yn = enabled ? "Y" : "N";
         paperMapper.updateKisAutoTradeYn(yn);
         log.info(">>> [KIS VTS] Auto-trade DB persisted: {}", yn);
+        return getDashboard();
+    }
+
+    @PostConstruct
+    public void ensureBuyHoldColumn() {
+        try {
+            Integer cnt = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'collector_config' AND COLUMN_NAME = 'kis_buy_hold_yn'",
+                Integer.class
+            );
+            if (cnt != null && cnt == 0) {
+                jdbcTemplate.execute("ALTER TABLE collector_config ADD COLUMN kis_buy_hold_yn CHAR(1) NOT NULL DEFAULT 'N'");
+                log.info(">>> [KIS VTS] Added kis_buy_hold_yn column to collector_config");
+            }
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] ensureBuyHoldColumn warning: {}", e.getMessage());
+        }
+    }
+
+    public boolean isBuyHoldEnabled() {
+        try {
+            String yn = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(kis_buy_hold_yn, 'N') FROM collector_config WHERE id = 1",
+                String.class
+            );
+            return "Y".equalsIgnoreCase(yn);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public Map<String, Object> setBuyHoldEnabled(boolean hold) {
+        String yn = hold ? "Y" : "N";
+        try {
+            jdbcTemplate.update("UPDATE collector_config SET kis_buy_hold_yn = ? WHERE id = 1", yn);
+            String msg = hold
+                    ? "[수동관망 전환] 신규 매수 일시중단 (보유종목 손절·익절 감시는 계속 유지)"
+                    : "[신규매수 재개] 사용자 수동 관망 해제 · AI 조건 충족 시 매수 재개";
+            lastAutoAction = LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " · " + msg;
+            try {
+                paperMapper.insertLog(KIS_LOG_USR_ID, "사용자 수동 관망 제어", msg);
+            } catch (Exception ignored) {}
+            invalidateDashboardCache();
+            log.info(">>> [KIS VTS] Manual buy-hold DB persisted: {}", yn);
+        } catch (Exception e) {
+            log.error(">>> [KIS VTS] Failed to update buy-hold: {}", e.getMessage());
+        }
         return getDashboard();
     }
 
@@ -327,6 +377,8 @@ public class KisVtsTradeService {
             Map<String, Object> copy = new HashMap<>(cachedDashboard);
             copy.put("autoTradeEnabled", isAutoTradeEnabled());
             copy.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
+            copy.put("buyHoldEnabled", isBuyHoldEnabled());
+            copy.put("buyHoldYn", isBuyHoldEnabled() ? "Y" : "N");
             copy.put("lastAutoAction", lastAutoAction);
             return copy;
         }
@@ -335,6 +387,8 @@ public class KisVtsTradeService {
         result.put("accountNo", isConfigured() ? (cano + "-" + acntPrdtCd) : "");
         result.put("autoTradeEnabled", isAutoTradeEnabled());
         result.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
+        result.put("buyHoldEnabled", isBuyHoldEnabled());
+        result.put("buyHoldYn", isBuyHoldEnabled() ? "Y" : "N");
         result.put("stopLossPct", AUTO_STOP_LOSS_PCT);
         result.put("maxExposureLimit", MAX_TOTAL_EXPOSURE_WON);
         result.put("marketOpen", isMarketOpenNow());
@@ -413,6 +467,8 @@ public class KisVtsTradeService {
                 Map<String, Object> fallback = new HashMap<>(lastGoodDashboard);
                 fallback.put("autoTradeEnabled", isAutoTradeEnabled());
                 fallback.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
+                fallback.put("buyHoldEnabled", isBuyHoldEnabled());
+                fallback.put("buyHoldYn", isBuyHoldEnabled() ? "Y" : "N");
                 fallback.put("marketOpen", isMarketOpenNow());
                 fallback.put("lastAutoAction", lastAutoAction);
                 fallback.put("rtCd", rtCd);
@@ -709,7 +765,10 @@ public class KisVtsTradeService {
         // 3. 최대 매수 한도(8,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터)
         long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
         int buyCount = 0;
-        if (isCrashMarket) {
+        boolean isManualBuyHold = isBuyHoldEnabled();
+        if (isManualBuyHold) {
+            actions.add("[수동관망중·신규매수중단] 사용자 관망 설정 적용중 (보유종목 손절·익절 감시는 정상 유지)");
+        } else if (isCrashMarket) {
             actions.add(String.format("[하락장관망·매수중단] %s (%s)", marketToneDesc, crashStatusNote));
         } else if (isOpeningVolatility) {
             actions.add(String.format("[시초가회피·관망] 09:10 이후 신규 매수 시작 (현재 %s)", nowKst.format(DateTimeFormatter.ofPattern("HH:mm"))));

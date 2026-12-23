@@ -63,6 +63,12 @@ public class AiPaperTradingController {
         return kisVtsTradeService.setAutoTradeEnabled(enabled);
     }
 
+    @PostMapping("/kis/buy-hold-toggle")
+    public Map<String, Object> toggleKisBuyHold(@RequestBody Map<String, Object> payload) {
+        boolean hold = Boolean.TRUE.equals(payload.get("hold"));
+        return kisVtsTradeService.setBuyHoldEnabled(hold);
+    }
+
     @PostMapping("/kis/run")
     public Map<String, Object> runKisAutoTradeNow() {
         return kisVtsTradeService.runAutoTradeCycle(true);

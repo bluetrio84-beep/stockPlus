@@ -163,6 +163,14 @@ export async function toggleKisVtsAutoTrade(enabled) {
     });
 }
 
+export async function toggleKisVtsBuyHold(hold) {
+    return await safeFetch('api/paper-trading/kis/buy-hold-toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hold })
+    });
+}
+
 export async function runKisVtsAutoTradeNow() {
     return await safeFetch('api/paper-trading/kis/run', { method: 'POST' });
 }

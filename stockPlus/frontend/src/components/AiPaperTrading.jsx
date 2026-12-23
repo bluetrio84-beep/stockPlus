@@ -13,6 +13,7 @@ import {
     fetchKisVtsDashboard,
     placeKisVtsOrder,
     toggleKisVtsAutoTrade,
+    toggleKisVtsBuyHold,
     runKisVtsAutoTradeNow,
     setKisVtsStockStyle,
     fetchKisDailyHistory
@@ -47,6 +48,8 @@ const AiPaperTrading = () => {
         }
     });
     const [kisAutoEnabled, setKisAutoEnabled] = useState(() => localStorage.getItem('kis_auto_trade_yn') === 'Y');
+    const [kisBuyHold, setKisBuyHold] = useState(() => localStorage.getItem('kis_buy_hold_yn') === 'Y');
+    const [kisBuyHoldToggling, setKisBuyHoldToggling] = useState(false);
     const [kisLoading, setKisLoading] = useState(false);
     const [kisOrderForm, setKisOrderForm] = useState({
         stockCode: '005930',
@@ -107,12 +110,40 @@ const AiPaperTrading = () => {
                     setKisAutoEnabled(res.autoTradeEnabled);
                     localStorage.setItem('kis_auto_trade_yn', res.autoTradeEnabled ? 'Y' : 'N');
                 }
+                if (typeof res.buyHoldEnabled === 'boolean') {
+                    setKisBuyHold(res.buyHoldEnabled);
+                    localStorage.setItem('kis_buy_hold_yn', res.buyHoldEnabled ? 'Y' : 'N');
+                }
             }
         } catch (e) {
             setKisAutoEnabled(prevVal);
             localStorage.setItem('kis_auto_trade_yn', prevVal ? 'Y' : 'N');
         } finally {
             setKisToggling(false);
+        }
+    };
+
+    const handleToggleKisBuyHold = async () => {
+        if (kisBuyHoldToggling) return;
+        const prevVal = kisBuyHold;
+        const nextVal = !prevVal;
+        setKisBuyHold(nextVal);
+        localStorage.setItem('kis_buy_hold_yn', nextVal ? 'Y' : 'N');
+        setKisBuyHoldToggling(true);
+        try {
+            const res = await toggleKisVtsBuyHold(nextVal);
+            if (res) {
+                setKisData(res);
+                if (typeof res.buyHoldEnabled === 'boolean') {
+                    setKisBuyHold(res.buyHoldEnabled);
+                    localStorage.setItem('kis_buy_hold_yn', res.buyHoldEnabled ? 'Y' : 'N');
+                }
+            }
+        } catch {
+            setKisBuyHold(prevVal);
+            localStorage.setItem('kis_buy_hold_yn', prevVal ? 'Y' : 'N');
+        } finally {
+            setKisBuyHoldToggling(false);
         }
     };
 
@@ -151,6 +182,10 @@ const AiPaperTrading = () => {
                 if (typeof res.autoTradeEnabled === 'boolean') {
                     setKisAutoEnabled(res.autoTradeEnabled);
                     localStorage.setItem('kis_auto_trade_yn', res.autoTradeEnabled ? 'Y' : 'N');
+                }
+                if (typeof res.buyHoldEnabled === 'boolean') {
+                    setKisBuyHold(res.buyHoldEnabled);
+                    localStorage.setItem('kis_buy_hold_yn', res.buyHoldEnabled ? 'Y' : 'N');
                 }
             }
         } catch (e) {
@@ -347,6 +382,11 @@ const AiPaperTrading = () => {
                                         )}>
                                             {kisAutoEnabled ? 'AUTO ON' : 'AUTO OFF'}
                                         </span>
+                                        {kisBuyHold && (
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-500/15 text-amber-400 border-amber-500/30">
+                                                수동 관망중 (매수중단)
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="text-[11px] text-slate-400">
                                         운영시간: <span className="text-[var(--theme-text)] font-semibold">평일 09:00~15:30 (정규장 전용 · 장후매매 미지원)</span> · 30분 AI 매수 + 1분 손절(-3%)·익절·상한가(+25%↑, 장기 제외) · 매입금{' '}
@@ -362,7 +402,7 @@ const AiPaperTrading = () => {
                                         </div>
                                     )}
                                 </div>
-                                <div className="flex items-center gap-2.5 shrink-0">
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
                                     <button
                                         type="button"
                                         role="switch"
@@ -382,6 +422,19 @@ const AiPaperTrading = () => {
                                                 kisAutoEnabled ? 'translate-x-6' : 'translate-x-0'
                                             )}
                                         />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleToggleKisBuyHold}
+                                        disabled={kisBuyHoldToggling}
+                                        className={classNames(
+                                            'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all disabled:opacity-50',
+                                            kisBuyHold
+                                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-400 shadow-md shadow-amber-500/20'
+                                                : 'bg-[var(--theme-bg)] hover:bg-amber-500/10 text-amber-400 border-amber-500/40'
+                                        )}
+                                    >
+                                        {kisBuyHold ? '▶ 매수 재개' : '⏸ 관망 (매수중단)'}
                                     </button>
                                     <button
                                         onClick={handleRunKisAiNow}
