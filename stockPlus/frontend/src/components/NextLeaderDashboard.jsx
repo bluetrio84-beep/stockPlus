@@ -30,6 +30,22 @@ const NextLeaderDashboard = () => {
     const [isReasonHelpOpen, setIsReasonHelpOpen] = useState(false); 
 
     const [reviewData, setReviewData] = useState({ modelPerformance: [], pastRecommendations: [], summary: {} });
+    const [aiStrategyMode, setAiStrategyMode] = useState('BALANCED');
+
+    useEffect(() => {
+        fetch('/api/admin/collector/config', { headers: getAuthHeader() })
+            .then(res => res.ok ? res.json() : null)
+            .then(conf => {
+                if (conf?.ai_strategy_mode) setAiStrategyMode(conf.ai_strategy_mode);
+            })
+            .catch(() => {});
+        fetch('/api/admin/intelligence/ai-review', { headers: getAuthHeader() })
+            .then(res => res.ok ? res.json() : null)
+            .then(json => {
+                if (json?.modelPerformance) setReviewData(prev => prev.modelPerformance?.length ? prev : json);
+            })
+            .catch(() => {});
+    }, []);
 
     const fetchNextLeaders = async (date) => {
         try {
@@ -780,17 +796,33 @@ const NextLeaderDashboard = () => {
                             </div>
                         </div>
                         <div className="p-6 bg-[var(--theme-bg)] border-t border-[var(--theme-border)] transition-colors duration-500">
-                            <div className="bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20 rounded-2xl p-4 mb-4 text-left transition-colors">
-                                <h4 className="text-[var(--theme-point)] font-black text-[10px] uppercase tracking-widest mb-2 flex items-center gap-2 transition-colors">
-                                    <Activity size={14} /> 균형분석 Total Score Formula (데이터 수집에서 변경 가능)
-                                </h4>
-                                <p className="text-[var(--theme-text)] text-sm font-black tracking-tight transition-colors">
-                                    Total = (Q × 0.6) + (AI Ensemble × 0.4)
-                                </p>
-                                <p className="text-slate-500 text-[10px] mt-1 font-bold leading-relaxed transition-colors">
-                                    AI 앙상블은 LSTM(20%), TCN(10%), PatchTST(35%), XGBoost(35%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.
-                                </p>
-                            </div>
+                            {(() => {
+                                const formulaMap = {
+                                    STABLE: { label: '안정형 (STABLE)', q: '0.7', ai: '0.3' },
+                                    NEUTRAL: { label: '중립형 (NEUTRAL)', q: '0.5', ai: '0.5' },
+                                    AGGRESSIVE: { label: '공격형 (AGGRESSIVE)', q: '0.4', ai: '0.6' },
+                                    DEEP_AI: { label: 'AI 주도형 (DEEP_AI)', q: '0.3', ai: '0.7' },
+                                    BALANCED: { label: '균형분석 (BALANCED)', q: '0.6', ai: '0.4' },
+                                };
+                                const f = formulaMap[aiStrategyMode] || formulaMap.BALANCED;
+                                const getW = (m, def) => {
+                                    const found = (reviewData.modelPerformance || []).find(x => String(x.model_name).toUpperCase() === m);
+                                    return found && found.weight != null ? Math.round(Number(found.weight)) : def;
+                                };
+                                return (
+                                    <div className="bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20 rounded-2xl p-4 mb-4 text-left transition-colors">
+                                        <h4 className="text-[var(--theme-point)] font-black text-[10px] uppercase tracking-widest mb-2 flex items-center gap-2 transition-colors">
+                                            <Activity size={14} /> {f.label} Total Score Formula (데이터 수집에서 변경 가능)
+                                        </h4>
+                                        <p className="text-[var(--theme-text)] text-sm font-black tracking-tight transition-colors">
+                                            Total = (Q × {f.q}) + (AI Ensemble × {f.ai})
+                                        </p>
+                                        <p className="text-slate-500 text-[10px] mt-1 font-bold leading-relaxed transition-colors">
+                                            AI 앙상블은 LSTM({getW('LSTM', 20)}%), TCN({getW('TCN', 10)}%), PatchTST({getW('PATCHTST', 35)}%), XGBoost({getW('XGB', 35)}%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.
+                                        </p>
+                                    </div>
+                                );
+                            })()}
                             <button onClick={() => setIsHelpModalOpen(false)} className="w-full py-3 bg-[var(--theme-point)] text-white font-black rounded-xl hover:bg-[var(--theme-point)]/80 transition-all shadow-lg shadow-[var(--theme-point)]/20 active:scale-95 transition-colors">이해했습니다</button>
                         </div>
                     </div>
