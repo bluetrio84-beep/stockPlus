@@ -258,10 +258,10 @@ public class KisVtsTradeService {
 
     private double getTakeProfitPct(String style) {
         return switch (normalizeStyle(style)) {
-            case "SCALP" -> 3.5;
-            case "MID" -> 15.0;
+            case "SCALP" -> 3.0;
+            case "MID" -> 13.0;
             case "LONG" -> 66.0;
-            default -> 7.0;
+            default -> 6.0;
         };
     }
 

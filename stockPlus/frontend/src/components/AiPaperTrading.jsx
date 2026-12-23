@@ -656,9 +656,9 @@ const AiPaperTrading = () => {
                                                                 disabled={kisStyleSaving}
                                                                 className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px] font-bold outline-none focus:border-indigo-500"
                                                             >
-                                                                <option value="SCALP">⚡ 단타 (+3.5%)</option>
-                                                                <option value="SWING">🌊 스윙 (+7%)</option>
-                                                                <option value="MID">🏔️ 중기 (+15%)</option>
+                                                                <option value="SCALP">⚡ 단타 (+3%)</option>
+                                                                <option value="SWING">🌊 스윙 (+6%)</option>
+                                                                <option value="MID">🏔️ 중기 (+13%)</option>
                                                                 <option value="LONG">🦅 장기 (+66%)</option>
                                                             </select>
                                                         </td>
