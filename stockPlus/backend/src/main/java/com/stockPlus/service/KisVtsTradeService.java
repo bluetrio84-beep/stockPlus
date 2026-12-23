@@ -659,6 +659,9 @@ public class KisVtsTradeService {
                             odno.isEmpty() ? "" : (" (" + odno + ")"));
                     paperMapper.insertTrade(KIS_LOG_USR_ID, cleanCode, sName, isBuy ? "BUY" : "SELL",
                             qty, execPx, amt, 0L, 0L, reason);
+                    paperMapper.insertLog(KIS_LOG_USR_ID,
+                            String.format("사용자 수동 주문 · %s (%s) %d주", sName, cleanCode, qty),
+                            reason);
                 } catch (Exception ex) {
                     log.warn(">>> [KIS VTS ORDER] DB trade record warning: {}", ex.getMessage());
                 }
