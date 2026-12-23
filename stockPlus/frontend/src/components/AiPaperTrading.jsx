@@ -823,32 +823,22 @@ const AiPaperTrading = () => {
                                     <h2 className="text-sm font-bold">일별 평가손익 · 등락률 리포트 ({dailyHistory.length}일)</h2>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const s = new Date(Date.now() + 9 * 3600 * 1000 - 7 * 86400 * 1000).toISOString().slice(0, 10);
-                                            const e = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-                                            setDailyStartDate(s);
-                                            setDailyEndDate(e);
-                                            loadDailyHistory(s, e);
-                                        }}
-                                        className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-indigo-500 text-[11px] font-semibold"
-                                    >
-                                        7일
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const s = new Date(Date.now() + 9 * 3600 * 1000 - 30 * 86400 * 1000).toISOString().slice(0, 10);
-                                            const e = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-                                            setDailyStartDate(s);
-                                            setDailyEndDate(e);
-                                            loadDailyHistory(s, e);
-                                        }}
-                                        className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-indigo-500 text-[11px] font-semibold"
-                                    >
-                                        30일
-                                    </button>
+                                    {[7, 10, 15, 30].map((days) => (
+                                        <button
+                                            key={days}
+                                            type="button"
+                                            onClick={() => {
+                                                const s = new Date(Date.now() + 9 * 3600 * 1000 - days * 86400 * 1000).toISOString().slice(0, 10);
+                                                const e = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+                                                setDailyStartDate(s);
+                                                setDailyEndDate(e);
+                                                loadDailyHistory(s, e);
+                                            }}
+                                            className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-indigo-500 text-[11px] font-semibold"
+                                        >
+                                            {days}일
+                                        </button>
+                                    ))}
                                     <input
                                         type="date"
                                         value={dailyStartDate}

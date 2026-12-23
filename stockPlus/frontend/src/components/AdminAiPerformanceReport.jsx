@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Award, Bot, Brain, RefreshCw, TrendingUp, BarChart3, CheckCircle2, XCircle, Clock } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from 'recharts';
-import { fetchAiPerformanceReport } from '../api/stockApi';
+import { fetchAiPerformanceReport, fetchKisDailyHistory } from '../api/stockApi';
 import classNames from 'classnames';
 
 const fmtWon = (v) => `${Math.round(Number(v) || 0).toLocaleString()}원`;
@@ -11,6 +11,28 @@ const AdminAiPerformanceReport = () => {
     const [loading, setLoading] = useState(true);
     const [kisDailyPage, setKisDailyPage] = useState(1);
     const KIS_DAILY_PAGE_SIZE = 5;
+
+    const todayIso = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    const defaultStartIso = new Date(Date.now() + 9 * 3600 * 1000 - 30 * 86400 * 1000).toISOString().slice(0, 10);
+    const [dailyStartDate, setDailyStartDate] = useState(defaultStartIso);
+    const [dailyEndDate, setDailyEndDate] = useState(todayIso);
+    const [customDailyList, setCustomDailyList] = useState(null);
+    const [dailyLoading, setDailyLoading] = useState(false);
+
+    const loadKisDailyRange = useCallback(async (s = dailyStartDate, e = dailyEndDate) => {
+        setDailyLoading(true);
+        try {
+            const list = await fetchKisDailyHistory(s, e);
+            if (Array.isArray(list)) {
+                setCustomDailyList(list);
+                setKisDailyPage(1);
+            }
+        } catch (err) {
+            console.error('Failed to load KIS daily range:', err);
+        } finally {
+            setDailyLoading(false);
+        }
+    }, [dailyStartDate, dailyEndDate]);
 
     const loadReport = useCallback(async () => {
         setLoading(true);
@@ -34,8 +56,10 @@ const AdminAiPerformanceReport = () => {
     const ms = report?.modelSummary || {};
     const kt = report?.kisTradeStats || {};
     const trend = Array.isArray(report?.dailyModelTrend) ? report.dailyModelTrend : [];
-    const kisDaily = Array.isArray(report?.kisDailyList) ? report.kisDailyList : [];
-    const kisDailyAsc = [...kisDaily].reverse();
+    const kisDaily = Array.isArray(customDailyList)
+        ? customDailyList
+        : (Array.isArray(report?.kisDailyList) ? report.kisDailyList : []);
+    const kisDailyAsc = [...kisDaily].map(d => ({ ...d, dt: d.dt || (d.tradeDate ? d.tradeDate.slice(5).replace('-', '.') : '') })).reverse();
     const kisDailyTotalPages = Math.max(1, Math.ceil(kisDaily.length / KIS_DAILY_PAGE_SIZE));
     const pagedKisDaily = kisDaily.slice((kisDailyPage - 1) * KIS_DAILY_PAGE_SIZE, kisDailyPage * KIS_DAILY_PAGE_SIZE);
     const kisStrategyStats = Array.isArray(report?.kisStrategyStats) ? report.kisStrategyStats : [];
@@ -293,34 +317,75 @@ const AdminAiPerformanceReport = () => {
 
                 {/* KIS 모의투자 일별 성적표 */}
                 <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
-                    <div className="px-4 py-3 border-b border-[var(--theme-border)] flex items-center justify-between gap-2">
-                        <h2 className="text-sm font-black flex items-center gap-2">
-                            <Bot size={15} className="text-emerald-400" />
-                            KIS 모의투자 일별 성적표 요약 ({kisDaily.length}일)
-                        </h2>
-                        {kisDailyTotalPages > 1 && (
-                            <div className="flex items-center gap-1.5 text-[11px]">
+                    <div className="px-4 py-3 border-b border-[var(--theme-border)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <h2 className="text-sm font-black flex items-center gap-2">
+                                <Bot size={15} className="text-emerald-400" />
+                                KIS 모의투자 일별 성적표 요약 ({kisDaily.length}일)
+                            </h2>
+                            {kisDailyTotalPages > 1 && (
+                                <div className="flex items-center gap-1.5 text-[11px]">
+                                    <button
+                                        type="button"
+                                        disabled={kisDailyPage <= 1}
+                                        onClick={() => setKisDailyPage(p => Math.max(1, p - 1))}
+                                        className="px-2 py-1 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)]/60 disabled:opacity-30 font-bold"
+                                    >
+                                        이전
+                                    </button>
+                                    <span className="font-mono font-bold text-slate-400 px-1">
+                                        {kisDailyPage} / {kisDailyTotalPages}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={kisDailyPage >= kisDailyTotalPages}
+                                        onClick={() => setKisDailyPage(p => Math.min(kisDailyTotalPages, p + 1))}
+                                        className="px-2 py-1 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)]/60 disabled:opacity-30 font-bold"
+                                    >
+                                        다음
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            {[7, 10, 15, 30].map((days) => (
                                 <button
+                                    key={days}
                                     type="button"
-                                    disabled={kisDailyPage <= 1}
-                                    onClick={() => setKisDailyPage(p => Math.max(1, p - 1))}
-                                    className="px-2 py-1 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)]/60 disabled:opacity-30 font-bold"
+                                    onClick={() => {
+                                        const s = new Date(Date.now() + 9 * 3600 * 1000 - days * 86400 * 1000).toISOString().slice(0, 10);
+                                        const e = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+                                        setDailyStartDate(s);
+                                        setDailyEndDate(e);
+                                        loadKisDailyRange(s, e);
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-indigo-500 text-[11px] font-semibold"
                                 >
-                                    이전
+                                    {days}일
                                 </button>
-                                <span className="font-mono font-bold text-slate-400 px-1">
-                                    {kisDailyPage} / {kisDailyTotalPages}
-                                </span>
-                                <button
-                                    type="button"
-                                    disabled={kisDailyPage >= kisDailyTotalPages}
-                                    onClick={() => setKisDailyPage(p => Math.min(kisDailyTotalPages, p + 1))}
-                                    className="px-2 py-1 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)]/60 disabled:opacity-30 font-bold"
-                                >
-                                    다음
-                                </button>
-                            </div>
-                        )}
+                            ))}
+                            <input
+                                type="date"
+                                value={dailyStartDate}
+                                onChange={(e) => setDailyStartDate(e.target.value)}
+                                className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px]"
+                            />
+                            <span className="text-slate-500">~</span>
+                            <input
+                                type="date"
+                                value={dailyEndDate}
+                                onChange={(e) => setDailyEndDate(e.target.value)}
+                                className="px-2 py-1 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px]"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => loadKisDailyRange(dailyStartDate, dailyEndDate)}
+                                disabled={dailyLoading}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold disabled:opacity-50"
+                            >
+                                {dailyLoading ? '조회중...' : '조회'}
+                            </button>
+                        </div>
                     </div>
                     <div className="overflow-x-auto">
                         <table className="w-full text-xs">
@@ -347,8 +412,8 @@ const AdminAiPerformanceReport = () => {
                                         const dr = Number(d.dailyReturnRate || 0);
                                         const cr = Number(d.cumReturnRate || 0);
                                         return (
-                                            <tr key={d.dt} className="hover:bg-[var(--theme-bg)]/30">
-                                                <td className="px-4 py-2.5 font-mono font-bold">{d.dt}</td>
+                                            <tr key={d.tradeDate || d.dt} className="hover:bg-[var(--theme-bg)]/30">
+                                                <td className="px-4 py-2.5 font-mono font-bold">{d.tradeDate || d.dt}</td>
                                                 <td className="px-3 py-2.5 text-right font-bold">{fmtWon(d.totalAssets)}</td>
                                                 <td className={classNames('px-3 py-2.5 text-right font-bold', ep > 0 ? 'text-rose-400' : ep < 0 ? 'text-blue-400' : 'text-slate-300')}>
                                                     {ep > 0 ? '+' : ''}{fmtWon(ep)}
