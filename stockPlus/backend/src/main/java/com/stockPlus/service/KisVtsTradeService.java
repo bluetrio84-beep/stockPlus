@@ -647,7 +647,7 @@ public class KisVtsTradeService {
                     double execPx = price > 0 ? price : 0.0;
                     if (execPx <= 0) {
                         try {
-                            StockPriceDto dto = kisStockService.getCurrentPrice(cleanCode);
+                            StockPriceDto dto = kisStockService.fetchCurrentPrice(cleanCode).block();
                             if (dto != null && dto.getCurrentPrice() != null) {
                                 execPx = parseDouble(dto.getCurrentPrice());
                             }
