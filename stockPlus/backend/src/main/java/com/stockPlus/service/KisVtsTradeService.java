@@ -251,7 +251,7 @@ public class KisVtsTradeService {
 
     private long getMaxPerOrderWon(String style) {
         return switch (normalizeStyle(style)) {
-            case "SCALP" -> 10_000_000L;
+            case "SCALP" -> 13_000_000L;
             case "MID" -> 16_000_000L;
             case "LONG" -> 20_000_000L;
             default -> 13_000_000L;
