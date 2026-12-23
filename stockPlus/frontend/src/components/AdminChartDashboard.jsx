@@ -6,13 +6,13 @@ import { Maximize2, Loader2, X, TrendingUp, LayoutGrid, RefreshCw, Search, Spark
 import classNames from 'classnames';
 
 const getTileColor = (rate) => {
-    if (rate >= 3.0) return '#be123c';
-    if (rate >= 1.5) return '#e11d48';
-    if (rate > 0.0) return '#9f1239';
-    if (rate === 0) return '#334155';
-    if (rate <= -3.0) return '#1d4ed8';
-    if (rate <= -1.5) return '#2563eb';
-    return '#1e3a8a';
+    if (rate >= 2.5) return '#b91c1c';
+    if (rate >= 1.0) return '#dc2626';
+    if (rate > 0.0) return '#e11d48';
+    if (rate === 0) return '#475569';
+    if (rate <= -2.5) return '#1e40af';
+    if (rate <= -1.0) return '#1d4ed8';
+    return '#2563eb';
 };
 
 const AdminChartDashboard = () => {
@@ -110,18 +110,23 @@ const AdminChartDashboard = () => {
     };
 
     const CustomTreemapCell = (props) => {
-        const { x, y, width, height, depth, name, x: rateVal, y: aiScore, z: tradeAmt, signal } = props;
-        if (depth === 0 || width <= 4 || height <= 4 || !name) return null;
+        const { x, y, width, height, depth, name } = props;
+        if (depth === 0 || width <= 6 || height <= 6 || !name) return null;
 
-        const rate = Number(props.rate ?? rateVal ?? 0);
+        const item = filteredData.find(d => d.name === name);
+        const rate = item ? item.x : Number(props.rate ?? 0);
+        const aiScore = item ? item.y : Number(props.y ?? 50);
+        const tradeAmt = item ? item.z : Number(props.z ?? 0);
+        const signal = item ? item.signal : (props.signal || 'WAIT');
+
         const bg = getTileColor(rate);
         const isSelected = activeSector?.name === name;
         const isBuy = signal === 'BUY';
-        const showName = width > 46 && height > 28;
-        const showRate = width > 46 && height > 44;
-        const showMeta = width > 95 && height > 64;
-        const titleSize = width > 130 ? 13 : (width > 80 ? 11 : 9.5);
-        const maxChars = Math.max(3, Math.floor(width / (titleSize * 0.95)));
+        const showName = width > 52 && height > 30;
+        const showRate = width > 52 && height > 46;
+        const showMeta = width > 105 && height > 68;
+        const titleSize = width > 140 ? 13 : (width > 90 ? 11.5 : 10);
+        const maxChars = Math.max(3, Math.floor((width - 8) / (titleSize * 0.9)));
         const shortName = name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name;
 
         return (
@@ -138,36 +143,39 @@ const AdminChartDashboard = () => {
                     y={y + 1}
                     width={Math.max(0, width - 2)}
                     height={Math.max(0, height - 2)}
-                    rx={4}
+                    rx={3}
                     fill={bg}
-                    stroke={isSelected ? '#ffffff' : (isBuy ? '#fbbf24' : '#0b1120')}
-                    strokeWidth={isSelected ? 2.5 : (isBuy ? 1.8 : 1)}
+                    stroke={isSelected ? '#ffffff' : '#0f172a'}
+                    strokeWidth={isSelected ? 2.5 : 1.5}
                 />
                 {showName && (
                     <text
                         x={x + width / 2}
-                        y={y + height / 2 - (showRate ? (showMeta ? 12 : 7) : 0)}
+                        y={y + height / 2 - (showRate ? (showMeta ? 13 : 7) : 0)}
                         textAnchor="middle"
                         dominantBaseline="central"
                         fill="#ffffff"
+                        stroke="none"
                         fontSize={titleSize}
-                        fontWeight="800"
-                        style={{ pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.65)' }}
+                        fontWeight="700"
+                        fontFamily="Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+                        style={{ pointerEvents: 'none' }}
                     >
-                        {shortName}
+                        {isBuy ? `★ ${shortName}` : shortName}
                     </text>
                 )}
                 {showRate && (
                     <text
                         x={x + width / 2}
-                        y={y + height / 2 + (showMeta ? 4 : 8)}
+                        y={y + height / 2 + (showMeta ? 4 : 9)}
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fill="#f8fafc"
-                        fontSize={Math.max(9, titleSize - 1)}
-                        fontWeight="900"
-                        fontFamily="monospace"
-                        style={{ pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.65)' }}
+                        fill="#ffffff"
+                        stroke="none"
+                        fontSize={Math.max(9.5, titleSize - 1)}
+                        fontWeight="800"
+                        fontFamily="Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+                        style={{ pointerEvents: 'none' }}
                     >
                         {rate > 0 ? `+${rate.toFixed(2)}%` : `${rate.toFixed(2)}%`}
                     </text>
@@ -175,15 +183,17 @@ const AdminChartDashboard = () => {
                 {showMeta && (
                     <text
                         x={x + width / 2}
-                        y={y + height / 2 + 20}
+                        y={y + height / 2 + 21}
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fill={isBuy ? '#fde047' : '#cbd5e1'}
-                        fontSize={9}
-                        fontWeight="700"
+                        fill="rgba(255,255,255,0.85)"
+                        stroke="none"
+                        fontSize={9.5}
+                        fontWeight="600"
+                        fontFamily="Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
                         style={{ pointerEvents: 'none' }}
                     >
-                        {isBuy ? `★BUY · AI ${aiScore}점` : `AI ${aiScore}점 · ${Math.round(tradeAmt).toLocaleString()}억`}
+                        {isBuy ? `BUY · AI ${aiScore}점` : `AI ${aiScore}점 · ${Math.round(tradeAmt).toLocaleString()}억`}
                     </text>
                 )}
             </g>
