@@ -723,7 +723,7 @@ public class KisVtsTradeService {
             double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
             double refPrice = parseDouble(String.valueOf(cand.getOrDefault("priceAtRecom", 0)));
 
-            if (heldCodes.contains(code) || score < 60.0 || refPrice <= 0) continue;
+            if (heldCodes.contains(code) || score < 65.0 || refPrice <= 0) continue;
 
             // [v17.34] 실시간 캔들·이평선·거래량·윗꼬리 매매 기법 검증
             Map<String, Object> candleCheck = evaluateLiveCandleEntry(code, name, refPrice);
