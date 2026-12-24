@@ -207,10 +207,16 @@ class MegaCollector:
                                             for row in rows:
                                                 try:
                                                     parts = [pt.strip() for pt in re.split(r'[\n\t]', row.inner_text()) if pt.strip()]
-                                                    # 구성 종목 테이블 행은 [순위(숫자), 종목명, 현재가, 등락률(%), ...] 구조
+                                                    # 구성 종목 테이블 행은 [순위(숫자), (선택: 1글자 이니셜 아바타), 종목명, 현재가, 등락률(%), ...] 구조
+                                                    # 로고 이미지 대신 텍스트 이니셜(1글자)이 렌더링되는 종목은 parts[1]이 1글자이므로 parts[2]가 실제 종목명
                                                     if len(parts) >= 4 and parts[0].isdigit():
-                                                        name = parts[1]
-                                                        rate_str = next((p for p in parts[2:] if '%' in p), "")
+                                                        if len(parts[1]) == 1 and len(parts) >= 5 and not re.match(r'^[\d,.-]+$', parts[2]):
+                                                            name = parts[2]
+                                                            rate_candidates = parts[3:]
+                                                        else:
+                                                            name = parts[1]
+                                                            rate_candidates = parts[2:]
+                                                        rate_str = next((p for p in rate_candidates if '%' in p), "")
                                                         rate_m = re.search(r'([-+]?\d*\.?\d+)', rate_str)
                                                         if name and rate_m and name != '종목명':
                                                             raw_val = float(rate_m.group(1)); sign = "+" if raw_val > 0 else ""
