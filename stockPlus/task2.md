@@ -22,6 +22,12 @@
   - 기존 70개 내륙 시군구 기준 좌표 보정 오차(MAE) 0.5px 미만.
 - **모바일 지도 스크롤 개선**: 모바일에서 지도 컨테이너에 무조건 적용되던 `touch-none` 때문에 위아래 페이지 스크롤이 막히던 문제를 해결. 기본값을 **`touch-pan-y` (스크롤 우선)**로 변경하고 모바일 높이 조정(`h-[400px]`), 줌 컨트롤 상단에 **`잠금/이동` 토글 버튼**(`sm:hidden`)을 추가해 필요할 때만 자유 드래그 패닝(`touch-none`) 가능. (PC는 기존 드래그 패닝 그대로 유지)
 
+### 4. PC 시황홈 좌측 3단 밸런스 완성 (`DAILY REPORT MAGAZINE` + `주요 증시 캘린더`) ([MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx), [useMarketHome.js](file:///Projects/stockPlus/frontend/src/components/useMarketHome.js))
+- **좌측 8열 하단 공백 해소**: `시가총액 주도주 TOP 5` 아래에 3단(7열 + 5열) 추가:
+  - **7열**: `DAILY REPORT MAGAZINE` 최신 요약 카드 (날짜·건수 배지, 제목, 한 줄 요약, 핵심 브리핑 2줄, 인포그래픽 썸네일, 추천 TOP PICKS 6종목 칩, 클릭 시 `/admin/magazine`).
+  - **5열**: `주요 증시 캘린더` 카드 (`api/dashboard/market-calendar-disclosures` 다가오는 주요 일정 5건, 카테고리·핵심·D-Day 배지, 클릭 시 `/market-cap`).
+- **우측 `오늘의 증시·부동산 주요뉴스` 하단 정렬**: 우측 컬럼을 `flex flex-col gap-6`으로 전환하고 뉴스 카드에 `flex-1` + 리스트 `basis-0 min-h-[420px]`를 적용해 좌측 3단 하단선과 정확히 일치하도록 개선.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍

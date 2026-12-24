@@ -1,8 +1,8 @@
 import React from 'react';
 import classNames from 'classnames';
 import {
-    Activity, ArrowUpRight, ArrowDownRight, Bot, Building2, ChevronRight,
-    Globe2, Newspaper, RefreshCw, Sparkles, TrendingUp, BarChart3, CandlestickChart, LineChart
+    Activity, ArrowUpRight, ArrowDownRight, Bot, Building2, Calendar, ChevronRight,
+    FileText, Globe2, Newspaper, RefreshCw, Sparkles, TrendingUp, BarChart3, CandlestickChart, LineChart
 } from 'lucide-react';
 import { MARKET_HOME_SYMBOLS } from './useMarketHome';
 import MarketHomeChart from './MarketHomeChart';
@@ -67,6 +67,7 @@ const MarketHomeDesktop = ({ logic }) => {
         chartData, chartType, setChartType, isChartLoading,
         insight, news, realEstateNews, newsTab, setNewsTab,
         realEstateSummary, realEstateTop, topLeaders,
+        latestMagazine, calendarEvents,
         lastUpdated, isRefreshing, handleManualRefresh,
         isRefreshingInsight, handleRefreshInsight
     } = logic;
@@ -273,10 +274,138 @@ const MarketHomeDesktop = ({ logic }) => {
                             )}
                         </div>
                     </div>
+
+                    {/* 3rd Tier: Daily Report Magazine Summary + Upcoming Market Calendar */}
+                    <div className="grid grid-cols-12 gap-6 items-stretch">
+                        {/* Daily Report Magazine Card (7 cols) */}
+                        <div
+                            onClick={() => navigate('/admin/magazine')}
+                            className="col-span-7 cursor-pointer bg-[var(--theme-header)]/95 border border-[var(--theme-border)] hover:border-amber-500/50 rounded-2xl p-5 shadow-lg transition-all flex flex-col justify-between gap-3"
+                        >
+                            <div>
+                                <div className="flex items-center justify-between gap-2 mb-3">
+                                    <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2 min-w-0">
+                                        <FileText size={16} className="text-amber-400 shrink-0" />
+                                        <span className="truncate">DAILY REPORT MAGAZINE</span>
+                                        {latestMagazine?.reportDate && (
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0 tabular-nums">
+                                                {latestMagazine.reportDate} · {latestMagazine.reportCount || 0}건
+                                            </span>
+                                        )}
+                                    </h3>
+                                    <span className="text-xs font-bold text-amber-400 hover:underline flex items-center gap-0.5 shrink-0">
+                                        매거진 보기 <ChevronRight size={14} />
+                                    </span>
+                                </div>
+
+                                {latestMagazine ? (
+                                    <div className="flex items-start gap-4">
+                                        <div className="flex-1 min-w-0 space-y-2.5">
+                                            <div className="text-sm font-black text-[var(--theme-text)] leading-snug line-clamp-2">
+                                                {latestMagazine.summary?.title || latestMagazine.title}
+                                            </div>
+                                            {latestMagazine.summary?.oneLineSummary && (
+                                                <div className="text-xs font-medium text-[var(--theme-text)]/80 bg-[var(--theme-bg)]/60 border border-[var(--theme-border)]/70 rounded-xl px-3 py-2 leading-relaxed line-clamp-3">
+                                                    “{latestMagazine.summary.oneLineSummary}”
+                                                </div>
+                                            )}
+                                            {(latestMagazine.summary?.globalBriefing?.highlights || []).length > 0 && (
+                                                <ul className="space-y-1 text-[11px] text-slate-400">
+                                                    {latestMagazine.summary.globalBriefing.highlights.slice(0, 2).map((h, i) => (
+                                                        <li key={i} className="truncate">• {h}</li>
+                                                    ))}
+                                                </ul>
+                                            )}
+                                        </div>
+                                        {latestMagazine.summary?.cardImages?.[0] && (
+                                            <img
+                                                src={latestMagazine.summary.cardImages[0]}
+                                                alt="데일리 인포그래픽"
+                                                loading="lazy"
+                                                className="w-28 h-36 rounded-xl object-cover shrink-0 border border-[var(--theme-border)] bg-slate-950 shadow"
+                                            />
+                                        )}
+                                    </div>
+                                ) : (
+                                    <div className="py-8 text-center text-xs text-slate-400 bg-[var(--theme-bg)]/40 rounded-xl border border-dashed border-[var(--theme-border)]">
+                                        최신 데일리 리포트 매거진이 없거나 관리자 로그인이 필요합니다.
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 추천 종목 미니 칩 */}
+                            {(latestMagazine?.summary?.topPicks?.rows || []).length > 0 && (
+                                <div className="pt-2.5 border-t border-[var(--theme-border)]/60">
+                                    <div className="text-[10px] font-black text-slate-400 mb-1.5">오늘의 추천 TOP PICKS</div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {latestMagazine.summary.topPicks.rows.slice(0, 6).map((r, idx) => (
+                                            <span
+                                                key={idx}
+                                                className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/25 truncate max-w-[140px]"
+                                            >
+                                                {r.stock}
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Upcoming Market Calendar Card (5 cols) */}
+                        <div className="col-span-5 bg-[var(--theme-header)]/95 border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg flex flex-col">
+                            <div className="flex items-center justify-between gap-2 mb-3">
+                                <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2 min-w-0">
+                                    <Calendar size={16} className="text-emerald-400 shrink-0" />
+                                    <span className="truncate">주요 증시 캘린더</span>
+                                </h3>
+                                <button
+                                    onClick={() => navigate('/market-cap')}
+                                    className="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-0.5 cursor-pointer shrink-0"
+                                >
+                                    전체 일정 <ChevronRight size={14} />
+                                </button>
+                            </div>
+                            <div className="space-y-2 flex-1">
+                                {calendarEvents.length > 0 ? calendarEvents.slice(0, 5).map((ev, idx) => (
+                                    <div
+                                        key={idx}
+                                        className="p-2.5 rounded-xl bg-[var(--theme-bg)]/60 border border-[var(--theme-border)]/70 flex items-start justify-between gap-2"
+                                    >
+                                        <div className="min-w-0 space-y-1">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className={classNames(
+                                                    'px-1.5 py-0.5 rounded text-[9.5px] font-black border',
+                                                    ev.impact === 'HIGH'
+                                                        ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                                                        : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+                                                )}>
+                                                    {ev.category}
+                                                </span>
+                                                <span className="text-[10.5px] font-bold text-amber-400 tabular-nums">{ev.date}</span>
+                                                {ev.dDay && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[9.5px] font-black tabular-nums">
+                                                        {ev.dDay}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="text-xs font-bold text-[var(--theme-text)] leading-snug line-clamp-1">
+                                                {ev.title}
+                                            </div>
+                                        </div>
+                                        {ev.impact === 'HIGH' && (
+                                            <span className="text-[9.5px] font-black text-rose-400 shrink-0 mt-0.5">핵심</span>
+                                        )}
+                                    </div>
+                                )) : (
+                                    <div className="py-8 text-center text-xs text-slate-400">증시 일정을 불러오는 중...</div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 {/* Right 4 Cols: AI Insight + Real Estate + News */}
-                <div className="col-span-4 space-y-6">
+                <div className="col-span-4 flex flex-col gap-6 min-h-0">
                     {/* AI Market Insight Card */}
                     <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[340px]">
                         <div
@@ -364,7 +493,7 @@ const MarketHomeDesktop = ({ logic }) => {
                     </div>
 
                     {/* Naver Finance & Real Estate Main News (Tab Switch) */}
-                    <div className="bg-[var(--theme-header)]/95 border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg">
+                    <div className="bg-[var(--theme-header)]/95 border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg flex-1 flex flex-col min-h-0">
                         <div className="flex items-center justify-between gap-2 mb-3">
                             <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2 min-w-0">
                                 <Newspaper size={16} className="text-emerald-400 shrink-0" />
@@ -397,7 +526,7 @@ const MarketHomeDesktop = ({ logic }) => {
                                 </button>
                             </div>
                         </div>
-                        <div className="space-y-2.5 max-h-[420px] overflow-y-auto custom-scrollbar pr-0.5">
+                        <div className="space-y-2.5 flex-1 basis-0 min-h-[420px] overflow-y-auto custom-scrollbar pr-0.5">
                             {(newsTab === 'stock' ? news : realEstateNews).length > 0 ? (newsTab === 'stock' ? news : realEstateNews).map((item, idx) => (
                                 <a
                                     key={item.link || idx}

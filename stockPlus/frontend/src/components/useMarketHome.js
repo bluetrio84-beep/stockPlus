@@ -9,7 +9,8 @@ import {
     fetchNaverRealEstateNews,
     fetchRealEstateSummary,
     fetchRealEstateRankings,
-    fetchMarketCapRankings
+    fetchMarketCapRankings,
+    fetchMarketCalendarDisclosures
 } from '../api/stockApi';
 
 export const MARKET_HOME_SYMBOLS = {
@@ -53,6 +54,8 @@ export const useMarketHome = () => {
     const [realEstateSummary, setRealEstateSummary] = useState(null);
     const [realEstateTop, setRealEstateTop] = useState([]);
     const [topLeaders, setTopLeaders] = useState([]);
+    const [latestMagazine, setLatestMagazine] = useState(null);
+    const [calendarEvents, setCalendarEvents] = useState([]);
     const [lastUpdated, setLastUpdated] = useState(null);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isRefreshingInsight, setIsRefreshingInsight] = useState(false);
@@ -98,13 +101,23 @@ export const useMarketHome = () => {
 
     const loadContextPanels = useCallback(async () => {
         try {
-            const [insightRes, newsRes, reNewsRes, reSummaryRes, reRankRes, capRes] = await Promise.allSettled([
+            const [insightRes, newsRes, reNewsRes, reSummaryRes, reRankRes, capRes, calRes, magRes] = await Promise.allSettled([
                 fetchMarketInsightDetail(),
                 fetchNaverMainNews(8),
                 fetchNaverRealEstateNews(8),
                 fetchRealEstateSummary('KB', 'WEEKLY', ''),
                 fetchRealEstateRankings('KB', 'WEEKLY', '', 'ALL', 'UP', 5),
-                fetchMarketCapRankings('KOSPI', 'marketValue', 1, 5, true)
+                fetchMarketCapRankings('KOSPI', 'marketValue', 1, 5, true),
+                fetchMarketCalendarDisclosures(),
+                (async () => {
+                    const token = localStorage.getItem('token');
+                    if (!token) return null;
+                    const res = await fetch('/api/admin/magazine', {
+                        headers: { Authorization: `Bearer ${token}` }
+                    });
+                    if (!res.ok) return null;
+                    return await res.json();
+                })()
             ]);
 
             if (insightRes.status === 'fulfilled' && insightRes.value) setInsight(insightRes.value);
@@ -118,6 +131,12 @@ export const useMarketHome = () => {
                 setTopLeaders(capRes.value.rankings.slice(0, 5));
             } else if (capRes.status === 'fulfilled' && Array.isArray(capRes.value)) {
                 setTopLeaders(capRes.value.slice(0, 5));
+            }
+            if (calRes.status === 'fulfilled' && Array.isArray(calRes.value?.calendar)) {
+                setCalendarEvents(calRes.value.calendar.slice(0, 6));
+            }
+            if (magRes.status === 'fulfilled' && magRes.value?.found && magRes.value?.magazine) {
+                setLatestMagazine(magRes.value.magazine);
             }
         } catch (e) {
             console.error('MarketHome context panels error:', e);
@@ -172,6 +191,8 @@ export const useMarketHome = () => {
         realEstateSummary,
         realEstateTop,
         topLeaders,
+        latestMagazine,
+        calendarEvents,
         lastUpdated,
         isRefreshing,
         handleManualRefresh,
