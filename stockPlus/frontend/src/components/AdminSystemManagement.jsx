@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, Users, Box, Search, Plus, Edit2, Trash2, X, Save, Loader2, AlertTriangle, ChevronLeft, ChevronRight, AlertCircle, Filter, Calendar, UserCheck, UserX, Shield, UserPlus, Key, Link, Globe, Wallet, BarChart3, ChevronDown, Database, RefreshCw } from 'lucide-react';
+import { Settings, Users, Box, Search, Plus, Edit2, Trash2, X, Save, Loader2, AlertTriangle, ChevronLeft, ChevronRight, AlertCircle, Filter, Calendar, UserCheck, UserX, Shield, UserPlus, Key, Link, Globe, Wallet, BarChart3, ChevronDown, Database, RefreshCw, Smartphone, Download } from 'lucide-react';
 import { getAuthHeader } from '../api/stockApi';
 import classNames from 'classnames';
 
@@ -265,12 +265,86 @@ const AdminSystemManagement = () => {
                         { id: 'stocks', name: '상장종목', icon: Box, color: 'indigo' },
                         { id: 'holidays', name: '공휴일', icon: Calendar, color: 'cyan' },
                         { id: 'users', name: '사용자', icon: Users, color: 'rose' },
-                        { id: 'api', name: 'API 가이드', icon: Link, color: 'amber' }
+                        { id: 'api', name: 'API 가이드', icon: Link, color: 'amber' },
+                        { id: 'tmuxhub', name: 'tMuxHub', icon: Smartphone, color: 'emerald' }
                     ].map(tab => (
                         <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={classNames("flex-1 lg:flex-none px-4 lg:px-6 py-1.5 lg:py-2 rounded-lg text-[10px] lg:text-xs font-black transition-all flex items-center justify-center gap-2 whitespace-nowrap", activeTab === tab.id ? `bg-${tab.color}-600 text-white shadow-lg` : "text-slate-500 hover:text-[var(--theme-text)]")}><tab.icon size={14} /> {tab.name}</button>
                     ))}
                 </div>
             </header>
+
+            {activeTab === 'tmuxhub' && (
+                <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 animate-in fade-in duration-300">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-6 shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+                        <div className="flex items-start gap-4">
+                            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center shadow-lg shrink-0">
+                                <Smartphone className="text-white" size={28} />
+                            </div>
+                            <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <h2 className="text-xl font-black text-[var(--theme-text)]">tMuxHub</h2>
+                                    <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">v1.0.0 · Android APK</span>
+                                </div>
+                                <p className="text-xs text-slate-400 mt-1">
+                                    나만의 멀티 에이전트(AGY · Codex · Claude) 모바일 음성 지시 &amp; tmux 원격 리모컨 앱
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={async () => {
+                                try {
+                                    const token = localStorage.getItem('token');
+                                    const res = await fetch('/api/admin/tmuxhub/download', {
+                                        headers: { 'Authorization': `Bearer ${token}` }
+                                    });
+                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                                    const blob = await res.blob();
+                                    const url = window.URL.createObjectURL(blob);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = 'tMuxHub.apk';
+                                    document.body.appendChild(a);
+                                    a.click();
+                                    a.remove();
+                                    window.URL.revokeObjectURL(url);
+                                } catch (e) {
+                                    setErrorPopup(`tMuxHub.apk 다운로드 실패: ${e.message}`);
+                                }
+                            }}
+                            className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white text-sm font-black shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shrink-0"
+                        >
+                            <Download size={18} />
+                            tMuxHub.apk 다운로드
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4">
+                            <div className="text-[11px] font-bold text-slate-400">지원 에이전트</div>
+                            <div className="text-sm font-black text-[var(--theme-text)] mt-1">AGY · Codex · Claude</div>
+                            <div className="text-[11px] text-emerald-400 mt-1">Unix 소켓 브리지 연동 완료</div>
+                        </div>
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4">
+                            <div className="text-[11px] font-bold text-slate-400">핵심 기능</div>
+                            <div className="text-sm font-black text-[var(--theme-text)] mt-1">지문 잠금 · 음성 STT · /usage</div>
+                            <div className="text-[11px] text-slate-400 mt-1">원터치 퀵 명령 및 작업 중단 지원</div>
+                        </div>
+                        <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4">
+                            <div className="text-[11px] font-bold text-slate-400">보안 방식</div>
+                            <div className="text-sm font-black text-[var(--theme-text)] mt-1">ADMIN 전용 다운로드</div>
+                            <div className="text-[11px] text-slate-400 mt-1">HTTPS 443 · 전용 내장 토큰</div>
+                        </div>
+                    </div>
+
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 space-y-2 text-xs text-slate-400">
+                        <div className="text-sm font-black text-[var(--theme-text)] mb-1">📱 설치 방법</div>
+                        <p>1. 위 <strong className="text-[var(--theme-text)]">[tMuxHub.apk 다운로드]</strong> 버튼을 눌러 스마트폰에 파일을 저장합니다.</p>
+                        <p>2. 다운로드된 파일을 열어 <strong className="text-[var(--theme-text)]">"출처를 알 수 없는 앱 허용"</strong> 후 설치합니다.</p>
+                        <p>3. 앱을 실행하고 지문 인증으로 열면 로그인 없이 바로 AGY · Codex · Claude에 지시할 수 있습니다.</p>
+                    </div>
+                </div>
+            )}
 
             {activeTab === 'stocks' && (
                 <div className="flex-1 min-h-0 flex flex-col gap-3 lg:gap-4 animate-in fade-in duration-300 transition-colors">

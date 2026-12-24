@@ -1,6 +1,30 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍
+## 🚀 최신 업데이트 현황 (v17.43) - `DAILY REPORT MAGAZINE` 부활(5장 카드뉴스·블로그 자동화) & AI 모의투자 전략 슬롯/속도 고도화 📰 🤖 ⚡
+
+### 1. `DAILY REPORT MAGAZINE` 부활 및 5장 인포그래픽 카드뉴스 · 네이버 블로그 임시저장 파이프라인
+- [DailyReportMagazineController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/DailyReportMagazineController.java), [DailyReportMagazineService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/DailyReportMagazineService.java), [DailyReportMagazine.jsx](file:///Projects/stockPlus/frontend/src/components/DailyReportMagazine.jsx), [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx):
+  - 좌측 메뉴(PC/모바일)에 `DAILY REPORT MAGAZINE`(`/admin/magazine`) 신설, `daily_report_magazine` DB 테이블 기반 날짜별 조회·수동 생성·원클릭 **네이버 블로그 임시저장**(`naver_blog_draft.py` 연동) 구현.
+- [daily_magazine_generator.py](file:///Projects/stockPlus/collector/daily_magazine_generator.py), [magazine_infographic.py](file:///Projects/stockPlus/collector/magazine_infographic.py), [Dockerfile](file:///Projects/stockPlus/collector/Dockerfile), [main.py](file:///Projects/stockPlus/collector/main.py), [snapshot_engine.py](file:///Projects/stockPlus/collector/snapshot_engine.py):
+  - 네이버 증권 리서치 v2 API 6개 카테고리(시황·투자·종목·산업·경제·채권 ~60~70건) + 글로벌 17개 지수·금리·환율·원자재(Yahoo/Naver 전일 종가 대비 오차 보정) + `macro_economic_calendar` 일정을 취합해 무료 Gemini 2단계(Map-Reduce) 요약 및 **추천 10선 10종목 고정** 생성.
+  - `fonts-nanum` + `Pretendard` 웹폰트 + 인라인 SVG 국기/테마 아이콘 기반 **웜 차콜+앰버/오렌지 테마 5장 분할 카드뉴스 PNG** 렌더링(Gemini 토큰 0원) 및 블로그 임시저장용 본문 HTML(섹션별 아이콘·공백·간결한 참고사항) 자동 생성.
+  - 개장일 매일 **오전 08:25** 자동 생성 스케줄 적용(공휴일 `market_holidays` 자동 휴식).
+
+### 2. KIS 모의투자 전략 슬롯 상한 · 자동 승격 · 대시보드 로딩 속도 개선 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [AiPaperTradingController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AiPaperTradingController.java))
+- **전략별 슬롯 상한(`1-1-3-2`) & V2 재배치**: `LONG 최대 1` · `MID 최대 1` · `SWING 최대 3` · 초과 시 `SCALP` 자동 배정으로 단타 최소 2슬롯 확보 (`RFHIC` 중기 유지, 기존 초과 `SWING` 재배치).
+- **AI 자동 승격(`promoteHoldingsIfEligible`)**: 보유 중인 스윙/단타 종목의 `Next-Leaders` 점수가 급등하고 상위 슬롯(`MID`/`LONG`)에 여석이 있을 때 자동 승격 및 판단일지 기록.
+- **대시보드 로딩 최적화**: 장중 **Stale-While-Revalidate**(`lastGoodDashboard` 즉시 반환 + 백그라운드 비동기 갱신) 및 장 마감 후 **10분 장기 캐시**(`AFTER_HOURS_CACHE_TTL_MS = 600_000L`) 적용.
+
+### 3. 수도권 SVG 히트맵 실제 행정경계 정밀화(부천 3구·화성 4구) 및 모바일 스크롤 개선 ([capitalMapPaths.js](file:///Projects/stockPlus/frontend/src/data/capitalMapPaths.js), [RealEstateMapGrid.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateMapGrid.jsx))
+- **실제 행정경계 반영 (`admdongkor ver20261001`, 79개 → 81개)**:
+  - **부천시**: 기존 통합 단일 폴리곤(`31050`)을 2024년 복원된 실제 3개 구(`31051 부천시원미구`, `31052 부천시소사구`, `31053 부천시오정구`)로 분리.
+  - **화성시**: 기존 수직 직선 임의 절단(`x=425.0, 466.0, 492.0`) 폴리곤을 제거하고 실제 4개 일반구(`31241 화성시만세구`, `31242 화성시효행구`, `31243 화성시병점구`, `31244 화성시동탄구`) 읍·면·동 병합 경계로 교체.
+  - 기존 70개 내륙 시군구 기준 좌표 보정 오차(MAE) 0.5px 미만.
+- **모바일 지도 스크롤 개선**: 모바일에서 지도 컨테이너에 무조건 적용되던 `touch-none` 때문에 위아래 페이지 스크롤이 막히던 문제를 해결. 기본값을 **`touch-pan-y` (스크롤 우선)**로 변경하고 모바일 높이 조정(`h-[400px]`), 줌 컨트롤 상단에 **`잠금/이동` 토글 버튼**(`sm:hidden`)을 추가해 필요할 때만 자유 드래그 패닝(`touch-none`) 가능. (PC는 기존 드래그 패닝 그대로 유지)
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍
 
 ### 1. `증시 캘린더·공시` 탭 우선 배치 및 날짜/D-Day/페이징 보완
 - [MarketCapRankings.jsx](file:///Projects/stockPlus/frontend/src/components/MarketCapRankings.jsx): 기본 탭을 `증시 캘린더·공시`(`calendar`)로 변경하고 탭 목록 최상단 배치. 공시 레이더 페이지네이션(`disclosurePage`) 상태 추가(페이지당 6건 정상 전환) 및 캘린더 탭에서 하단 순위 페이징 바(1~6) 숨김 처리.

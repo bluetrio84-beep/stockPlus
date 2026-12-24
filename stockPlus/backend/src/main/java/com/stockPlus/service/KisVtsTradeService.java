@@ -32,6 +32,9 @@ public class KisVtsTradeService {
 
     private static final long MAX_TOTAL_EXPOSURE_WON = 80_000_000L; // 1억 중 최대 매수 한도 8,000만원 (예비현금 2,000만원)
     private static final int MAX_HOLDINGS_COUNT = 7;               // 최대 보유 종목 수 상한 (6~7종목 압축 운용)
+    private static final int MAX_LONG_COUNT = 1;                   // 장기(LONG) 최대 1종목 상한
+    private static final int MAX_MID_COUNT = 1;                    // 중기(MID) 최대 1종목 상한
+    private static final int MAX_SWING_COUNT = 3;                  // 스윙(SWING) 최대 3종목 상한 (초과 시 SCALP 배정 → 단타 최소 2슬롯 확보)
     private static final long MIN_ORDER_BUDGET_WON = 1_000_000L;   // 최소 주문 금액 100만원 (자투리 매수 방지)
     private static final double AUTO_STOP_LOSS_PCT = -3.0;         // 공통 자동 손절선 (-3.0%)
     private static final double MARKET_CRASH_LIMIT_PCT = -2.0;     // 코스피/코스닥 -2.0% 이하 하락장 신규 매수 중단
@@ -56,7 +59,9 @@ public class KisVtsTradeService {
     private volatile Map<String, Object> cachedDashboard = null;
     private volatile Map<String, Object> lastGoodDashboard = null;
     private volatile long dashboardCachedAtMs = 0L;
-    private static final long DASHBOARD_CACHE_TTL_MS = 15000L;
+    private static final long DASHBOARD_CACHE_TTL_MS = 15_000L;
+    private static final long AFTER_HOURS_CACHE_TTL_MS = 600_000L; // 장 마감 후 10분 캐시
+    private final java.util.concurrent.atomic.AtomicBoolean bgRefreshInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final int DAILY_STOP_LOSS_MAX = 2; // 당일 손절 2회 이상 시 당일 신규 매수 중단
     private volatile LocalDate stopLossCountDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
     private int dailyStopLossCount = 0;
@@ -168,6 +173,23 @@ public class KisVtsTradeService {
         return getDashboard();
     }
 
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void runOneTimeStyleRebalance() {
+        try {
+            Integer cnt = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM ai_paper_holdings WHERE usr_id = ? AND stock_code = '__REBAL_V2__'",
+                Integer.class, KIS_STYLE_USR_ID
+            );
+            if (cnt != null && cnt == 0) {
+                Map<String, Object> res = rebalanceExistingStyles();
+                paperMapper.upsertHolding(KIS_STYLE_USR_ID, "__REBAL_V2__", "DONE", 1, 0.0);
+                log.info(">>> [KIS VTS] One-time style rebalance V2 completed: {}", res);
+            }
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] One-time style rebalance skipped: {}", e.getMessage());
+        }
+    }
+
     public Map<String, Object> setStockStyle(String stockCode, String style) {
         String code = stockCode == null ? "" : stockCode.trim();
         String s = normalizeStyle(style);
@@ -247,6 +269,149 @@ public class KisVtsTradeService {
         if (score >= 67.5 && pScore >= 61.0 && sScore >= 35.0) return "MID";
         if (score >= 65.0 && sScore >= 30.0) return "SWING";
         return "SCALP";
+    }
+
+    private String enforceStyleSlotQuota(String candidateStyle, int longCount, int midCount, int swingCount) {
+        String s = normalizeStyle(candidateStyle);
+        if ("LONG".equals(s) && longCount >= MAX_LONG_COUNT) {
+            s = "MID";
+        }
+        if ("MID".equals(s) && midCount >= MAX_MID_COUNT) {
+            s = "SWING";
+        }
+        if ("SWING".equals(s) && swingCount >= MAX_SWING_COUNT) {
+            return "SCALP";
+        }
+        return s;
+    }
+
+    /**
+     * 보유 중인 스윙/단타 종목의 AI 점수가 급등하고 상위 슬롯(MID/LONG)이 비어 있으면 자동 승격
+     */
+    private void promoteHoldingsIfEligible(Set<String> heldCodes, List<Map<String, Object>> leaders, List<String> actions) {
+        if (heldCodes == null || heldCodes.isEmpty() || leaders == null || leaders.isEmpty()) return;
+        int longCount = countHeldByStyle(heldCodes, "LONG");
+        int midCount = countHeldByStyle(heldCodes, "MID");
+        if (longCount >= MAX_LONG_COUNT && midCount >= MAX_MID_COUNT) return;
+
+        Map<String, Map<String, Object>> leaderByCode = new HashMap<>();
+        for (Map<String, Object> cand : leaders) {
+            leaderByCode.put(String.valueOf(cand.get("stockCode")), cand);
+        }
+
+        // 점수 높은 보유종목 순으로 승격 후보 탐색
+        List<Map<String, Object>> heldCandidates = new ArrayList<>();
+        for (String code : heldCodes) {
+            Map<String, Object> cand = leaderByCode.get(code);
+            if (cand != null) heldCandidates.add(cand);
+        }
+        heldCandidates.sort((a, b) -> Double.compare(
+                parseDouble(String.valueOf(b.getOrDefault("totalScore", 0))),
+                parseDouble(String.valueOf(a.getOrDefault("totalScore", 0)))
+        ));
+
+        for (Map<String, Object> cand : heldCandidates) {
+            String code = String.valueOf(cand.get("stockCode"));
+            String name = String.valueOf(cand.get("stockName"));
+            String curStyle = getStyleForStock(code);
+            String desired = determineAiStyleForCandidate(cand);
+            double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
+
+            if ("LONG".equals(desired) && !"LONG".equals(curStyle) && longCount < MAX_LONG_COUNT) {
+                stockStyles.put(code, "LONG");
+                saveStyleToDb(code, "LONG");
+                if ("MID".equals(curStyle)) midCount = Math.max(0, midCount - 1);
+                longCount++;
+                String msg = String.format("[AI전략승격] %s (%s → LONG | 종합 %.1f점 초강세)", name, curStyle, score);
+                actions.add(msg);
+                try { paperMapper.insertLog(KIS_LOG_USR_ID, "AI 전략 자동 승격", msg); } catch (Exception ignored) {}
+            } else if (("MID".equals(desired) || "LONG".equals(desired))
+                    && ("SCALP".equals(curStyle) || "SWING".equals(curStyle))
+                    && midCount < MAX_MID_COUNT) {
+                stockStyles.put(code, "MID");
+                saveStyleToDb(code, "MID");
+                midCount++;
+                String msg = String.format("[AI전략승격] %s (%s → MID | 종합 %.1f점 상향)", name, curStyle, score);
+                actions.add(msg);
+                try { paperMapper.insertLog(KIS_LOG_USR_ID, "AI 전략 자동 승격", msg); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private int countHeldByStyle(Set<String> heldCodes, String targetStyle) {
+        int cnt = 0;
+        for (String c : heldCodes) {
+            if (targetStyle.equals(getStyleForStock(c))) cnt++;
+        }
+        return cnt;
+    }
+
+    /**
+     * 현재 보유 종목의 전략을 LONG 1 / MID 1(RFHIC 우선 유지) + 나머지 SWING/SCALP로 재배치
+     */
+    public synchronized Map<String, Object> rebalanceExistingStyles() {
+        loadPersistedStylesIfNeeded();
+        Map<String, Object> dash = getDashboard(true);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", List.of());
+
+        int longCount = 0;
+        int midCount = 0;
+        int swingCount = 0;
+        List<Map<String, Object>> updated = new ArrayList<>();
+
+        // 1차: RFHIC(218410)는 MID 우선 고정, 기존 LONG 1개 우선 유지
+        for (Map<String, Object> h : holdings) {
+            String code = String.valueOf(h.getOrDefault("stockCode", ""));
+            String name = String.valueOf(h.getOrDefault("stockName", code));
+            String cur = getStyleForStock(code);
+            if ("218410".equals(code)) {
+                stockStyles.put(code, "MID");
+                saveStyleToDb(code, "MID");
+                midCount++;
+                updated.add(Map.of("stockCode", code, "stockName", name, "from", cur, "to", "MID"));
+            } else if ("LONG".equals(cur) && longCount < MAX_LONG_COUNT) {
+                longCount++;
+                updated.add(Map.of("stockCode", code, "stockName", name, "from", cur, "to", "LONG"));
+            }
+        }
+
+        // 2차: 나머지 보유종목은 LONG 1 / MID 1 / SWING 3 / 초과 SCALP로 재배치
+        for (Map<String, Object> h : holdings) {
+            String code = String.valueOf(h.getOrDefault("stockCode", ""));
+            String name = String.valueOf(h.getOrDefault("stockName", code));
+            String cur = getStyleForStock(code);
+            if ("218410".equals(code) || ("LONG".equals(cur) && updated.stream().anyMatch(u -> code.equals(u.get("stockCode"))))) {
+                continue;
+            }
+            String next = cur;
+            if ("LONG".equals(cur) || "MID".equals(cur)) {
+                if (midCount < MAX_MID_COUNT) {
+                    next = "MID";
+                    midCount++;
+                } else if (swingCount < MAX_SWING_COUNT) {
+                    next = "SWING";
+                    swingCount++;
+                } else {
+                    next = "SCALP";
+                }
+            } else if ("SWING".equals(cur)) {
+                if (swingCount < MAX_SWING_COUNT) {
+                    next = "SWING";
+                    swingCount++;
+                } else {
+                    next = "SCALP";
+                }
+            }
+            if (!next.equals(cur)) {
+                stockStyles.put(code, next);
+                saveStyleToDb(code, next);
+            }
+            updated.add(Map.of("stockCode", code, "stockName", name, "from", cur, "to", next));
+        }
+
+        cachedDashboard = null;
+        return Map.of("status", "SUCCESS", "longCount", longCount, "midCount", midCount, "swingCount", swingCount, "holdings", updated);
     }
 
     private long getMaxPerOrderWon(String style) {
@@ -370,19 +535,49 @@ public class KisVtsTradeService {
     }
 
     public Map<String, Object> getDashboard() {
+        long now = System.currentTimeMillis();
+        long ttl = isMarketOpenNow() ? DASHBOARD_CACHE_TTL_MS : AFTER_HOURS_CACHE_TTL_MS;
+        if (cachedDashboard != null && (now - dashboardCachedAtMs) < ttl) {
+            return withLiveFlags(cachedDashboard);
+        }
+        // Stale-While-Revalidate: 직전 스냅샷이 있으면 0.01초 만에 즉시 반환하고 백그라운드에서 최신 KIS 잔고 갱신
+        if (lastGoodDashboard != null) {
+            triggerBackgroundDashboardRefresh();
+            return withLiveFlags(lastGoodDashboard);
+        }
         return getDashboard(true);
+    }
+
+    private Map<String, Object> withLiveFlags(Map<String, Object> snap) {
+        Map<String, Object> copy = new HashMap<>(snap);
+        copy.put("autoTradeEnabled", isAutoTradeEnabled());
+        copy.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
+        copy.put("buyHoldEnabled", isBuyHoldEnabled());
+        copy.put("buyHoldYn", isBuyHoldEnabled() ? "Y" : "N");
+        copy.put("marketOpen", isMarketOpenNow());
+        copy.put("lastAutoAction", lastAutoAction);
+        return copy;
+    }
+
+    private void triggerBackgroundDashboardRefresh() {
+        if (bgRefreshInFlight.compareAndSet(false, true)) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    getDashboard(true);
+                } catch (Exception e) {
+                    log.debug(">>> [KIS VTS] Background dashboard refresh warning: {}", e.getMessage());
+                } finally {
+                    bgRefreshInFlight.set(false);
+                }
+            });
+        }
     }
 
     public Map<String, Object> getDashboard(boolean includeOrders) {
         long now = System.currentTimeMillis();
-        if (includeOrders && cachedDashboard != null && (now - dashboardCachedAtMs) < DASHBOARD_CACHE_TTL_MS) {
-            Map<String, Object> copy = new HashMap<>(cachedDashboard);
-            copy.put("autoTradeEnabled", isAutoTradeEnabled());
-            copy.put("autoTradeYn", isAutoTradeEnabled() ? "Y" : "N");
-            copy.put("buyHoldEnabled", isBuyHoldEnabled());
-            copy.put("buyHoldYn", isBuyHoldEnabled() ? "Y" : "N");
-            copy.put("lastAutoAction", lastAutoAction);
-            return copy;
+        long ttl = isMarketOpenNow() ? DASHBOARD_CACHE_TTL_MS : AFTER_HOURS_CACHE_TTL_MS;
+        if (includeOrders && cachedDashboard != null && (now - dashboardCachedAtMs) < ttl) {
+            return withLiveFlags(cachedDashboard);
         }
         Map<String, Object> result = new HashMap<>();
         result.put("configured", isConfigured());
@@ -810,6 +1005,9 @@ public class KisVtsTradeService {
         int todayStops = getTodayStopLossCount();
         boolean isDailyStopLimitReached = todayStops >= DAILY_STOP_LOSS_MAX;
 
+        // 2-5. 보유 중인 스윙/단타 종목의 점수 급등 시 상위 슬롯(MID/LONG) 여석이 있으면 자동 승격
+        promoteHoldingsIfEligible(heldCodes, leaders, actions);
+
         // 3. 최대 매수 한도(8,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터)
         long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
         int buyCount = 0;
@@ -845,7 +1043,11 @@ public class KisVtsTradeService {
             if (livePrice <= 0) livePrice = refPrice;
             String chartNote = String.valueOf(candleCheck.getOrDefault("reason", "실시간 차트 검증 통과"));
 
-            String assignedStyle = determineAiStyleForCandidate(cand);
+            String rawStyle = determineAiStyleForCandidate(cand);
+            int curLongCount = countHeldByStyle(heldCodes, "LONG");
+            int curMidCount = countHeldByStyle(heldCodes, "MID");
+            int curSwingCount = countHeldByStyle(heldCodes, "SWING");
+            String assignedStyle = enforceStyleSlotQuota(rawStyle, curLongCount, curMidCount, curSwingCount);
             long budget = Math.min(getMaxPerOrderWon(assignedStyle), Math.min(remainingLimit, cashBalance));
             int qty = (int) Math.floor(budget / livePrice);
             if (qty <= 0) continue;

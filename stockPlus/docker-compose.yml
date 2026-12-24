@@ -88,6 +88,7 @@ services:
       - .:/Projects
       - /Projects/certbot/conf:/etc/letsencrypt
       - /Projects/certbot/www:/var/www/certbot
+      - /Projects/ai-remote/sock:/ai-remote-sock
     depends_on:
       - backend
     networks:
@@ -99,6 +100,7 @@ services:
     volumes:
       - /Projects/certbot/conf:/etc/letsencrypt
       - /Projects/certbot/www:/var/www/certbot
+      - /Projects/ai-remote/sock:/ai-remote-sock
       - /var/run/docker.sock:/var/run/docker.sock
     entrypoint: "/bin/sh -c 'which docker >/dev/null 2>&1 || apk add --no-cache docker-cli >/dev/null 2>&1; trap exit TERM; while :; do certbot renew --webroot --webroot-path=/var/www/certbot; docker exec stockplus-frontend-1 nginx -s reload; sleep 12d & wait $${!}; done;'"
     networks:

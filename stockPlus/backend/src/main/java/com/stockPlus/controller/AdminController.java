@@ -554,4 +554,29 @@ public class AdminController {
             }
         });
     }
+
+    @GetMapping("/tmuxhub/download")
+    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> downloadTmuxHubApk() {
+        java.io.File apkFile = new java.io.File("/Projects/private/tMuxHub.apk");
+        if (!apkFile.exists()) {
+            return org.springframework.http.ResponseEntity.notFound().build();
+        }
+        org.springframework.core.io.FileSystemResource resource = new org.springframework.core.io.FileSystemResource(apkFile);
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"tMuxHub.apk\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("application/vnd.android.package-archive"))
+                .contentLength(apkFile.length())
+                .body(resource);
+    }
+
+    @GetMapping("/tmuxhub/info")
+    public Map<String, Object> getTmuxHubInfo() {
+        java.io.File apkFile = new java.io.File("/Projects/private/tMuxHub.apk");
+        Map<String, Object> info = new HashMap<>();
+        info.put("available", apkFile.exists());
+        info.put("fileName", "tMuxHub.apk");
+        info.put("sizeBytes", apkFile.exists() ? apkFile.length() : 0L);
+        info.put("updatedAt", apkFile.exists() ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(apkFile.lastModified())) : "");
+        return info;
+    }
 }

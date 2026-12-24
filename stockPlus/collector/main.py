@@ -413,6 +413,7 @@ def main():
     next_engine = NextLeaderEngine() 
     last_sync_date = ""
     last_next_leader_date = "" 
+    last_magazine_date = ""
     last_snapshot_date = "" 
     last_re_tx_hour = -1
     last_reb_date = ""
@@ -500,11 +501,12 @@ def main():
                     mega.log_to_db("INFO", "[스냅샷] Next Leaders 랭킹 리스트 캡처 시작 (07시 20분)")
                     run_subtask(["python3", "snapshot_engine.py", "--mode", "ranking"], timeout_sec=120, label="랭킹스냅샷", mega=mega)
 
-            # 6. [07:30] 데일리 매거진 선제 생성
-            if now_hour == 7 and 30 <= now_min <= 35:
-                if last_next_leader_date == now_str:
-                    mega.log_to_db("INFO", "[리포트] 데일리 매거진 선제적 생성 트리거 (07시 30분)")
-                    run_subtask(["python3", "snapshot_engine.py", "--mode", "trigger_report"], timeout_sec=120, label="데일리매거진", mega=mega)
+            # 6. [08:25] 데일리 리포트 매거진 생성 (네이버 증권 리서치 통합 요약 - 유튜브 수집 직전)
+            if now_hour == 8 and 25 <= now_min <= 29:
+                if last_magazine_date != now_str:
+                    mega.log_to_db("INFO", "[리포트] 데일리 매거진 생성 시작 (08시 25분)")
+                    run_subtask(["python3", "snapshot_engine.py", "--mode", "trigger_report"], timeout_sec=300, label="데일리매거진", mega=mega)
+                    last_magazine_date = now_str
 
             # [v16.1] 08:30 유튜브 프리미엄 인텔리전스 수집 (평일/공휴일 공통)
             if now_hour == 8 and 30 <= now_min <= 35:

@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
-import { Bell, Menu, BarChart2, Home, X, Sparkles, Tag, LogOut, Settings, LayoutDashboard, Award, Activity, Book, ShieldAlert, Palette, ChevronRight, PieChart, TrendingUp, Building2, Bot, Brain, RefreshCw } from 'lucide-react';
+import { Bell, Menu, BarChart2, Home, X, Sparkles, Tag, LogOut, Settings, LayoutDashboard, Award, Activity, Book, ShieldAlert, Palette, ChevronRight, PieChart, TrendingUp, Building2, Bot, Brain, RefreshCw, Newspaper } from 'lucide-react';
 import classNames from 'classnames';
 import { isAdmin } from '../api/authApi';
 
@@ -24,6 +24,7 @@ const LayoutMobile = ({ logic }) => {
     if (isAdmin()) {
         navItems.push({ name: 'ADMIN 대시보드', path: '/admin/intel', icon: LayoutDashboard });
         navItems.push({ name: 'AI 성과 리포트', path: '/admin/ai-report', icon: Brain });
+        navItems.push({ name: 'DAILY REPORT MAGAZINE', path: '/admin/magazine', icon: Newspaper });
         navItems.push({ name: 'NEXT LEADERS', path: '/admin/next-leaders', icon: Award });
         navItems.push({ name: 'SECTOR TREEMAP', path: '/admin/chart', icon: BarChart2 });
         navItems.push({ name: 'SMART MONEY', path: '/admin/smart-money', icon: Sparkles });

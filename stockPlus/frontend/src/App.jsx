@@ -11,6 +11,7 @@ import NextLeaderDashboard from "./components/NextLeaderDashboard";
 import AdminChartDashboard from "./components/AdminChartDashboard";
 import SmartMoneyDashboard from "./components/SmartMoneyDashboard";
 import AdminAiPerformanceReport from "./components/AdminAiPerformanceReport";
+import DailyReportMagazine from "./components/DailyReportMagazine";
 import AdminFailureManagement from "./components/AdminFailureManagement";
 import AdminAiUsageManagement from "./components/AdminAiUsageManagement";
 import MyPortfolioDashboard from "./components/MyPortfolioDashboard";
@@ -69,6 +70,7 @@ function App() {
         <Route path="/admin/failure" element={<AdminRoute><AdminFailureManagement /></AdminRoute>} />
         <Route path="/admin/ai-usage" element={<AdminRoute><AdminAiUsageManagement /></AdminRoute>} />
         <Route path="/admin/ai-report" element={<AdminRoute><AdminAiPerformanceReport /></AdminRoute>} />
+        <Route path="/admin/magazine" element={<AdminRoute><DailyReportMagazine /></AdminRoute>} />
         <Route path="/admin/my-dashboard" element={<AdminRoute><MyPortfolioDashboard /></AdminRoute>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

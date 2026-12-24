@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y \
     libpangocairo-1.0-0 \
     libpango-1.0-0 \
     libcairo2 \
+    fonts-nanum \
     && rm -rf /var/lib/apt/lists/*
 
 # 3. 작업 디렉토리 설정

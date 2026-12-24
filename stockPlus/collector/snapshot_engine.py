@@ -163,17 +163,18 @@ class SnapshotEngine:
             finally: browser.close()
 
     def trigger_magazine_generation(self):
-        """[v18.2] 백엔드에 매거진 선제적 생성 요청 (07:30 최적화)"""
-        self.log_to_db("데일리 매거진 선제적 생성 트리거 시작")
+        """[v20.0] 네이버 증권 리서치 기반 데일리 매거진 생성 (07:00 최적화)"""
+        self.log_to_db("데일리 매거진 생성 시작")
         try:
-            # 백엔드 API 호출하여 캐시 생성 유도
-            res = requests.get(f"{BACKEND_API_URL.replace('/api/dashboard', '/api/admin')}/magazine/data", timeout=120)
-            if res.ok:
-                self.log_to_db("데일리 매거진 생성 및 캐싱 완료 (07:30)")
+            today_str = datetime.now(self.tz).strftime("%Y-%m-%d")
+            from daily_magazine_generator import run_generation
+            res = run_generation(today_str)
+            if res.get("status") == "SUCCESS":
+                self.log_to_db(f"데일리 매거진 생성 완료 ({res.get('reportCount', 0)}건 취합)")
             else:
-                self.log_to_db(f"매거진 생성 트리거 실패: {res.status_code}")
+                self.log_to_db(f"데일리 매거진 생성 실패: {res.get('message')}")
         except Exception as e:
-            self.log_to_db(f"매거진 생성 트리거 중 오류: {str(e)}")
+            self.log_to_db(f"매거진 생성 중 오류: {str(e)}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

@@ -81,6 +81,11 @@ public class AiPaperTradingController {
         return kisVtsTradeService.setStockStyle(stockCode, style);
     }
 
+    @PostMapping("/kis/rebalance-styles")
+    public Map<String, Object> rebalanceKisStyles() {
+        return kisVtsTradeService.rebalanceExistingStyles();
+    }
+
     @GetMapping("/kis/daily-history")
     public List<Map<String, Object>> getKisDailyHistory(
             @RequestParam(required = false) String startDate,

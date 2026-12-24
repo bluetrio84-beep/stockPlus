@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { 
     MapPin, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, 
     Flame, Sparkles, Filter, ChevronRight, Layers, Eye, Info, CheckCircle2,
-    Map, LayoutGrid, ZoomIn, ZoomOut, RotateCcw, Compass, Navigation, Globe
+    Map, LayoutGrid, ZoomIn, ZoomOut, RotateCcw, Compass, Navigation, Globe, Move, Lock
 } from 'lucide-react';
 import classNames from 'classnames';
 import capitalMapData from '../data/capitalMapPaths.js';
@@ -140,6 +140,8 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
     const [mapPan, setMapPan] = useState({ x: 62, y: -14 });
     const [dragStart, setDragStart] = useState(null);
     const [hoveredRegionCode, setHoveredRegionCode] = useState(null);
+    // 모바일 기본값: 스크롤 우선(false), 토글 시 지도 자유 이동(true)
+    const [mapPanUnlocked, setMapPanUnlocked] = useState(false);
 
     // DB 데이터(data)를 각 지역 메타데이터에 매핑
     const mappedDistricts = useMemo(() => {
@@ -370,6 +372,8 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
 
     const handleSvgPointerDown = (e) => {
         if (e.button !== undefined && e.button !== 0) return;
+        // 모바일에서는 지도 이동 잠금(기본) 시 1손가락 터치를 페이지 스크롤에 양보
+        if (e.pointerType === 'touch' && !mapPanUnlocked) return;
         setDragStart({ clientX: e.clientX, clientY: e.clientY, panX: mapPan.x, panY: mapPan.y, moved: false });
     };
 
@@ -556,7 +560,12 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
 
                             {/* SVG 벡터 지도 컨테이너 */}
                             <div
-                                className="relative w-full h-[460px] xs:h-[500px] sm:h-[580px] lg:h-[640px] rounded-lg sm:rounded-xl overflow-hidden border border-slate-800 bg-[#090e1a] select-none touch-none cursor-grab active:cursor-grabbing"
+                                className={classNames(
+                                    "relative w-full h-[400px] sm:h-[580px] lg:h-[640px] rounded-lg sm:rounded-xl overflow-hidden border border-slate-800 bg-[#090e1a] select-none",
+                                    mapPanUnlocked
+                                        ? "touch-none cursor-grab active:cursor-grabbing"
+                                        : "touch-pan-y sm:touch-none sm:cursor-grab sm:active:cursor-grabbing"
+                                )}
                                 onPointerDown={handleSvgPointerDown}
                                 onPointerMove={handleSvgPointerMove}
                                 onPointerUp={handleSvgPointerUp}
@@ -629,6 +638,20 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
 
                                 {/* 줌 컨트롤 */}
                                 <div className="absolute bottom-3 right-3 flex flex-col gap-1 z-20">
+                                    {/* 모바일 전용: 스크롤 우선 ↔ 지도 이동 토글 */}
+                                    <button
+                                        type="button"
+                                        onClick={() => setMapPanUnlocked(v => !v)}
+                                        className={classNames(
+                                            "sm:hidden w-8 h-8 rounded-lg border flex items-center justify-center shadow-lg transition-colors",
+                                            mapPanUnlocked
+                                                ? "bg-rose-500 border-rose-400 text-white"
+                                                : "bg-slate-900/90 border-slate-700 text-slate-300"
+                                        )}
+                                        title={mapPanUnlocked ? "스크롤 모드로 전환" : "지도 이동 모드 켜기"}
+                                    >
+                                        {mapPanUnlocked ? <Move size={14} /> : <Lock size={14} />}
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() => setMapZoom(z => Math.min(3.5, +(z + 0.5).toFixed(1)))}
