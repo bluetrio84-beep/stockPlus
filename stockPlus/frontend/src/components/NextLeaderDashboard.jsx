@@ -873,17 +873,37 @@ const NextLeaderDashboard = () => {
                                     return found && found.weight != null ? Math.round(Number(found.weight)) : def;
                                 };
                                 return (
-                                    <div className="bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20 rounded-2xl p-4 mb-4 text-left transition-colors">
-                                        <h4 className="text-[var(--theme-point)] font-black text-[10px] uppercase tracking-widest mb-2 flex items-center gap-2 transition-colors">
-                                            <Activity size={14} /> {f.label} Total Score Formula (데이터 수집에서 변경 가능)
-                                        </h4>
-                                        <p className="text-[var(--theme-text)] text-sm font-black tracking-tight transition-colors">
-                                            Total = (Q × {f.q}) + (AI Ensemble × {f.ai}) + (SmartMoney × {f.s})
-                                        </p>
-                                        <p className="text-slate-500 text-[10px] mt-1 font-bold leading-relaxed transition-colors">
-                                            AI 앙상블은 LSTM({getW('LSTM', 20)}%), TCN({getW('TCN', 10)}%), PatchTST({getW('PATCHTST', 35)}%), XGBoost({getW('XGB', 35)}%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.
-                                        </p>
-                                    </div>
+                                    <>
+                                        <div className="bg-[var(--theme-point)]/10 border border-[var(--theme-point)]/20 rounded-2xl p-4 mb-3 text-left transition-colors">
+                                            <h4 className="text-[var(--theme-point)] font-black text-[10px] uppercase tracking-widest mb-2 flex items-center gap-2 transition-colors">
+                                                <Activity size={14} /> {f.label} Total Score Formula (데이터 수집에서 변경 가능)
+                                            </h4>
+                                            <p className="text-[var(--theme-text)] text-sm font-black tracking-tight transition-colors">
+                                                Total = (Q × {f.q}) + (AI Ensemble × {f.ai}) + (SmartMoney × {f.s})
+                                            </p>
+                                            <p className="text-slate-500 text-[10px] mt-1 font-bold leading-relaxed transition-colors">
+                                                AI 앙상블은 LSTM({getW('LSTM', 20)}%), TCN({getW('TCN', 10)}%), PatchTST({getW('PATCHTST', 35)}%), XGBoost({getW('XGB', 35)}%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.
+                                            </p>
+                                        </div>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 text-left">
+                                            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-2.5">
+                                                <div className="text-[10px] font-black text-slate-400">60 ~ 64점</div>
+                                                <div className="text-[11px] font-black text-[var(--theme-text)] mt-0.5">관심 후보</div>
+                                            </div>
+                                            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-2.5">
+                                                <div className="text-[10px] font-black text-emerald-500">65 ~ 69점</div>
+                                                <div className="text-[11px] font-black text-emerald-600 mt-0.5">실전 매수 후보</div>
+                                            </div>
+                                            <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-xl p-2.5">
+                                                <div className="text-[10px] font-black text-indigo-500">70 ~ 74점</div>
+                                                <div className="text-[11px] font-black text-indigo-600 mt-0.5">S급 강력 시그널</div>
+                                            </div>
+                                            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5">
+                                                <div className="text-[10px] font-black text-amber-500">75점↑</div>
+                                                <div className="text-[11px] font-black text-amber-600 mt-0.5">초희귀 대장주</div>
+                                            </div>
+                                        </div>
+                                    </>
                                 );
                             })()}
                             <button onClick={() => setIsHelpModalOpen(false)} className="w-full py-3 bg-[var(--theme-point)] text-white font-black rounded-xl hover:bg-[var(--theme-point)]/80 transition-all shadow-lg shadow-[var(--theme-point)]/20 active:scale-95 transition-colors">이해했습니다</button>

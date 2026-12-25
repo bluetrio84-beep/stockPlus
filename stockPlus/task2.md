@@ -114,6 +114,9 @@
   - **중기 추세 추가** (`daily_stock_investor` 105일 벌크 로드, 추가 API 호출 0회): `중기골크`(`ma20`이 `ma60` 상향 돌파 **`+12`**) · `완전정배열`(`ma5>ma20>ma60` **`+6`**) 추가, `prev_row is None` 골든크로스 오탐지 수정.
   - **`NextLeaderDashboard.jsx`**: `인적 직관 (피드백)` 섹션 삭제, `돌파초입 · 역배열감점 · 하락진행 · 💎외인기관쌍끌이 · 메이저양매수 · 💎OBV매집포착 · 💎OBV잠행매집 · 중기골크 · 완전정배열` 키워드 가이드 및 가산점 문구 1:1 동기화.
   - **최종 `NEUTRAL(40/40/20)` 실측 판도**: `saved=20 / candidates=25`, **`65점↑ 1 → 5종목`**, `중기골크 2` · `완전정배열 11` (`네오위즈 67.7` · `선진뷰티사이언스 67.7` · `신대양제지 66.4` · `바텍 65.6` · `휴온스글로벌 65.3`, 저수급 `코아스템켐온 SM 14.8`은 TOP 10 밖으로 자연 탈락).
+- **`v55.5` 총점 해석 기준 카드 & `75+ LONG` 예외 슬롯** ([NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java)):
+  - `AI Breakdown Guide` 모달에 4칸 총점 해석 기준(`60~64 관심 후보` · `65~69 실전 매수 후보` · `70~74 S급 강력 시그널` · `75↑ 초희귀 대장주`) 추가.
+  - `KisVtsTradeService`: 총점 **`75점↑`** + `LONG` 조건(`PatchTST ≥ 63` & `SmartMoney ≥ 45`) 동시 충족 시 기존 `LONG` 슬롯(`1개`)이 차 있어도 **예외 1슬롯 추가 허용(최대 2슬롯)** — 신규 매수·자동 승격 모두 적용.
 
 ### 16. `Next-Leaders` `LIVE INTRADAY` → **`매수 후보 모니터`** 전면 교체 ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
 - `GET /api/admin/intelligence/next-leaders/candidates` 신설 (KIS API 호출 0회): `KisVtsTradeService` 실전 규칙(65점↑, 보유 여부, `MAX_HOLDINGS=7`, `kis_buy_hold_yn`, `determineStyle` `MID/SWING/SCALP`) 1:1 매칭 판정.

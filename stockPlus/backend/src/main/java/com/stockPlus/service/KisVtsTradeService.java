@@ -271,9 +271,11 @@ public class KisVtsTradeService {
         return "SCALP";
     }
 
-    private String enforceStyleSlotQuota(String candidateStyle, int longCount, int midCount, int swingCount) {
+    private String enforceStyleSlotQuota(String candidateStyle, int longCount, int midCount, int swingCount, double totalScore) {
         String s = normalizeStyle(candidateStyle);
-        if ("LONG".equals(s) && longCount >= MAX_LONG_COUNT) {
+        // [v55.5] 초희귀 대장주(총점 75점↑ + LONG 조건 충족) 예외: 기존 LONG이 있어도 1슬롯 추가 허용(최대 2슬롯)
+        int allowedLong = (totalScore >= 75.0) ? (MAX_LONG_COUNT + 1) : MAX_LONG_COUNT;
+        if ("LONG".equals(s) && longCount >= allowedLong) {
             s = "MID";
         }
         if ("MID".equals(s) && midCount >= MAX_MID_COUNT) {
@@ -292,7 +294,7 @@ public class KisVtsTradeService {
         if (heldCodes == null || heldCodes.isEmpty() || leaders == null || leaders.isEmpty()) return;
         int longCount = countHeldByStyle(heldCodes, "LONG");
         int midCount = countHeldByStyle(heldCodes, "MID");
-        if (longCount >= MAX_LONG_COUNT && midCount >= MAX_MID_COUNT) return;
+        if (longCount >= (MAX_LONG_COUNT + 1) && midCount >= MAX_MID_COUNT) return;
 
         Map<String, Map<String, Object>> leaderByCode = new HashMap<>();
         for (Map<String, Object> cand : leaders) {
@@ -317,12 +319,15 @@ public class KisVtsTradeService {
             String desired = determineAiStyleForCandidate(cand);
             double score = parseDouble(String.valueOf(cand.getOrDefault("totalScore", 0)));
 
-            if ("LONG".equals(desired) && !"LONG".equals(curStyle) && longCount < MAX_LONG_COUNT) {
+            int allowedLong = (score >= 75.0) ? (MAX_LONG_COUNT + 1) : MAX_LONG_COUNT;
+            if ("LONG".equals(desired) && !"LONG".equals(curStyle) && longCount < allowedLong) {
+                boolean isException = longCount >= MAX_LONG_COUNT;
                 stockStyles.put(code, "LONG");
                 saveStyleToDb(code, "LONG");
                 if ("MID".equals(curStyle)) midCount = Math.max(0, midCount - 1);
                 longCount++;
-                String msg = String.format("[AI전략승격] %s (%s → LONG | 종합 %.1f점 초강세)", name, curStyle, score);
+                String msg = String.format("[AI전략승격] %s (%s → LONG | 종합 %.1f점%s)",
+                        name, curStyle, score, isException ? " · 75+ 예외슬롯" : " 초강세");
                 actions.add(msg);
                 try { paperMapper.insertLog(KIS_LOG_USR_ID, "AI 전략 자동 승격", msg); } catch (Exception ignored) {}
             } else if (("MID".equals(desired) || "LONG".equals(desired))
@@ -1047,7 +1052,7 @@ public class KisVtsTradeService {
             int curLongCount = countHeldByStyle(heldCodes, "LONG");
             int curMidCount = countHeldByStyle(heldCodes, "MID");
             int curSwingCount = countHeldByStyle(heldCodes, "SWING");
-            String assignedStyle = enforceStyleSlotQuota(rawStyle, curLongCount, curMidCount, curSwingCount);
+            String assignedStyle = enforceStyleSlotQuota(rawStyle, curLongCount, curMidCount, curSwingCount, score);
             long budget = Math.min(getMaxPerOrderWon(assignedStyle), Math.min(remainingLimit, cashBalance));
             int qty = (int) Math.floor(budget / livePrice);
             if (qty <= 0) continue;
