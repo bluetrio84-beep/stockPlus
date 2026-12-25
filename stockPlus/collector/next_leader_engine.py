@@ -52,6 +52,8 @@ class NextLeaderEngine(AIEngine):
     def calculate_turnaround_score(self, row, prev_row):
         score = 40.0 # [v27.0] 50.0 -> 40.0 하향 (거품 제거)
         reasons = []
+        price = float(row['price'] or 0)
+        prev_price = float(prev_row['price'] or 0) if prev_row is not None else price
         rsi = float(row['rsi'] or 50)
         prev_rsi = float(prev_row['rsi'] or 50) if prev_row is not None else 50
         if prev_rsi <= 35 and rsi > prev_rsi:
@@ -61,6 +63,8 @@ class NextLeaderEngine(AIEngine):
             score += 10
             reasons.append("과매도진입")
         ma5 = float(row['ma5'] or 0); ma20 = float(row['ma20'] or 0)
+        vol = float(row['volume'] or 0); prev_vol = float(prev_row['volume'] or 1) if prev_row is not None else 1
+        is_vol_breakout = (prev_vol > 0 and vol >= prev_vol * 1.8 and price > prev_price and ma5 > 0 and price > ma5)
         if ma5 > 0 and ma20 > 0:
             gap = abs(ma5 - ma20) / ma20
             if gap < 0.02:
@@ -69,11 +73,21 @@ class NextLeaderEngine(AIEngine):
             if ma5 > ma20 and (prev_row is None or float(prev_row['ma5'] or 0) <= float(prev_row['ma20'] or 0)):
                 score += 10
                 reasons.append("골든크로스")
-        vol = float(row['volume'] or 0); prev_vol = float(prev_row['volume'] or 1) if prev_row is not None else 1
+            # [v54.0] 하락 추세(역배열) 원천 감점 (거래량 실린 5일선 돌파 양봉 초입은 면제)
+            if ma5 < ma20:
+                if is_vol_breakout:
+                    score += 5
+                    reasons.append("돌파초입")
+                else:
+                    score -= 10
+                    reasons.append("역배열감점")
+        if ma5 > 0 and price < ma5 and price < prev_price:
+            score -= 5
+            reasons.append("하락진행")
         if vol > prev_vol * 2.5:
             score += 15
             reasons.append("거래량폭발")
-        return min(100, score), ", ".join(reasons)
+        return max(0, min(100, score)), ", ".join(reasons)
 
     def get_program_boost(self, stock_code, total_volume, current_price):
         """
@@ -450,11 +464,9 @@ class NextLeaderEngine(AIEngine):
                     intuition_bonus = -15.0
                     reason = f"✖오판주의, {reason}"
 
-                # H. 최종 합산 (스마트머니 실증 알파 연계)
-                # 퀀트(Q) 점수에 기술적 지표 + 수급(프로그램) + 공매도(숏커버) + 스마트머니 유입 가점
+                # H. 최종 합산 (스마트머니 3축 직접 반영 v54.0)
+                # 퀀트(Q) 점수에 기술적 지표 + 수급(프로그램) + 공매도(숏커버) 가점 반영 (s_score는 total에 직접 20% 반영하므로 중복 가산 제거)
                 algo_boost = p_boost + s_boost
-                if s_score >= 80: algo_boost += 8.0
-                elif s_score >= 65: algo_boost += 4.0
                 algo_score = max(0, min(100, algo_score + algo_boost))
 
                 # AI 모델(L, T, P, X)은 순수 시계열 예측력 보존 + 펀더멘털 실적 가점(f_boost)만 연계
@@ -464,7 +476,8 @@ class NextLeaderEngine(AIEngine):
                 xgb_f = max(0, min(100, e_data['xgb'] + f_boost))
                 
                 e_score = (lstm_f * w_l) + (tcn_f * w_t) + (patch_f * w_p) + (xgb_f * w_x)
-                total_score = (algo_score * weight_algo) + (e_score * weight_ai)
+                # [v54.0] 3축 직접 합산: algo 35% + deep-learning ensemble 45% + smart_money 20%
+                total_score = (algo_score * 0.35) + (e_score * 0.45) + (s_score * 0.20)
                 # 최종 합산 및 직관 보너스 적용
                 total_score = max(0, min(100, total_score + intuition_bonus))
 

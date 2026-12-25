@@ -36,6 +36,11 @@
 - **매거진 생성 응답 방어**: 40~90초 소요되는 생성 API 대기 중 클라이언트 연결 종료 시 발생하던 `Broken pipe`를 `GlobalExceptionHandler`에서 `WARN`으로 분리 처리하고, 프론트엔드는 `res.ok`/JSON 타입 체크 후 비정상/끊김 시 최신 DB 상태를 자동 재조회하도록 개선.
 - **RSS 피드 교체**: HTML/403/404를 반환하던 3개 피드(`rss.hankyung.com/feed/market.xml`, `mk.co.kr/rss/30100041/`, `sedaily.com/Rss/Stock`)를 제거하고 정상 XML 응답 확인된 3개 피드(`www.hankyung.com/feed/finance`, `news.einfomax.co.kr/rss/S1N1.xml`, `www.yna.co.kr/rss/economy.xml`)로 교체.
 
+### 7. `Next-Leaders` 스코어링 고도화 (v54.0 — 역배열 감점 & 스마트머니 3축 직접 합산) ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py))
+- **역배열·하락 추세 원천 감점**: `ma5 < ma20` 역배열 시 `-10점` (단, `vol >= prev_vol * 1.8` & `price > prev_price` & `price > ma5` 돌파 초입은 면제 및 `+5점`), `price < ma5` 하락 진행 시 `-5점` 추가.
+- **스마트머니 3축 직접 합산(`35 / 45 / 20`)**: 기존 `algo_score` 중복 보너스(`+4/+8`)를 제거하고 `total_score = algo*0.35 + ensemble*0.45 + smart_money*0.20`로 변경. 최근 4일치(`12/21~24`) 시뮬레이션 기준 `카페24(sm=0)`·`GST(sm=11)` 등 무수급 종목이 TOP 3에서 탈락하고 `>=65점` 후보가 `1~5개`로 안정화됨.
+- **딥러닝 모델 재학습**: `LSTM·TCN·XGB·PatchTST` 4개 모델 모두 `2026-12-21` 최신 학습 상태이며 일요일(12/27) 20:30 자동 재학습 예정.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍
