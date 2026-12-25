@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { createChart, ColorType } from 'lightweight-charts';
 import classNames from 'classnames';
-import { Sparkles, Loader2, Repeat, Star, Check } from 'lucide-react';
+import { Sparkles, Loader2, Repeat, Star, Check, ArrowLeft } from 'lucide-react';
 import { getSignSymbol, getColorClass, getMarketDisplay, getStockStatusBadge, isKosdaq, getThemeColors } from '../utils/stockUtils';
 
 import InvestorTable from './InvestorTable';
@@ -12,6 +13,10 @@ import AiAnalysisModal from './AiAnalysisModal';
 const ChartWidgetDesktop = (props) => {
   const { stock, onExchangeChange, onPeriodChange, currentPeriod, marketMode, logic } = props;
   const { activeTab, setActiveTab, investorsData, traderData, dailyPrices, isDataLoaded, setIsDataLoaded, processedChartData, smaData, showAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal, showWatchlistMenu, setShowWatchlistMenu, watchlistAdding, watchlistAddedGroup, handleAddToWatchlist } = logic;
+  const navigate = useNavigate();
+  const location = useLocation();
+  const showBackBtn = location.pathname.startsWith('/stock/');
+  const backLabel = '이전';
 
   const chartContainerRef = useRef();
   const chartRef = useRef(null);
@@ -154,6 +159,17 @@ const ChartWidgetDesktop = (props) => {
       <div className="p-4 border-b border-[var(--theme-border)] flex justify-between items-center bg-[var(--theme-header)] shrink-0 transition-colors duration-500">
             <div>
                 <h2 className="text-lg font-bold text-[var(--theme-text)] flex items-center gap-2 transition-colors">
+                    {showBackBtn && (
+                        <button
+                            type="button"
+                            onClick={() => navigate(-1)}
+                            title={location.state?.fromLabel ? `${location.state.fromLabel}으로 돌아가기` : '이전 화면으로 돌아가기'}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mr-0.5 rounded-md bg-[var(--theme-bg)]/80 hover:bg-indigo-500/20 border border-[var(--theme-border)] hover:border-indigo-500/40 text-[10px] font-bold text-slate-300 hover:text-indigo-300 transition-all cursor-pointer shrink-0 leading-none"
+                        >
+                            <ArrowLeft size={11} />
+                            <span>{backLabel}</span>
+                        </button>
+                    )}
                     {stock.name}
                     {isKosdaq(stock) && <span className="text-[var(--theme-point)] -ml-1 transition-colors">*</span>}
                     {getStockStatusBadge(stock) && (

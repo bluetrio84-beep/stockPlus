@@ -61,6 +61,24 @@
 - `findKisDailyPerformance` 및 `/ai-performance-report` 조회 SQL에 주말·공휴일 제외 조건 추가(이중 방어) 및 기존 `2026-12-25` 휴장일 행 삭제.
 - **부동산 `추이·토허제` 기본 지역 변경** ([RealEstateTrendTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateTrendTab.jsx)): `selectedRegion` 기본값을 `안양시 동안구` → **`서울`**로 변경.
 
+### 12. 차트 화면(`/stock/:code`) `← 이전 화면` 복귀 버튼 추가 (PC·모바일) ([ChartWidget_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Desktop.jsx), [ChartWidget_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/ChartWidget_Mobile.jsx))
+- `/stock/:code` 진입 시 종목명 왼쪽에 `← 이전 화면` 버튼(`navigate(-1)`)을 표시하고, `섹터 트리맵`, `증시동향`, `넥스트리더스`, `스마트머니`, `AI 모의투자`에서 이동 시 `state.fromLabel`로 출발 화면명(`← 섹터 트리맵`, `← 넥스트리더스` 등)을 그대로 노출.
+- **모바일 정리** ([Dashboard_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Dashboard_Mobile.jsx)): 중복 버튼 제거 후 기존 상단 `←` 화살표가 `navigate(-1)`로 직전 화면에 복귀하도록 개선, PC는 슬림 `← 이전` 버튼 유지.
+
+### 13. `장애 관리` 리뉴얼 — `AI 개발센터` 제거 · 실제 지표 기반 위험도/판정 · 컨테이너/캐시 제어 · 로그 필터 ([SystemMonitoringService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/SystemMonitoringService.java), [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [AdminFailureManagement.jsx](file:///Projects/stockPlus/frontend/src/components/AdminFailureManagement.jsx))
+- **`AI 개발센터`(웹 터미널) 탭 완전 제거**: `tMuxHub`/SSH 중복 및 `xterm` 번들 제거.
+- **장애 위험도 지수 & `System Verdict` 정상화**: 기본값 `15%` 및 전체 과거 로그 카운트 버그 제거 → **0% 기준 + 최근 1시간 ERROR + 컨테이너 중지 + KIS 토큰 + CPU/MEM/디스크 임계치**로 정직하게 산출하고, 실제 측정 수치 문장을 백엔드 `verdict`로 반환.
+- **컨테이너 상태·개별 재시작 & 디스크/Docker 정리**: 화이트리스트 4개 컨테이너(`frontend/backend/collector/mysql`) 상태 표시·개별 재시작 API, 디스크/Docker 용량 카드 및 안전한 빌드 캐시 정리(`docker builder prune -af`, 볼륨 유지) 버튼 추가.
+- **실시간 로그 필터·검색**: `Backend/Collector` 소스 전환 + `ERROR`/`WARN+`/`ALL` 레벨 필터 + 키워드 검색 API(`GET /api/admin/system/logs`) 연동.
+- **`Next-Leaders` `AI Feedback` 제거** ([NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)): 그리드 우측 고정 `AI Feedback (Review)` 컬럼 및 파이썬 `feedback_map` / `intuition_bonus` 수동 가중치 로직 제거.
+- **`Next-Leaders` 헤더 정리**: `좌우 스크롤 ↔` 배지 2개 제거 (`TOP 10` 유지).
+
+### 14. `세력 잠행 매집` SQL 로직 버그 3건 수정 ([AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml))
+- **평단가 왜곡 수정**: 순매도일(`음수`)을 제외한 **`(외인+기관) > 0` 순매수일만 가중평균**으로 `est_avg_price`·`diff_rate` 재계산.
+- **정렬 기준 정상화**: 단순 주식 수량(`tot_qty`) 대신 **순매수 금액(`total_smart_amount >= 10억`) 내림차순** 정렬.
+- **`smart_score` 하드코딩 제거**: 미매칭 종목의 `COALESCE(..., 75.0)` 기본값 제거 (`NULL` 반환).
+- **`LIMIT 10` 압축 & 문구 정정** ([AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml), [SmartMoneyDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/SmartMoneyDashboard.jsx)): `세력 잠행 매집`을 금액 상위 10개로 압축, 명예의 전당(`>= 85`) 유지 및 안내 문구 `90점` → `85점` 일치화.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍

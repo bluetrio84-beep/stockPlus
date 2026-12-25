@@ -196,7 +196,7 @@ const SmartMoneyDashboard = () => {
                     <div className="relative z-10 transition-colors">
                         <h4 className="text-amber-600 font-black text-[11px] lg:text-xs uppercase tracking-widest mb-1 transition-colors">스마트머니 박제 시스템 (30일 추적)</h4>
                         <p className="text-[var(--theme-text)] opacity-80 text-xs lg:text-sm leading-relaxed font-black transition-colors">
-                            최근 30일 이내에 **스마트머니 유입 점수(S-Score) 90점**을 돌파했던 특급 수급주들을 자동으로 모아둡니다. <br className="hidden lg:block transition-colors" /> 
+                            최근 30일 이내에 **스마트머니 유입 점수(S-Score) 85점**을 돌파했던 특급 수급주들을 자동으로 모아둡니다. <br className="hidden lg:block transition-colors" /> 
                             이 종목들은 거대 자금의 매집이 확인된 종목들로, 단기 눌림목 발생 시 강력한 반등 타점이 될 가능성이 매우 높습니다.
                         </p>
                     </div>
@@ -224,7 +224,7 @@ const SmartMoneyDashboard = () => {
                                 return (
                                     <div 
                                         key={stock.stock_code} 
-                                        onClick={() => navigate(`/stock/${stock.stock_code}`, { state: { stockName: stock.stock_name } })}
+                                        onClick={() => navigate(`/stock/${stock.stock_code}`, { state: { stockName: stock.stock_name, fromLabel: '스마트머니' } })}
                                         className="group relative bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-2xl p-5 hover:border-indigo-500/50 transition-all cursor-pointer shadow-xl hover:shadow-indigo-500/10 hover:-translate-y-1"
                                     >
                                         <div className="flex justify-between items-start mb-3">
@@ -321,7 +321,7 @@ const SmartMoneyDashboard = () => {
                                 return (
                                     <div 
                                         key={stock.stock_code} 
-                                        onClick={() => navigate(`/stock/${stock.stock_code}`, { state: { stockName: stock.stock_name } })}
+                                        onClick={() => navigate(`/stock/${stock.stock_code}`, { state: { stockName: stock.stock_name, fromLabel: '스마트머니' } })}
                                         className="group relative bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-2xl p-5 hover:border-amber-500/40 transition-all cursor-pointer shadow-xl hover:shadow-amber-500/5 hover:-translate-y-1"
                                     >
                                         <div className="flex justify-between items-start mb-4">

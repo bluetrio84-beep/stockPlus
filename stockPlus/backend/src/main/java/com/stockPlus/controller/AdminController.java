@@ -489,6 +489,28 @@ public class AdminController {
         return systemMonitoringService.getSystemMetrics();
     }
 
+    // [v54.2] 필터/검색 가능한 컨테이너 로그 조회
+    @GetMapping("/system/logs")
+    public List<String> getSystemLogs(
+            @RequestParam(defaultValue = "backend") String source,
+            @RequestParam(defaultValue = "ERROR") String level,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "80") int limit) {
+        return systemMonitoringService.getFilteredLogs(source, level, q, limit);
+    }
+
+    // [v54.2] 개별 컨테이너 안전 재시작 (화이트리스트)
+    @PostMapping("/system/containers/restart")
+    public Map<String, Object> restartContainer(@RequestBody Map<String, String> payload) {
+        return systemMonitoringService.restartContainer(payload != null ? payload.get("name") : null);
+    }
+
+    // [v54.2] Docker 빌드 캐시 정리 (볼륨 유지)
+    @PostMapping("/system/docker/prune-cache")
+    public Map<String, Object> pruneBuildCache() {
+        return systemMonitoringService.pruneBuildCache();
+    }
+
     // [v36.20] 로그 AI 분석 (Gemini 연동)
     @PostMapping("/system/analyze-log")
     public Map<String, String> analyzeLog(@RequestBody Map<String, String> payload) {

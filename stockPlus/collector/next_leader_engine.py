@@ -395,21 +395,6 @@ class NextLeaderEngine(AIEngine):
 
             print(f">>> [NextLeader] Mode: {strategy_mode} | Dynamic Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%)")
 
-            # 3. [복구] 사용자 피드백(Human 직관) 로드 (v19.0)
-            feedback_map = {}
-            try:
-                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                    cursor.execute("""
-                        SELECT stock_code, feedback_tag 
-                        FROM ai_next_leaders 
-                        WHERE feedback_tag IS NOT NULL 
-                        AND captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-                    """)
-                    f_rows = cursor.fetchall()
-                    for f in f_rows:
-                        feedback_map[f['stock_code']] = f['feedback_tag']
-            except: pass
-
             h52_map = {}
             try:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
@@ -448,23 +433,7 @@ class NextLeaderEngine(AIEngine):
                 s_score, sm_tags = self.get_smart_money_score(code, float(curr['price']), float(curr['volume']), float(curr.get('obv', 0)))
                 if sm_tags: reason = f"{sm_tags}, {reason}"
 
-                # G. 사용자 피드백 가점 (H-Bonus) [v19.1 정밀화]
-                intuition_bonus = 0.0
-                tag = feedback_map.get(code)
-                if tag == '성공' or tag == '매집':
-                    intuition_bonus = 1.0  # [v36.0] 5.0 -> 1.0 하향 (상징적 점수만 유지)
-                    reason = f"★직관강화, {reason}"
-                elif tag == '시황':
-                    intuition_bonus = 0.0 # 시황은 중립
-                    reason = f"★시황반영, {reason}"
-                elif tag == '노이즈':
-                    intuition_bonus = -10.0
-                    reason = f"⚠노이즈제외, {reason}"
-                elif tag == '실패':
-                    intuition_bonus = -15.0
-                    reason = f"✖오판주의, {reason}"
-
-                # H. 최종 합산 (스마트머니 3축 직접 반영 v54.0)
+                # G. 최종 합산 (스마트머니 3축 직접 반영 v54.0, AI Feedback 수동 가중치 제거)
                 # 퀀트(Q) 점수에 기술적 지표 + 수급(프로그램) + 공매도(숏커버) 가점 반영 (s_score는 total에 직접 20% 반영하므로 중복 가산 제거)
                 algo_boost = p_boost + s_boost
                 algo_score = max(0, min(100, algo_score + algo_boost))
@@ -477,9 +446,7 @@ class NextLeaderEngine(AIEngine):
                 
                 e_score = (lstm_f * w_l) + (tcn_f * w_t) + (patch_f * w_p) + (xgb_f * w_x)
                 # [v54.0] 3축 직접 합산: algo 35% + deep-learning ensemble 45% + smart_money 20%
-                total_score = (algo_score * 0.35) + (e_score * 0.45) + (s_score * 0.20)
-                # 최종 합산 및 직관 보너스 적용
-                total_score = max(0, min(100, total_score + intuition_bonus))
+                total_score = max(0, min(100, (algo_score * 0.35) + (e_score * 0.45) + (s_score * 0.20)))
 
                 # [v44.8] 진정한 바닥 탈출(52주 고점 기준) 눌림목 구제 로직
                 # RSI가 높아질수록 삭감하되, 52주 고점 대비 -3% 이상 하락 시 '눌림목'으로 간주하여 필터 제외

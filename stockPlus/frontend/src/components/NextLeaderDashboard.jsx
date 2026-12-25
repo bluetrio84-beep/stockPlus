@@ -178,7 +178,6 @@ const NextLeaderDashboard = () => {
                 </div>
                 <div className="flex items-center gap-2">
                     <span className="hidden sm:inline text-[9px] text-slate-500 font-mono italic">Daily Top 10 Elite Analysis</span>
-                    <span className="hidden sm:inline text-[9px] text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded-full font-bold">좌우 스크롤 ↔</span>
                 </div>
             </div>
 
@@ -199,17 +198,11 @@ const NextLeaderDashboard = () => {
                                     <button onClick={() => setIsReasonHelpOpen(true)} className="text-slate-600 hover:text-indigo-400 transition-colors"><HelpCircle size={12} /></button>
                                 </div>
                             </th>
-                            <th className="hidden md:table-cell sticky right-0 z-30 px-3 lg:px-4 py-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center bg-[var(--theme-header)] shadow-[-4px_0_12px_rgba(0,0,0,0.3)] border-l border-[var(--theme-border)] min-w-[180px] lg:min-w-[210px]">
-                                <div className="flex items-center justify-center gap-1">
-                                    AI Feedback (Review)
-                                    <button onClick={() => setIsFeedbackHelpOpen(true)} className="text-slate-500 hover:text-indigo-400 transition-colors"><HelpCircle size={13} /></button>
-                                </div>
-                            </th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/50">
                         {isLoading ? (
-                            <tr><td colSpan="6" className="py-20 text-center"><Loader2 size={32} className="animate-spin text-indigo-500 mx-auto mb-4" /><p className="text-slate-500 text-[10px] font-bold uppercase animate-pulse">Analyzing...</p></td></tr>
+                            <tr><td colSpan="5" className="py-20 text-center"><Loader2 size={32} className="animate-spin text-indigo-500 mx-auto mb-4" /><p className="text-slate-500 text-[10px] font-bold uppercase animate-pulse">Analyzing...</p></td></tr>
                         ) : nextLeaders.length > 0 ? (
                             nextLeaders.map((item, idx) => (
                                 <tr key={item.id} className="group hover:bg-indigo-600/5 transition-colors">
@@ -221,7 +214,7 @@ const NextLeaderDashboard = () => {
                                     <td className="px-1.5 sm:px-3 lg:px-5 py-1.5 sm:py-2 min-w-0">
                                         <div 
                                              className="flex flex-col transition-colors cursor-pointer group/stock"
-                                             onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name } })}
+                                             onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}
                                         >
                                             <div className="flex items-center gap-1 flex-wrap min-w-0">
                                                 <span className="text-[var(--theme-text)] font-black text-[11px] sm:text-xs lg:text-sm group-hover:text-indigo-400 transition-colors truncate max-w-[65px] xs:max-w-[85px] sm:max-w-none">
@@ -292,23 +285,10 @@ const NextLeaderDashboard = () => {
                                             })}
                                         </div>
                                     </td>
-                                    <td className="hidden md:table-cell sticky right-0 z-10 px-3 lg:px-4 py-2 bg-[var(--theme-header)] shadow-[-4px_0_12px_rgba(0,0,0,0.3)] border-l border-[var(--theme-border)] min-w-[180px] lg:min-w-[210px]">
-                                        <div className="flex items-center justify-center gap-1 transition-colors">
-                                            {['성공', '매집', '실패', '노이즈', '시황'].map(tag => {
-                                                const icons = { '성공': <ThumbsUp size={8} />, '매집': <Package size={8} />, '실패': <ThumbsDown size={8} />, '노이즈': <Ghost size={8} />, '시황': <CloudRain size={8} /> };
-                                                const colors = { '성공': 'emerald', '매집': 'indigo', '실패': 'rose', '노이즈': 'slate', '시황': 'amber' };
-                                                const c = colors[tag];
-                                                const active = item.feedback_tag === tag;
-                                                return (
-                                                    <button key={tag} onClick={() => handleFeedback(item.stock_code, tag)} className={classNames("px-1.5 py-0.5 rounded text-[8px] font-black transition-all flex items-center gap-0.5 border", active ? `bg-${c}-600 text-white border-${c}-500 shadow-md` : `bg-[var(--theme-bg)] text-slate-400 border-[var(--theme-border)] hover:text-${c}-400 hover:border-${c}-500/50 shadow-sm`)}>{icons[tag]} {tag}</button>
-                                                );
-                                            })}
-                                        </div>
-                                    </td>
                                 </tr>
                             ))
                         ) : (
-                            <tr><td colSpan="6" className="py-20 text-center text-slate-600 font-bold italic text-xs uppercase tracking-widest">No Data Available</td></tr>
+                            <tr><td colSpan="5" className="py-20 text-center text-slate-600 font-bold italic text-xs uppercase tracking-widest">No Data Available</td></tr>
                         )}
                     </tbody>
                 </table>
@@ -328,7 +308,6 @@ const NextLeaderDashboard = () => {
                     </span>
                 </div>
                 <div className="flex items-center gap-2">
-                    <span className="hidden sm:inline text-[9px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full font-bold">좌우 스크롤 ↔</span>
                     <button onClick={fetchLiveLeaders} className="text-xs font-black text-slate-500 hover:text-amber-400 transition-colors flex items-center gap-1">
                         <Activity size={13} /> 갱신
                     </button>
@@ -359,7 +338,7 @@ const NextLeaderDashboard = () => {
                                             {idx + 1}
                                         </span>
                                     </td>
-                                    <td className="px-1.5 sm:px-4 lg:px-6 py-1.5 sm:py-3 cursor-pointer group min-w-0" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name } })}>
+                                    <td className="px-1.5 sm:px-4 lg:px-6 py-1.5 sm:py-3 cursor-pointer group min-w-0" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}>
                                         <div className="font-black text-[11px] sm:text-sm text-[var(--theme-text)] group-hover:text-amber-400 transition-colors flex items-center gap-1 truncate max-w-[65px] xs:max-w-[90px] sm:max-w-none">
                                             {item.stock_name}
                                             <ArrowUpRight size={11} className="opacity-0 group-hover:opacity-100 transition-opacity hidden sm:inline" />
@@ -538,7 +517,7 @@ const NextLeaderDashboard = () => {
                         <div key={idx} className="flex items-center justify-between p-4 bg-[var(--theme-bg)] transition-colors duration-500/50 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 hover:border-indigo-500/30 transition-all group shadow-inner">
                             <div className="flex items-center gap-4">
                                 <div className="text-[10px] font-black text-slate-500 bg-[var(--theme-header)] transition-colors duration-500 px-3 py-1.5 rounded-lg border border-[var(--theme-border)] transition-colors duration-500 shadow-sm group-hover:text-indigo-400 transition-colors">{item.date}</div>
-                                <div className="cursor-pointer group/stockname" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name } })}>
+                                <div className="cursor-pointer group/stockname" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}>
                                     <div className="text-sm lg:text-base font-black text-[var(--theme-text)] mb-0.5 group-hover/stockname:text-indigo-400 transition-colors flex items-center gap-1.5">
                                         {item.stock_name}
                                         <ArrowUpRight size={14} className="opacity-0 group-hover/stockname:opacity-100 transition-opacity" />

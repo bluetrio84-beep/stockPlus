@@ -633,7 +633,7 @@ const AiPaperTrading = () => {
                                                 return (
                                                     <tr
                                                         key={h.stockCode}
-                                                        onClick={() => navigate(`/stock/${h.stockCode}`)}
+                                                        onClick={() => navigate(`/stock/${h.stockCode}`, { state: { stockName: h.stockName, fromLabel: 'AI 모의투자' } })}
                                                         className="hover:bg-[var(--theme-bg)]/40 cursor-pointer"
                                                     >
                                                         <td className="px-4 py-2.5">
@@ -1028,7 +1028,7 @@ const AiPaperTrading = () => {
                                     return (
                                         <div
                                             key={h.stockCode}
-                                            onClick={() => navigate(`/stock/${h.stockCode}`)}
+                                            onClick={() => navigate(`/stock/${h.stockCode}`, { state: { stockName: h.stockName, fromLabel: 'AI 모의투자' } })}
                                             className="p-3 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/70 hover:border-indigo-500/40 cursor-pointer flex items-center justify-between gap-3 transition-colors"
                                         >
                                             <div>

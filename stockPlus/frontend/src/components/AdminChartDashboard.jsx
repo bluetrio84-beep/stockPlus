@@ -101,7 +101,7 @@ const AdminChartDashboard = () => {
             if (Array.isArray(results) && results.length > 0) {
                 const exact = results.find(r => r.name === cleanName) || results[0];
                 if (exact?.code) {
-                    navigate(`/stock/${exact.code}`, { state: { stockName: exact.name || cleanName } });
+                    navigate(`/stock/${exact.code}`, { state: { stockName: exact.name || cleanName, fromLabel: '섹터 트리맵' } });
                 }
             }
         } catch (e) {
