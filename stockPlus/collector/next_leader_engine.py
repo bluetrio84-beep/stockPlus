@@ -55,7 +55,7 @@ class NextLeaderEngine(AIEngine):
             return boost, ",".join(reasons)
         except: return 0.0, ""
 
-    def calculate_turnaround_score(self, row, prev_row):
+    def calculate_turnaround_score(self, row, prev_row, ma60_info=None):
         score = 40.0 # [v27.0] 50.0 -> 40.0 하향 (거품 제거)
         reasons = []
         price = float(row['price'] or 0)
@@ -76,7 +76,7 @@ class NextLeaderEngine(AIEngine):
             if gap < 0.02:
                 score += 10
                 reasons.append("이평선수렴")
-            if ma5 > ma20 and (prev_row is None or float(prev_row['ma5'] or 0) <= float(prev_row['ma20'] or 0)):
+            if prev_row is not None and ma5 > ma20 and float(prev_row['ma5'] or 0) <= float(prev_row['ma20'] or 0):
                 score += 10
                 reasons.append("골든크로스")
             # [v54.0] 하락 추세(역배열) 원천 감점 (거래량 실린 5일선 돌파 양봉 초입은 면제)
@@ -87,6 +87,20 @@ class NextLeaderEngine(AIEngine):
                 else:
                     score -= 10
                     reasons.append("역배열감점")
+        # [v55.4] 중기 추세(20×60 골든크로스 / 5·20·60 완전정배열) - 1,759종목 확정 일봉 기반
+        if ma60_info:
+            d_ma5 = ma60_info.get('ma5', 0.0)
+            d_ma20 = ma60_info.get('ma20', 0.0)
+            d_ma60 = ma60_info.get('ma60', 0.0)
+            p_ma20 = ma60_info.get('prev_ma20', 0.0)
+            p_ma60 = ma60_info.get('prev_ma60', 0.0)
+            if d_ma60 > 0 and d_ma20 > 0:
+                if d_ma20 > d_ma60 and p_ma20 > 0 and p_ma60 > 0 and p_ma20 <= p_ma60:
+                    score += 12
+                    reasons.append("중기골크")
+                elif d_ma5 > d_ma20 > d_ma60:
+                    score += 6
+                    reasons.append("완전정배열")
         if ma5 > 0 and price < ma5 and price < prev_price:
             score -= 5
             reasons.append("하락진행")
@@ -451,14 +465,28 @@ class NextLeaderEngine(AIEngine):
                     day_rets.append(((float(row['price']) - float(pr['price'])) / float(pr['price'])) * 100.0)
             curr_mkt_ret_1d = float(np.clip(np.median(day_rets), -10.0, 10.0)) if day_rets else 0.0
 
-            # 1-b. [v55.0] QLTX 12피처 공용 벌크 로드 (N+1 쿼리 제거 & 학습/추론 100% 일치)
+            # 1-b. [v55.4] QLTX 12피처 + 중기 MA60 공용 벌크 로드 (105일 = 약 70거래일)
             inv_bulk = pd.read_sql("""
                 SELECT stock_code, bsop_date, close_price, foreign_net_buy, institution_net_buy, volume
                 FROM daily_stock_investor
-                WHERE bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 60 DAY), '%Y%m%d')
+                WHERE bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 105 DAY), '%Y%m%d')
                 ORDER BY stock_code, bsop_date ASC
             """, self.conn)
             inv_groups = {c: g.reset_index(drop=True) for c, g in inv_bulk.groupby('stock_code', sort=False)} if not inv_bulk.empty else {}
+
+            # 중기 MA60 / prev_MA60 맵 (1,759종목 확정 일봉 기반, 추가 API 호출 0회)
+            ma60_map = {}
+            for c, g in inv_groups.items():
+                if len(g) >= 61:
+                    closes = pd.to_numeric(g['close_price'], errors='coerce').dropna().values
+                    if len(closes) >= 61:
+                        ma60_map[c] = {
+                            'ma5': float(closes[-5:].mean()),
+                            'ma20': float(closes[-20:].mean()),
+                            'ma60': float(closes[-60:].mean()),
+                            'prev_ma20': float(closes[-21:-1].mean()),
+                            'prev_ma60': float(closes[-61:-1].mean()),
+                        }
 
             intra_bulk = pd.read_sql("""
                 SELECT h.stock_code,
@@ -640,8 +668,8 @@ class NextLeaderEngine(AIEngine):
                 curr_vol = float(curr['volume'])
                 curr_pgm = float(curr.get('program_net_buy') or 0)
 
-                # A. 퀀트 점수 (Q) - 진짜 직전 거래일 대비 계산
-                algo_score, reason = self.calculate_turnaround_score(curr, prev)
+                # A. 퀀트 점수 (Q) - 진짜 직전 거래일 대비 + 중기 MA60 골크/완전정배열
+                algo_score, reason = self.calculate_turnaround_score(curr, prev, ma60_info=ma60_map.get(code))
 
                 # B. AI 모델 점수 (L, T, P, X) - 당일 프로그램 수급 & 시장 레짐 반영
                 e_data = self.get_ensemble_score_details(
@@ -727,17 +755,14 @@ class NextLeaderEngine(AIEngine):
                 is_pullback = (price < h52 * 0.85)
                 if not is_pullback:
                     if rsi >= 75:
-                        total_score *= 0.7
+                        total_score *= 0.70
                         reason = f"⚠️심각과열, {reason}"
                     elif rsi >= 65:
-                        total_score *= 0.85
+                        total_score *= 0.90
                         reason = f"⚠️고점경계, {reason}"
                     elif rsi >= 60:
-                        total_score *= 0.92
+                        total_score *= 0.96
                         reason = f"⚠️추세주의, {reason}"
-                    elif rsi >= 55:
-                        total_score *= 0.95
-                        reason = f"⚠️과열진입, {reason}"
 
                 is_dangerous = "⚠️심각과열" in reason
                 if (total_score >= min_threshold or s_score >= 85.0) and not is_dangerous:

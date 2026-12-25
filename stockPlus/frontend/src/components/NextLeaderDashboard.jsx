@@ -674,7 +674,7 @@ const NextLeaderDashboard = () => {
                             </div>
                             <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 flex justify-between items-center">
                                 <span className="text-xs font-black text-[var(--theme-text)] transition-colors">이평선수렴</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5일/20일선 간격 2% 이내 밀착 (에너지 응축)</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5일/20일선 간격 2% 이내 밀착 (가산점 +10)</span>
                             </div>
                             <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 flex justify-between items-center">
                                 <span className="text-xs font-black text-[var(--theme-text)] transition-colors">추세안정</span>
@@ -682,11 +682,31 @@ const NextLeaderDashboard = () => {
                             </div>
                             <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 flex justify-between items-center transition-colors">
                                 <span className="text-xs font-black text-[var(--theme-text)] transition-colors">골든크로스</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5일선이 20일선을 상향 돌파 (추세 전환)</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5일선이 20일선을 상향 돌파 (단기 · 가산점 +10)</span>
+                            </div>
+                            <div className="bg-emerald-500/10 p-3 rounded-xl border border-emerald-500/30 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-emerald-600">중기골크</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">20일선이 60일선을 상향 돌파 (중기 추세전환 · +12)</span>
+                            </div>
+                            <div className="bg-emerald-500/10 p-3 rounded-xl border border-emerald-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-emerald-600">완전정배열</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5일선 &gt; 20일선 &gt; 60일선 상승 추세 (+6)</span>
                             </div>
                             <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 flex justify-between items-center transition-colors">
                                 <span className="text-xs font-black text-[var(--theme-text)] transition-colors">거래량폭발</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">직전 대비 거래량 2.5배 이상 급증</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">전일 대비 거래량 2.5배 이상 급증 (가산점 +15)</span>
+                            </div>
+                            <div className="bg-emerald-500/10 p-3 rounded-xl border border-emerald-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-emerald-600">돌파초입</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">역배열이지만 거래량 1.8배↑ 양봉 5일선 돌파 (면제 +5)</span>
+                            </div>
+                            <div className="bg-rose-500/10 p-3 rounded-xl border border-rose-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-rose-600">역배열감점</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5일선 &lt; 20일선 하락 추세 (감점 -10)</span>
+                            </div>
+                            <div className="bg-amber-500/10 p-3 rounded-xl border border-amber-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-amber-600">하락진행</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">현재가가 5일선·전일가 동시 하회 (감점 -5)</span>
                             </div>
                         </div>
                     </section>
@@ -708,6 +728,14 @@ const NextLeaderDashboard = () => {
                             <div className="bg-orange-500/10 p-3 rounded-xl border border-orange-500/20 flex justify-between items-center transition-colors">
                                 <span className="text-xs font-black text-orange-600">수급강화</span>
                                 <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">전일 대비 프로그램 순매수세가 강화된 국면</span>
+                            </div>
+                            <div className="bg-fuchsia-500/10 p-3 rounded-xl border border-fuchsia-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-fuchsia-600">💎외인기관쌍끌이</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">외인·기관 동시 순매수 + 개인 매도 (강한 수급)</span>
+                            </div>
+                            <div className="bg-violet-500/10 p-3 rounded-xl border border-violet-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-violet-600">메이저양매수</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">외인·기관 동시 순매수 유입 (가점 부여)</span>
                             </div>
                         </div>
                     </section>
@@ -742,31 +770,16 @@ const NextLeaderDashboard = () => {
                         </div>
                     </section>
                     <section className="transition-colors">
-                        <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 px-1 transition-colors">🧠 인적 직관 (피드백)</h4>
-                        <div className="grid grid-cols-1 gap-2 transition-colors">
-                            <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-rose-500/10 flex justify-between items-center transition-colors">
-                                <span className="text-xs font-black text-rose-600">★직관강화</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">사용자 피드백(성공/매집) 반영 가점</span>
-                            </div>
-                            <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 flex justify-between items-center transition-colors">
-                                <span className="text-xs font-black text-slate-500 transition-colors">★시황반영</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">개별 호재보다 시장 전체 흐름 반영</span>
-                            </div>
-                            <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-blue-500/10 flex justify-between items-center transition-colors">
-                                <span className="text-xs font-black text-blue-600 transition-colors">⚠노이즈제외</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">가짜 수급 및 허수 물량 필터링 감점</span>
-                            </div>
-                            <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 p-3 rounded-xl border border-rose-500/20 flex justify-between items-center transition-colors">
-                                <span className="text-xs font-black text-rose-600 transition-colors">✖오판주의</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">사용자 피드백(실패)에 따른 강력 경고</span>
-                            </div>
-                        </div>
-                    </section>
-                    <section className="transition-colors">
                         <h4 className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mb-2 px-1 transition-colors">🌊 수급 에너지 (OBV)</h4>
-                        <div className="bg-indigo-500/10 p-3 rounded-xl border border-indigo-500/20 flex justify-between items-center transition-colors">
-                            <span className="text-xs font-black text-indigo-600">수급포착</span>
-                            <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">OBV 지표 기반 세력의 매집 에너지 포착</span>
+                        <div className="grid grid-cols-1 gap-2 transition-colors">
+                            <div className="bg-indigo-500/10 p-3 rounded-xl border border-indigo-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-indigo-600">💎OBV매집포착</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">일봉 마감 기준 OBV 직전 고점 돌파 (가점 +5)</span>
+                            </div>
+                            <div className="bg-indigo-500/10 p-3 rounded-xl border border-indigo-500/20 flex justify-between items-center transition-colors">
+                                <span className="text-xs font-black text-indigo-600">💎OBV잠행매집</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">5거래일 주가 횡보/하락(≤+1.5%) 중 OBV 상승 다이버전스 (+5)</span>
+                            </div>
                         </div>
                     </section>
                     <section className="transition-colors">
@@ -774,19 +787,15 @@ const NextLeaderDashboard = () => {
                         <div className="grid grid-cols-1 gap-2 transition-colors">
                             <div className="bg-rose-500/10 p-3 rounded-xl border border-rose-500/20 flex justify-between items-center transition-colors">
                                 <span className="text-xs font-black text-rose-600">⚠️심각과열</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 75 이상 단기 급등 (점수 -30% 삭감)</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 75 이상 단기 급등 (점수 -30% 삭감 · 제외)</span>
                             </div>
                             <div className="bg-orange-500/10 p-3 rounded-xl border border-orange-500/20 flex justify-between items-center transition-colors">
                                 <span className="text-xs font-black text-orange-600">⚠️고점경계</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 65~75 구간 진입 (점수 -15% 삭감)</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 65~75 구간 진입 (점수 -10% 삭감)</span>
                             </div>
                             <div className="bg-amber-500/10 p-3 rounded-xl border border-amber-500/20 flex justify-between items-center transition-colors">
                                 <span className="text-xs font-black text-amber-600">⚠️추세주의</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 60~65 구간 진입 (점수 -8% 삭감)</span>
-                            </div>
-                            <div className="bg-yellow-500/10 p-3 rounded-xl border border-yellow-500/20 flex justify-between items-center transition-colors">
-                                <span className="text-xs font-black text-yellow-600">⚠️과열진입</span>
-                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 55~60 구간 진입 (점수 -5% 삭감)</span>
+                                <span className="text-[10px] text-[var(--theme-text)] opacity-70 text-right font-bold transition-colors">RSI 60~65 구간 진입 (점수 -4% 삭감)</span>
                             </div>
                         </div>
                     </section>
