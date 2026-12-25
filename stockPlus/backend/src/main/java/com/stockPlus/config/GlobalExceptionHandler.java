@@ -61,6 +61,13 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleAllException(Exception ex, HttpServletRequest request) {
+        String msg = ex.getMessage() != null ? ex.getMessage() : "";
+        String cls = ex.getClass().getName();
+        if (msg.contains("Broken pipe") || cls.contains("ClientAbortException")) {
+            log.warn(">>> [CLIENT DISCONNECTED] Path: {}, Message: {}", request.getRequestURI(), msg);
+            return null;
+        }
+
         log.error(">>> [UNEXPECTED ERROR] Message: {}, Path: {}", ex.getMessage(), request.getRequestURI());
 
         ErrorResponse error = ErrorResponse.builder()

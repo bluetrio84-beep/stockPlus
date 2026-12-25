@@ -93,6 +93,13 @@ const DailyReportMagazine = () => {
                 method: 'POST',
                 headers: getAuthHeaders(),
             });
+            const contentType = res.headers.get('content-type') || '';
+            if (!res.ok || !contentType.includes('application/json')) {
+                // 긴 생성 요청 중 연결 끊김/타임아웃이어도 백엔드에서 저장 완료되었을 수 있으므로 재조회
+                await fetchMagazine(selectedDate);
+                showNotice(`응답이 지연/중단되었으나(HTTP ${res.status}), 최신 저장 상태를 다시 불러왔습니다.`, 'info');
+                return;
+            }
             const data = await res.json();
             if (data.status === 'SUCCESS') {
                 showNotice(`생성 완료! 총 ${data.reportCount || 0}건의 리포트를 취합했습니다.`, 'success');
@@ -106,7 +113,8 @@ const DailyReportMagazine = () => {
                 showNotice(data.message || '매거진 생성에 실패했습니다.', 'error');
             }
         } catch (err) {
-            showNotice(`생성 요청 오류: ${err.message}`, 'error');
+            await fetchMagazine(selectedDate);
+            showNotice(`응답 대기 중 연결이 끊어졌으나 백엔드 저장 상태를 다시 불러왔습니다. (${err.message})`, 'info');
         } finally {
             setGenerating(false);
         }

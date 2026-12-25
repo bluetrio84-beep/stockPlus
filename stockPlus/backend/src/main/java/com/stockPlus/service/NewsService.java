@@ -35,10 +35,9 @@ public class NewsService {
     private final UserMapper userMapper;
 
     private static final List<String> RSS_FEED_URLS = Arrays.asList(
-        "https://rss.hankyung.com/feed/market.xml",
+        "https://www.hankyung.com/feed/finance",
         "https://news.einfomax.co.kr/rss/S1N1.xml",
-        "https://www.mk.co.kr/rss/30100041/",
-        "https://www.sedaily.com/Rss/Stock"
+        "https://www.yna.co.kr/rss/economy.xml"
     );
 
     private static final List<String> JUNK_KEYWORDS = Arrays.asList(

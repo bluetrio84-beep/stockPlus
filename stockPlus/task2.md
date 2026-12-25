@@ -32,6 +32,10 @@
 - **원인**: 다음 금융 WICS 상세 페이지에서 로고 이미지가 없는 종목은 행 앞쪽에 1글자 이니셜 아바타(`올`, `씨`, `큐`, `제`, `토` 등)가 텍스트로 렌더링되어 `parts[1]`이 실제 종목명이 아닌 1글자 이니셜로 저장되던 버그(`생명과학도구및서비스` 등 약 70개 업종 영향).
 - **조치**: `len(parts[1]) == 1`이고 `parts[2]`가 숫자가 아닐 경우 `parts[2]`를 실제 종목명으로 추출하도록 수정, `stockplus-collector-1` 반영 및 기존 손상된 업종 `lead_stocks` DB 즉시 재수집 복구.
 
+### 6. 데일리 매거진 `Broken pipe`/JSON 오류 방어 및 만료된 RSS 피드 교체 ([DailyReportMagazine.jsx](file:///Projects/stockPlus/frontend/src/components/DailyReportMagazine.jsx), [GlobalExceptionHandler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/config/GlobalExceptionHandler.java), [NewsService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/NewsService.java))
+- **매거진 생성 응답 방어**: 40~90초 소요되는 생성 API 대기 중 클라이언트 연결 종료 시 발생하던 `Broken pipe`를 `GlobalExceptionHandler`에서 `WARN`으로 분리 처리하고, 프론트엔드는 `res.ok`/JSON 타입 체크 후 비정상/끊김 시 최신 DB 상태를 자동 재조회하도록 개선.
+- **RSS 피드 교체**: HTML/403/404를 반환하던 3개 피드(`rss.hankyung.com/feed/market.xml`, `mk.co.kr/rss/30100041/`, `sedaily.com/Rss/Stock`)를 제거하고 정상 XML 응답 확인된 3개 피드(`www.hankyung.com/feed/finance`, `news.einfomax.co.kr/rss/S1N1.xml`, `www.yna.co.kr/rss/economy.xml`)로 교체.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍
