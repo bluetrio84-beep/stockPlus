@@ -1,3 +1,4 @@
+import os
 import pymysql
 import pandas as pd
 import numpy as np
@@ -15,16 +16,86 @@ DB_CONFIG = {
     'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'
 }
 
-# [v60.0] 고도화된 LSTM 딥러닝 모델 정의 (스케일 불변 정상 시계열 피처 6개)
+# [v55.0] QLTX 공용 피처 정의 (학습/추론 100% 동일, program_ratio 분리 및 시장 레짐 추가)
+FEATURE_COLS = [
+    'ret_1d',            # 1일 수익률 (%)
+    'ma5_ratio',         # 5일 이평 괴리율 (%)
+    'ma20_ratio',        # 20일 이평 괴리율 (%)
+    'ma5_ma20_gap',      # 5/20 이평선 격차 (%)
+    'rsi14_norm',        # (RSI14 - 50) / 25
+    'vol_surge',         # 5일 평균 대비 거래량 급증율
+    'volatility_5d',     # 5일 수익률 표준편차 (%)
+    'foreign_ratio',     # 외인 순매수 비중 (%, daily_stock_investor 전용)
+    'institution_ratio', # 기관 순매수 비중 (%, daily_stock_investor 전용)
+    'program_ratio',     # 프로그램 순매수 비중 (%, stock_intraday_history 분리)
+    'mkt_ret_1d',        # 당일 유니버스 중앙값 수익률 (%)
+    'rs_1d',             # 상대강도 = ret_1d - mkt_ret_1d (%)
+]
+MODEL_FILES = [
+    'stock_scaler.gz',
+    'stock_lstm_v1.pth',
+    'stock_tcn_v1.pth',
+    'stock_patchtst_v1.pth',
+    'stock_xgb_v1.json',
+]
+
+
+def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0):
+    """단일 종목 시계열(과거 -> 최근 정렬)에 대해 12개 정상 시계열 피처 산출"""
+    g = df.copy()
+    for col in ['close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']:
+        if col not in g.columns:
+            g[col] = 0.0
+        g[col] = pd.to_numeric(g[col], errors='coerce').fillna(0.0).astype(float)
+
+    g['ret_1d'] = (g['close_price'].pct_change() * 100.0).replace([np.inf, -np.inf], 0.0).fillna(0.0).clip(-15.0, 15.0)
+    ma5 = g['close_price'].rolling(5, min_periods=1).mean()
+    ma20 = g['close_price'].rolling(20, min_periods=1).mean()
+    g['ma5_ratio'] = ((g['close_price'] / ma5.replace(0, np.nan) - 1.0) * 100.0).fillna(0.0).clip(-20.0, 20.0)
+    g['ma20_ratio'] = ((g['close_price'] / ma20.replace(0, np.nan) - 1.0) * 100.0).fillna(0.0).clip(-30.0, 30.0)
+    g['ma5_ma20_gap'] = ((ma5 / ma20.replace(0, np.nan) - 1.0) * 100.0).fillna(0.0).clip(-20.0, 20.0)
+
+    delta = g['close_price'].diff()
+    gain = delta.where(delta > 0, 0.0).rolling(14, min_periods=1).mean()
+    loss = (-delta.where(delta < 0, 0.0)).rolling(14, min_periods=1).mean()
+    rs = gain / (loss + 1e-9)
+    rsi14 = np.where((gain == 0) & (loss == 0), 50.0, 100.0 - (100.0 / (1.0 + rs)))
+    g['rsi14_norm'] = ((pd.Series(rsi14, index=g.index) - 50.0) / 25.0).clip(-2.0, 2.0)
+
+    vol5 = g['volume'].rolling(5, min_periods=1).mean()
+    g['vol_surge'] = (g['volume'] / vol5.replace(0, np.nan)).fillna(1.0).clip(0.1, 5.0)
+    g['volatility_5d'] = g['ret_1d'].rolling(5, min_periods=1).std().fillna(0.0).clip(0.0, 15.0)
+
+    vol_safe = g['volume'].replace(0, np.nan)
+    # [v55.3] 수급 극단값(±50%) 꼬리 압축 -> signed log1p 변환 (Epoch 1 과적합 완화)
+    raw_f = (g['foreign_net_buy'] / vol_safe * 100.0).fillna(0.0).clip(-50.0, 50.0)
+    raw_i = (g['institution_net_buy'] / vol_safe * 100.0).fillna(0.0).clip(-50.0, 50.0)
+    raw_p = (g['program_net_buy'] / vol_safe * 100.0).fillna(0.0).clip(-50.0, 50.0)
+    g['foreign_ratio'] = np.sign(raw_f) * np.log1p(np.abs(raw_f))
+    g['institution_ratio'] = np.sign(raw_i) * np.log1p(np.abs(raw_i))
+    g['program_ratio'] = np.sign(raw_p) * np.log1p(np.abs(raw_p))
+
+    if 'mkt_ret_1d' not in g.columns:
+        if mkt_ret_map is not None and 'bsop_date' in g.columns:
+            g['mkt_ret_1d'] = g['bsop_date'].astype(str).map(mkt_ret_map).fillna(default_mkt_ret).astype(float)
+        else:
+            g['mkt_ret_1d'] = float(default_mkt_ret)
+    g['mkt_ret_1d'] = g['mkt_ret_1d'].clip(-10.0, 10.0)
+    g['rs_1d'] = (g['ret_1d'] - g['mkt_ret_1d']).clip(-15.0, 15.0)
+    return g
+
+
+# [v55.0] 고도화된 LSTM 딥러닝 모델 정의 (정상 시계열 피처 12개)
 class StockLSTM(nn.Module):
-    def __init__(self, input_size=6, hidden_size=64, num_layers=2, output_size=1):
+    def __init__(self, input_size=12, hidden_size=64, num_layers=2, output_size=1, dropout=0.40):
         super(StockLSTM, self).__init__()
         self.hidden_size = hidden_size
         self.num_layers = num_layers
-        self.lstm = nn.LSTM(input_size, hidden_size, num_layers, batch_first=True, dropout=0.2)
+        self.lstm = nn.LSTM(input_size, hidden_size, num_layers, batch_first=True, dropout=dropout)
         self.fc = nn.Sequential(
             nn.Linear(hidden_size, 32),
             nn.ReLU(),
+            nn.Dropout(0.30),
             nn.Linear(32, output_size)
         )
 
@@ -35,9 +106,10 @@ class StockLSTM(nn.Module):
         out = self.fc(out[:, -1, :])
         return out
 
-# [v60.0] TCN (Temporal Convolutional Network) 모델 정의 (Dilation & BatchNorm 적용)
+
+# [v55.0] TCN (Temporal Convolutional Network) 모델 정의
 class StockTCN(nn.Module):
-    def __init__(self, input_size=6, num_channels=[32, 64], kernel_size=2, dropout=0.2):
+    def __init__(self, input_size=12, num_channels=[32, 64], kernel_size=2, dropout=0.40):
         super(StockTCN, self).__init__()
         layers = []
         in_channels = input_size
@@ -57,11 +129,12 @@ class StockTCN(nn.Module):
     def forward(self, x):
         x = x.transpose(1, 2)
         out = self.network(x)
-        out = out[:, :, -1] 
+        out = out[:, :, -1]
         return self.fc(out)
 
+
 class StockPatchTST(nn.Module):
-    def __init__(self, input_size=6, seq_len=20, patch_len=5, d_model=64, nhead=4, num_layers=2, dropout=0.1):
+    def __init__(self, input_size=12, seq_len=20, patch_len=5, d_model=64, nhead=4, num_layers=2, dropout=0.25):
         super(StockPatchTST, self).__init__()
         self.patch_len = patch_len
         self.num_patches = seq_len // patch_len
@@ -82,47 +155,82 @@ class StockPatchTST(nn.Module):
         x = x.mean(dim=1)
         return self.head(x)
 
+
 class AIEngine:
     def __init__(self):
         self.conn = None
         self.tz = pytz.timezone('Asia/Seoul')
-        
+
         # 4대 앙상블 모델
         self.lstm_model = None
         self.tcn_model = None
         self.patchtst_model = None
         self.xgb_model = None
         self.scaler = None
-        
-        try:
-            self.scaler = joblib.load('stock_scaler.gz')
-            
-            # [v60.0] 6개 정상 시계열 피처 체계로 로드
-            self.lstm_model = StockLSTM(input_size=6)
-            self.lstm_model.load_state_dict(torch.load("stock_lstm_v1.pth", map_location=torch.device('cpu')))
-            self.lstm_model.eval()
-            
-            try:
-                self.tcn_model = StockTCN(input_size=6)
-                self.tcn_model.load_state_dict(torch.load("stock_tcn_v1.pth", map_location=torch.device('cpu')))
-                self.tcn_model.eval()
-            except: pass
+        self.input_size = len(FEATURE_COLS)
+        self._model_mtimes = {}
 
+        self.reload_models_if_updated(force=True)
+
+    def _current_mtimes(self):
+        mtimes = {}
+        for f in MODEL_FILES:
+            if os.path.exists(f):
+                try:
+                    mtimes[f] = os.path.getmtime(f)
+                except OSError:
+                    pass
+        return mtimes
+
+    def reload_models_if_updated(self, force=False):
+        """[v55.0] 재학습 후 컨테이너 재시작 없이 모델 자동 핫리로드"""
+        latest = self._current_mtimes()
+        if not force and latest == self._model_mtimes:
+            return False
+        try:
+            scaler = joblib.load('stock_scaler.gz')
+            n_feat = int(getattr(scaler, 'n_features_in_', len(FEATURE_COLS)))
+
+            lstm_model = StockLSTM(input_size=n_feat)
+            lstm_model.load_state_dict(torch.load("stock_lstm_v1.pth", map_location=torch.device('cpu')))
+            lstm_model.eval()
+
+            tcn_model = None
             try:
-                self.patchtst_model = StockPatchTST(input_size=6, seq_len=20, patch_len=5)
-                self.patchtst_model.load_state_dict(torch.load("stock_patchtst_v1.pth", map_location=torch.device('cpu')))
-                self.patchtst_model.eval()
-            except: pass
-            
-            # 4. XGBoost 로드 (없으면 패스)
+                tcn_model = StockTCN(input_size=n_feat)
+                tcn_model.load_state_dict(torch.load("stock_tcn_v1.pth", map_location=torch.device('cpu')))
+                tcn_model.eval()
+            except Exception:
+                tcn_model = None
+
+            patchtst_model = None
             try:
-                self.xgb_model = xgb.XGBRegressor()
-                self.xgb_model.load_model("stock_xgb_v1.json")
-            except: pass
-            
-            print(f">>> [AI Engine] Ensemble Ready (LSTM:{self.lstm_model is not None}, TCN:{self.tcn_model is not None}, PatchTST:{self.patchtst_model is not None}, XGB:{self.xgb_model is not None})")
-        except:
-            print(">>> [AI Engine] Scaler or LSTM not found. Ensemble disabled.")
+                patchtst_model = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
+                patchtst_model.load_state_dict(torch.load("stock_patchtst_v1.pth", map_location=torch.device('cpu')))
+                patchtst_model.eval()
+            except Exception:
+                patchtst_model = None
+
+            xgb_model = None
+            try:
+                xgb_model = xgb.XGBRegressor()
+                xgb_model.load_model("stock_xgb_v1.json")
+            except Exception:
+                xgb_model = None
+
+            self.scaler = scaler
+            self.input_size = n_feat
+            self.lstm_model = lstm_model
+            self.tcn_model = tcn_model
+            self.patchtst_model = patchtst_model
+            self.xgb_model = xgb_model
+            self._model_mtimes = latest
+            print(f">>> [AI Engine] Ensemble Ready/Reloaded (features={n_feat}, LSTM:{lstm_model is not None}, TCN:{tcn_model is not None}, PatchTST:{patchtst_model is not None}, XGB:{xgb_model is not None})")
+            return True
+        except Exception as e:
+            if force:
+                print(f">>> [AI Engine] Scaler or LSTM not found ({e}). Ensemble disabled.")
+            return False
 
     def connect(self):
         try: self.conn = pymysql.connect(**DB_CONFIG)
@@ -154,135 +262,193 @@ class AIEngine:
         details = self.get_ensemble_score_details(stock_code, curr_price, curr_f, curr_vol)
         return details['total']
 
-    def get_ensemble_score_details(self, stock_code, curr_price, curr_f, curr_vol):
+    def get_ensemble_score_details(self, stock_code, curr_price, curr_f=0, curr_vol=0,
+                                   curr_pgm=0, curr_inst=0, mkt_ret_1d=0.0,
+                                   inv_df=None, intra_df=None, mkt_ret_map=None):
         """
-        [v60.0] 초정밀 3대 앙상블 (LSTM, TCN, XGB) 기대수익률 기반 추론 엔진
-        - 스케일 불변 정상 시계열 피처 (1d수익률, 5일이평괴리, 외인/기관/개인비율, 거래량서지) 6개
-        - 3일 후 미래 기대수익률(%) 예측 모델 및 캘리브레이션 스코어링 (0~100)
+        [v55.0] QLTX 4대 앙상블 (LSTM, TCN, PatchTST, XGB) 초과수익률 예측 추론 엔진
+        - 공용 compute_stock_features()로 학습/추론 100% 동일 12피처 적용
+        - program_net_buy를 foreign_net_buy에서 완전 분리
+        - 원시 예측 수익률(pred_*) 반환으로 배치 횡단면 캘리브레이션 지원
         """
-        if self.lstm_model is None or self.scaler is None: 
-            return {'total': 50.0, 'lstm': 50.0, 'tcn': 50.0, 'patchtst': 50.0, 'xgb': 50.0}
+        neutral = {
+            'total': 50.0, 'lstm': 50.0, 'tcn': 50.0, 'patchtst': 50.0, 'xgb': 50.0,
+            'pred_lstm': 0.0, 'pred_tcn': 0.0, 'pred_patchtst': 0.0, 'pred_xgb': 0.0
+        }
+        if self.lstm_model is None or self.scaler is None:
+            return neutral
         try:
-            with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                # 1. 과거 일별 수급 데이터 조회 (PatchTST 20일 + LSTM/TCN 5일 공용)
-                cursor.execute("""
-                    SELECT close_price, individual_net_buy, 
-                           foreign_net_buy, institution_net_buy, volume 
-                    FROM daily_stock_investor 
-                    WHERE stock_code = %s 
-                    ORDER BY bsop_date DESC LIMIT 25
-                """, (stock_code,))
-                rows = cursor.fetchall()
-                
-                # 중소형주 fallback: stock_intraday_history 일별 스냅샷
-                if len(rows) < 5:
+            # 1. 과거 일별 데이터 로드 (사전 벌크 로드 우선, 없으면 DB 단건 조회)
+            if inv_df is None and intra_df is None:
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
                     cursor.execute("""
-                        SELECT price as close_price, 0 as individual_net_buy,
-                               program_net_buy as foreign_net_buy, 0 as institution_net_buy, volume
-                        FROM (
-                            SELECT price, program_net_buy, volume, captured_at,
-                                   ROW_NUMBER() OVER(PARTITION BY DATE(captured_at) ORDER BY captured_at DESC) as rn
-                            FROM stock_intraday_history
-                            WHERE stock_code = %s AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 40 DAY)
-                        ) t
-                        WHERE rn = 1
-                        ORDER BY captured_at DESC LIMIT 25
+                        SELECT bsop_date, close_price, foreign_net_buy, institution_net_buy, volume
+                        FROM daily_stock_investor
+                        WHERE stock_code = %s
+                        ORDER BY bsop_date DESC LIMIT 25
                     """, (stock_code,))
-                    rows = cursor.fetchall()
+                    inv_rows = cursor.fetchall()
+                    inv_df = pd.DataFrame(inv_rows[::-1]) if inv_rows else pd.DataFrame()
 
-                if len(rows) < 1:
-                    return {'total': 50.0, 'lstm': 50.0, 'tcn': 50.0, 'patchtst': 50.0, 'xgb': 50.0}
-                
-                # 시간 순서로 정렬 (과거 -> 최근)
-                past_df = pd.DataFrame(rows[::-1])
-                for col in ['close_price', 'individual_net_buy', 'foreign_net_buy', 'institution_net_buy', 'volume']:
-                    past_df[col] = past_df[col].astype(float)
-                
-                # 실시간 당일 틱 반영
-                if curr_price > 0 and curr_vol > 0:
+                    cursor.execute("""
+                        SELECT DATE_FORMAT(h.captured_at, '%%Y%%m%%d') AS bsop_date,
+                               h.price AS close_price, h.program_net_buy, h.volume
+                        FROM stock_intraday_history h
+                        JOIN (
+                            SELECT MAX(id) AS max_id
+                            FROM stock_intraday_history
+                            WHERE stock_code = %s AND price > 0 AND volume > 0
+                              AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 50 DAY)
+                            GROUP BY DATE(captured_at)
+                        ) t ON h.id = t.max_id
+                        ORDER BY h.captured_at DESC LIMIT 25
+                    """, (stock_code,))
+                    intra_rows = cursor.fetchall()
+                    intra_df = pd.DataFrame(intra_rows[::-1]) if intra_rows else pd.DataFrame()
+
+            # 병합: daily_stock_investor(외인/기관) + stock_intraday_history(종가/거래량/프로그램)
+            inv_part = inv_df.copy() if (inv_df is not None and len(inv_df) > 0) else pd.DataFrame(columns=['bsop_date', 'close_price', 'foreign_net_buy', 'institution_net_buy', 'volume'])
+            intra_part = intra_df.copy() if (intra_df is not None and len(intra_df) > 0) else pd.DataFrame(columns=['bsop_date', 'close_price', 'program_net_buy', 'volume'])
+
+            if len(inv_part) == 0 and len(intra_part) == 0:
+                return neutral
+
+            inv_part['bsop_date'] = inv_part['bsop_date'].astype(str)
+            intra_part['bsop_date'] = intra_part['bsop_date'].astype(str)
+
+            if len(intra_part) > 0 and len(inv_part) > 0:
+                intra_clean = intra_part[['bsop_date', 'close_price', 'volume', 'program_net_buy']].copy()
+                inv_clean = inv_part[['bsop_date', 'close_price', 'volume', 'foreign_net_buy', 'institution_net_buy']].copy()
+                for c in ['close_price', 'volume', 'program_net_buy']:
+                    intra_clean[c] = pd.to_numeric(intra_clean[c], errors='coerce')
+                for c in ['close_price', 'volume', 'foreign_net_buy', 'institution_net_buy']:
+                    inv_clean[c] = pd.to_numeric(inv_clean[c], errors='coerce')
+                past_df = pd.merge(intra_clean, inv_clean, on='bsop_date', how='outer', suffixes=('_intra', '_inv'))
+                past_df['close_price'] = past_df['close_price_inv'].where(past_df['close_price_inv'].notna(), past_df['close_price_intra'])
+                past_df['volume'] = past_df['volume_inv'].where(past_df['volume_inv'].notna(), past_df['volume_intra'])
+                past_df = past_df[['bsop_date', 'close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']]
+            elif len(inv_part) > 0:
+                past_df = inv_part[['bsop_date', 'close_price', 'volume', 'foreign_net_buy', 'institution_net_buy']].copy()
+                past_df['program_net_buy'] = 0.0
+            else:
+                past_df = intra_part[['bsop_date', 'close_price', 'volume', 'program_net_buy']].copy()
+                past_df['foreign_net_buy'] = 0.0
+                past_df['institution_net_buy'] = 0.0
+
+            past_df = past_df.sort_values('bsop_date').reset_index(drop=True)
+            for col in ['close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']:
+                past_df[col] = pd.to_numeric(past_df[col], errors='coerce').fillna(0.0).astype(float)
+
+            # 실시간 당일 틱 반영 (같은 날짜가 이미 있으면 덮어쓰고, 없으면 추가)
+            today_str = datetime.now(self.tz).strftime('%Y%m%d')
+            if curr_price > 0 and curr_vol > 0:
+                last_f = float(curr_f) if curr_f else 0.0
+                last_i = float(curr_inst) if curr_inst else 0.0
+                last_p = float(curr_pgm) if curr_pgm else 0.0
+                if len(past_df) > 0 and past_df.iloc[-1]['bsop_date'] == today_str:
+                    idx = past_df.index[-1]
+                    past_df.loc[idx, 'close_price'] = float(curr_price)
+                    past_df.loc[idx, 'volume'] = float(curr_vol)
+                    if last_p != 0.0:
+                        past_df.loc[idx, 'program_net_buy'] = last_p
+                    if last_f != 0.0:
+                        past_df.loc[idx, 'foreign_net_buy'] = last_f
+                    if last_i != 0.0:
+                        past_df.loc[idx, 'institution_net_buy'] = last_i
+                else:
                     today_row = {
+                        'bsop_date': today_str,
                         'close_price': float(curr_price),
-                        'individual_net_buy': 0.0,
-                        'foreign_net_buy': float(curr_f or 0),
-                        'institution_net_buy': 0.0,
-                        'volume': float(curr_vol)
+                        'volume': float(curr_vol),
+                        'foreign_net_buy': last_f,
+                        'institution_net_buy': last_i,
+                        'program_net_buy': last_p,
                     }
                     past_df = pd.concat([past_df, pd.DataFrame([today_row])], ignore_index=True)
 
-                # 최소 20일치 확보를 위한 패딩 (PatchTST 20일, LSTM/TCN 5일 공용)
-                if len(past_df) < 20:
-                    pad = pd.concat([past_df.iloc[[0]]] * (20 - len(past_df)), ignore_index=True)
-                    past_df = pd.concat([pad, past_df], ignore_index=True)
+            # 최소 20일치 미만이면 보수적 패딩 (신규상장 등)
+            if len(past_df) < 5:
+                return neutral
+            if len(past_df) < 20:
+                pad = pd.concat([past_df.iloc[[0]]] * (20 - len(past_df)), ignore_index=True)
+                past_df = pd.concat([pad, past_df], ignore_index=True)
 
-                # 2. 6개 스케일 불변 정상 시계열 피처 계산
-                past_df['ret_1d'] = (past_df['close_price'].pct_change() * 100).fillna(0.0).clip(-15.0, 15.0)
-                ma5 = past_df['close_price'].rolling(5, min_periods=1).mean()
-                past_df['ma5_ratio'] = ((past_df['close_price'] / ma5 - 1) * 100).fillna(0.0).clip(-20.0, 20.0)
-                vol_safe = past_df['volume'].replace(0, np.nan)
-                past_df['foreign_ratio'] = (past_df['foreign_net_buy'] / vol_safe * 100).fillna(0.0).clip(-50.0, 50.0)
-                past_df['institution_ratio'] = (past_df['institution_net_buy'] / vol_safe * 100).fillna(0.0).clip(-50.0, 50.0)
-                past_df['retail_ratio'] = (past_df['individual_net_buy'] / vol_safe * 100).fillna(0.0).clip(-50.0, 50.0)
-                vol5 = past_df['volume'].rolling(5, min_periods=1).mean()
-                past_df['vol_surge'] = (past_df['volume'] / vol5.replace(0, np.nan)).fillna(1.0).clip(0.1, 5.0)
+            # 2. 12개 공용 피처 계산 (학습과 100% 동일)
+            past_df = compute_stock_features(past_df, mkt_ret_map=mkt_ret_map, default_mkt_ret=mkt_ret_1d)
+            if mkt_ret_1d != 0.0:
+                past_df.loc[past_df.index[-1], 'mkt_ret_1d'] = float(np.clip(mkt_ret_1d, -10.0, 10.0))
+                past_df.loc[past_df.index[-1], 'rs_1d'] = float(np.clip(past_df.iloc[-1]['ret_1d'] - past_df.iloc[-1]['mkt_ret_1d'], -15.0, 15.0))
 
+            if self.input_size == 12:
+                feat_cols = FEATURE_COLS
+            else:
+                # 구버전 6피처 스케일러 호환 안전장치
+                past_df['retail_ratio'] = 0.0
                 feat_cols = ['ret_1d', 'ma5_ratio', 'foreign_ratio', 'institution_ratio', 'retail_ratio', 'vol_surge']
-                seq_df = past_df[feat_cols].iloc[-5:] # 최근 5거래일 시퀀스
-                seq20_df = past_df[feat_cols].iloc[-20:] # 최근 20거래일 시퀀스 (PatchTST)
 
-                # 정규화
-                scaled_seq = self.scaler.transform(seq_df.values.astype(np.float32))
-                input_tensor = torch.FloatTensor(scaled_seq).unsqueeze(0)
-                scaled_seq20 = self.scaler.transform(seq20_df.values.astype(np.float32))
-                input_tensor20 = torch.FloatTensor(scaled_seq20).unsqueeze(0)
+            seq_df = past_df[feat_cols].iloc[-5:]
+            seq20_df = past_df[feat_cols].iloc[-20:]
 
-                # 3. 앙상블 추론 (LSTM, TCN, PatchTST)
-                with torch.no_grad():
-                    try: lstm_pred = float(self.lstm_model(input_tensor).item())
-                    except: lstm_pred = 0.0
+            scaled_seq = self.scaler.transform(seq_df.values.astype(np.float32))
+            input_tensor = torch.FloatTensor(scaled_seq).unsqueeze(0)
+            scaled_seq20 = self.scaler.transform(seq20_df.values.astype(np.float32))
+            input_tensor20 = torch.FloatTensor(scaled_seq20).unsqueeze(0)
 
-                    try:
-                        if self.tcn_model is not None:
-                            tcn_pred = float(self.tcn_model(input_tensor).item())
-                        else: tcn_pred = lstm_pred
-                    except: tcn_pred = lstm_pred
+            # 3. 앙상블 추론 (LSTM, TCN, PatchTST)
+            with torch.no_grad():
+                try:
+                    lstm_pred = float(self.lstm_model(input_tensor).item())
+                except Exception:
+                    lstm_pred = 0.0
 
-                    try:
-                        if self.patchtst_model is not None:
-                            patchtst_pred = float(self.patchtst_model(input_tensor20).item())
-                        else: patchtst_pred = lstm_pred
-                    except Exception as ex:
-                        print(f"> [AIEngine] PatchTST inference error ({stock_code}): {ex}")
-                        patchtst_pred = lstm_pred
+                try:
+                    tcn_pred = float(self.tcn_model(input_tensor).item()) if self.tcn_model is not None else lstm_pred
+                except Exception:
+                    tcn_pred = lstm_pred
 
-                # 4. XGBoost Stacking Meta-Learner (8개 피처)
-                xgb_pred = (lstm_pred + tcn_pred) / 2
-                if self.xgb_model is not None:
-                    try:
+                try:
+                    patchtst_pred = float(self.patchtst_model(input_tensor20).item()) if self.patchtst_model is not None else lstm_pred
+                except Exception as ex:
+                    print(f"> [AIEngine] PatchTST inference error ({stock_code}): {ex}")
+                    patchtst_pred = lstm_pred
+
+            # 4. XGBoost Stacking Meta-Learner (15피처: L/T/P + 최근 12피처)
+            xgb_pred = (lstm_pred + tcn_pred + patchtst_pred) / 3.0
+            if self.xgb_model is not None:
+                try:
+                    n_meta = int(getattr(self.xgb_model, 'n_features_in_', 0))
+                    if n_meta == 15:
+                        meta_features = [lstm_pred, tcn_pred, patchtst_pred] + list(scaled_seq[-1, :])
+                        xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
+                    elif n_meta == 8:
                         meta_features = [lstm_pred, tcn_pred] + list(scaled_seq[-1, :])
-                        if len(meta_features) == 8:
-                            meta_input = np.array([meta_features], dtype=np.float32)
-                            xgb_pred = float(self.xgb_model.predict(meta_input)[0])
-                    except: pass
+                        xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
+                except Exception:
+                    pass
 
-                # 5. 기대수익률 -> 안정적 캘리브레이션 스코어 (0~100)
-                def calc_score(pred_ret):
-                    return round(max(5.0, min(95.0, 50.0 + (pred_ret * 3.5))), 1)
+            # 5. 단건 호출용 폴백 스코어 (배치 추론 시 analyze_next_leaders가 횡단면 Z-score로 재보정)
+            def calc_score(pred_ret):
+                return round(max(5.0, min(95.0, 50.0 + (pred_ret * 6.0))), 1)
 
-                l_score = calc_score(lstm_pred)
-                t_score = calc_score(tcn_pred)
-                p_score = calc_score(patchtst_pred)
-                x_score = calc_score(xgb_pred)
-                tot_score = round((l_score * 0.25) + (t_score * 0.10) + (p_score * 0.25) + (x_score * 0.40), 1)
+            l_score = calc_score(lstm_pred)
+            t_score = calc_score(tcn_pred)
+            p_score = calc_score(patchtst_pred)
+            x_score = calc_score(xgb_pred)
+            tot_score = round((l_score * 0.25) + (t_score * 0.15) + (p_score * 0.25) + (x_score * 0.35), 1)
 
-                return {
-                    'total': tot_score,
-                    'lstm': l_score,
-                    'tcn': t_score,
-                    'patchtst': p_score,
-                    'xgb': x_score
-                }
-        except Exception as e:
-            return {'total': 50.0, 'lstm': 50.0, 'tcn': 50.0, 'patchtst': 50.0, 'xgb': 50.0}
+            return {
+                'total': tot_score,
+                'lstm': l_score,
+                'tcn': t_score,
+                'patchtst': p_score,
+                'xgb': x_score,
+                'pred_lstm': lstm_pred,
+                'pred_tcn': tcn_pred,
+                'pred_patchtst': patchtst_pred,
+                'pred_xgb': xgb_pred,
+            }
+        except Exception:
+            return neutral
 
     # [v1.11] 정밀 적중률 산출 로직 (최근 7일 사후 검증)
     def calculate_ai_hit_rate(self):

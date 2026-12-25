@@ -852,11 +852,11 @@ const NextLeaderDashboard = () => {
                         <div className="p-6 bg-[var(--theme-bg)] border-t border-[var(--theme-border)] transition-colors duration-500">
                             {(() => {
                                 const formulaMap = {
-                                    STABLE: { label: '안정형 (STABLE)', q: '0.7', ai: '0.3' },
-                                    NEUTRAL: { label: '중립형 (NEUTRAL)', q: '0.5', ai: '0.5' },
-                                    AGGRESSIVE: { label: '공격형 (AGGRESSIVE)', q: '0.4', ai: '0.6' },
-                                    DEEP_AI: { label: 'AI 주도형 (DEEP_AI)', q: '0.3', ai: '0.7' },
-                                    BALANCED: { label: '균형분석 (BALANCED)', q: '0.6', ai: '0.4' },
+                                    STABLE: { label: '보수적 분석 (STABLE)', q: '0.50', ai: '0.30', s: '0.20' },
+                                    NEUTRAL: { label: '중립형 (NEUTRAL)', q: '0.40', ai: '0.40', s: '0.20' },
+                                    AGGRESSIVE: { label: '기회 포착 (AGGRESSIVE)', q: '0.30', ai: '0.50', s: '0.20' },
+                                    DEEP_AI: { label: 'AI 주도형 (DEEP_AI)', q: '0.25', ai: '0.55', s: '0.20' },
+                                    BALANCED: { label: '균형 분석 (BALANCED)', q: '0.35', ai: '0.45', s: '0.20' },
                                 };
                                 const f = formulaMap[aiStrategyMode] || formulaMap.BALANCED;
                                 const getW = (m, def) => {
@@ -869,7 +869,7 @@ const NextLeaderDashboard = () => {
                                             <Activity size={14} /> {f.label} Total Score Formula (데이터 수집에서 변경 가능)
                                         </h4>
                                         <p className="text-[var(--theme-text)] text-sm font-black tracking-tight transition-colors">
-                                            Total = (Q × {f.q}) + (AI Ensemble × {f.ai})
+                                            Total = (Q × {f.q}) + (AI Ensemble × {f.ai}) + (SmartMoney × {f.s})
                                         </p>
                                         <p className="text-slate-500 text-[10px] mt-1 font-bold leading-relaxed transition-colors">
                                             AI 앙상블은 LSTM({getW('LSTM', 20)}%), TCN({getW('TCN', 10)}%), PatchTST({getW('PATCHTST', 35)}%), XGBoost({getW('XGB', 35)}%)의 비중으로 결합되어 최종 지능형 점수를 도출합니다.

@@ -197,7 +197,7 @@ const AdminDataCollection = () => {
                             <div className={classNames("p-5 rounded-2xl border transition-all duration-500", aiMode === 'STABLE' ? "bg-indigo-600/10 border-indigo-500/50 shadow-xl" : "bg-[var(--theme-bg)] transition-colors duration-500/50 border-[var(--theme-border)] transition-colors duration-500 opacity-40 grayscale")}>
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-indigo-500/20 rounded-lg transition-colors"><Shield className="text-indigo-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">보수적 분석 (Stable)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
-                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.7) : AI(0.3)</span></li>
+                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.50) : AI(0.30) : S(0.20)</span></li>
                                     <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-indigo-600 transition-colors">80점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"확실한 패턴이 완성된 우량주 위주의 선별"</li>
                                 </ul>
@@ -205,7 +205,7 @@ const AdminDataCollection = () => {
                             <div className={classNames("p-5 rounded-2xl border transition-all duration-500", aiMode === 'BALANCED' ? "bg-emerald-600/10 border-emerald-500/50 shadow-xl" : "bg-[var(--theme-bg)] transition-colors duration-500/50 border-[var(--theme-border)] transition-colors duration-500 opacity-40 grayscale")}>
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-emerald-500/20 rounded-lg transition-colors"><Zap className="text-emerald-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">균형 분석 (Balanced)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
-                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.6) : AI(0.4)</span></li>
+                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.35) : AI(0.45) : S(0.20)</span></li>
                                     <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-emerald-600 transition-colors">65점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"알고리즘과 AI의 조화로운 중단기 분석"</li>
                                 </ul>
@@ -213,7 +213,7 @@ const AdminDataCollection = () => {
                             <div className={classNames("p-5 rounded-2xl border transition-all duration-500", aiMode === 'NEUTRAL' ? "bg-cyan-600/10 border-cyan-500/50 shadow-xl" : "bg-[var(--theme-bg)] transition-colors duration-500/50 border-[var(--theme-border)] transition-colors duration-500 opacity-40 grayscale")}>
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-cyan-500/20 rounded-lg transition-colors"><Scale className="text-cyan-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">중립형 (Neutral)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
-                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.5) : AI(0.5)</span></li>
+                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.40) : AI(0.40) : S(0.20)</span></li>
                                     <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-cyan-600 transition-colors">60점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"데이터의 완벽한 수평 균형"</li>
                                 </ul>
@@ -221,7 +221,7 @@ const AdminDataCollection = () => {
                             <div className={classNames("p-5 rounded-2xl border transition-all duration-500", aiMode === 'AGGRESSIVE' ? "bg-rose-600/10 border-rose-500/50 shadow-xl" : "bg-[var(--theme-bg)] transition-colors duration-500/50 border-[var(--theme-border)] transition-colors duration-500 opacity-40 grayscale")}>
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-rose-500/20 rounded-lg transition-colors"><TrendingUp className="text-rose-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">기회 포착 (Aggressive)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
-                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.4) : AI(0.6)</span></li>
+                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.30) : AI(0.50) : S(0.20)</span></li>
                                     <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-rose-600 transition-colors">55점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"미세한 수급 변화까지 감지하여 기회 극대화"</li>
                                 </ul>
@@ -229,7 +229,7 @@ const AdminDataCollection = () => {
                             <div className={classNames("p-5 rounded-2xl border transition-all duration-500", aiMode === 'DEEP_AI' ? "bg-violet-600/10 border-violet-500/50 shadow-xl" : "bg-[var(--theme-bg)] transition-colors duration-500/50 border-[var(--theme-border)] transition-colors duration-500 opacity-40 grayscale")}>
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-violet-500/20 rounded-lg transition-colors"><Brain className="text-violet-500" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">AI 주도형 (Deep AI)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
-                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.3) : AI(0.7)</span></li>
+                                    <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.25) : AI(0.55) : S(0.20)</span></li>
                                     <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-violet-500 transition-colors">55점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"PatchTST·XGB·LSTM 딥러닝 예측력 중심 선별"</li>
                                 </ul>

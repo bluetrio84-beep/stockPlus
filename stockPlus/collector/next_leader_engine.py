@@ -6,6 +6,7 @@ import torch.nn as nn
 import joblib
 import xgboost as xgb
 from datetime import datetime
+from scipy.stats import spearmanr
 from ai_engine import StockLSTM, StockTCN, AIEngine
 
 # DB 설정
@@ -18,35 +19,40 @@ class NextLeaderEngine(AIEngine):
         super().__init__()
         print(">>> [NextLeader Engine] Initialization Complete.")
 
-    def get_financial_boost(self, stock_code):
+    def get_financial_boost(self, stock_code, preloaded_row=False):
         """
-        [v19.0] 실적 데이터를 기반으로 한 가점 산출
+        [v19.0 / v55.2] 실적 데이터를 기반으로 한 가점 산출 (벌크 사전 로드 지원)
         """
         try:
-            if not self.conn or not self.conn.open: self.connect()
-            with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                sql = """
-                    SELECT revenue, op_profit, net_income, roe 
-                    FROM company_financials 
-                    WHERE stock_code = %s 
-                    ORDER BY report_year DESC, report_code DESC LIMIT 1
-                """
-                cursor.execute(sql, (stock_code,))
-                row = cursor.fetchone()
-                if not row: return 0.0, ""
-                
-                boost = 0.0
-                reasons = []
-                margin = (float(row['op_profit']) / float(row['revenue'])) * 100 if row['revenue'] > 0 else 0
-                if margin > 10: 
-                    boost += 5.0
-                    reasons.append("고수익")
-                if float(row['roe'] or 0) > 15: 
-                    boost += 5.0
-                    reasons.append("고성장")
-                if row['op_profit'] > 0: boost += 2.0
-                
-                return boost, ",".join(reasons)
+            if preloaded_row is not False:
+                row = preloaded_row
+            else:
+                if not self.conn or not self.conn.open: self.connect()
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                    sql = """
+                        SELECT revenue, op_profit, net_income, roe 
+                        FROM company_financials 
+                        WHERE stock_code = %s 
+                        ORDER BY report_year DESC, report_code DESC LIMIT 1
+                    """
+                    cursor.execute(sql, (stock_code,))
+                    row = cursor.fetchone()
+            if not row: return 0.0, ""
+            
+            boost = 0.0
+            reasons = []
+            rev = float(row['revenue'] or 0)
+            op = float(row['op_profit'] or 0)
+            margin = (op / rev) * 100 if rev > 0 else 0
+            if margin > 10: 
+                boost += 5.0
+                reasons.append("고수익")
+            if float(row['roe'] or 0) > 15: 
+                boost += 5.0
+                reasons.append("고성장")
+            if op > 0: boost += 2.0
+            
+            return boost, ",".join(reasons)
         except: return 0.0, ""
 
     def calculate_turnaround_score(self, row, prev_row):
@@ -89,142 +95,149 @@ class NextLeaderEngine(AIEngine):
             reasons.append("거래량폭발")
         return max(0, min(100, score)), ", ".join(reasons)
 
-    def get_program_boost(self, stock_code, total_volume, current_price):
+    def get_program_boost(self, stock_code, total_volume, current_price, preloaded_vals=None):
         """
-        [v30.0] 통합 스마트머니(S-Power) 분석
-        비중(Ratio) OR 절대금액(Amount) 중 하나만 충족해도 세력급 수급으로 인정
+        [v30.0 / v55.2] 통합 스마트머니(S-Power) 분석 (최근 3틱 중앙값 스무딩 + 벌크 지원)
         """
         try:
-            if not self.conn or not self.conn.open: self.connect()
-            with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                sql = """
-                    SELECT program_net_buy 
-                    FROM stock_intraday_history 
-                    WHERE stock_code = %s 
-                    ORDER BY captured_at DESC LIMIT 2
-                """
-                cursor.execute(sql, (stock_code,))
-                rows = cursor.fetchall()
-                if not rows: return 0.0, ""
+            if preloaded_vals is not None:
+                vals = preloaded_vals
+            else:
+                if not self.conn or not self.conn.open: self.connect()
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                    sql = """
+                        SELECT program_net_buy 
+                        FROM stock_intraday_history 
+                        WHERE stock_code = %s 
+                        ORDER BY captured_at DESC LIMIT 3
+                    """
+                    cursor.execute(sql, (stock_code,))
+                    rows = cursor.fetchall()
+                    vals = [int(r['program_net_buy'] or 0) for r in rows]
+            if not vals: return 0.0, ""
 
-                boost = 0.0
-                reasons = []
-                curr_net = int(rows[0]['program_net_buy'] or 0)
-                pgm_ratio = (curr_net / total_volume) * 100 if total_volume > 0 else 0
-                pgm_amt = curr_net * current_price
-                
-                # [v33.0] 통합 스마트머니(S-Power) 하이브리드 판정 (기준 상향 및 변별력 강화)
-                if pgm_ratio >= 15 or pgm_amt >= 10000000000:
-                    boost += 12.5; reasons.append("🔥메가스마트머니")
-                elif pgm_ratio >= 10 or pgm_amt >= 5000000000:
-                    boost += 10.0; reasons.append("스마트수급폭발")
-                elif pgm_ratio >= 5 or pgm_amt >= 2000000000:
-                    boost += 7.5; reasons.append("스마트머니유입")
-                elif pgm_ratio >= 2 or pgm_amt >= 1000000000:
-                    boost += 5.0; reasons.append("프로그램매수")
+            boost = 0.0
+            reasons = []
+            curr_net = float(np.median(vals[:3]))
+            pgm_ratio = (curr_net / total_volume) * 100 if total_volume > 0 else 0
+            pgm_amt = curr_net * current_price
+            
+            if pgm_ratio >= 15 or pgm_amt >= 10000000000:
+                boost += 12.5; reasons.append("🔥메가스마트머니")
+            elif pgm_ratio >= 10 or pgm_amt >= 5000000000:
+                boost += 10.0; reasons.append("스마트수급폭발")
+            elif pgm_ratio >= 5 or pgm_amt >= 2000000000:
+                boost += 7.5; reasons.append("스마트머니유입")
+            elif pgm_ratio >= 2 or pgm_amt >= 1000000000:
+                boost += 5.0; reasons.append("프로그램매수")
 
-                # 전회차 대비 순매수 강화 여부 (보너스)
-                if len(rows) > 1 and curr_net > int(rows[1]['program_net_buy'] or 0):
-                    boost += 3.0; reasons.append("수급강화")
-                
-                return boost, ",".join(reasons)
+            if len(vals) > 1 and float(vals[0]) > float(vals[1]):
+                boost += 3.0; reasons.append("수급강화")
+            
+            return boost, ",".join(reasons)
         except: return 0.0, ""
 
-    def get_smart_money_score(self, code, price, volume, current_obv):
+    def get_smart_money_score(self, code, price, volume, current_obv,
+                              short_row=False, inv_row=False,
+                              pgm_recent_vals=None, pgm_daily_vals=None,
+                              obv_daily_rows=None, avg_energy_5d=None):
         """
-        [v50.0] 초정밀 스마트머니 S-Score (Smart Money Core Engine)
-        - P축: 프로그램 비중 + 절대금액 하이브리드 + 외인/기관 양매수(쌍끌이) 결합 (Max 30 / 미대상 40)
+        [v55.2] 초정밀 스마트머니 S-Score (Smart Money Core Engine)
+        - P축: 프로그램 3틱 중앙값 스무딩 + 절대금액 하이브리드 + 외인/기관 양매수(쌍끌이) (Max 30 / 미대상 40)
         - S축: 공매도 세력 평단가(avg_short_price > 0) 돌파율 + 누적 숏스퀴즈 압박 (Max 15 / 미대상 0)
-        - O축: OBV 10일 정규화 밴드 + 신고가 돌파 보너스 (Max 25 / 미대상 30)
-        - T축: 과거 대비 급증율(Surge) + 절대 거래대금 티어(1,000억+) 보장 (Max 30 / 미대상 30)
-        - Floor 방어: 음수 발생 완벽 차단 (0 ~ 100점 스케일 보장)
+        - O축: 일봉 마감 OBV 12거래일 정규화 + 신고가/잠행매집 다이버전스 보너스 (Max 25 / 미대상 30)
+        - T축: 장중 경과시간 비례 환산 급증율(Surge) + 절대 거래대금 티어(1,000억+) (Max 30)
+        - 벌크 사전 로드 인자 지원으로 1,786종목 루프 내 개별 DB 조회 0회 달성
         """
         try:
-            if not self.conn or not self.conn.open: self.connect()
-            with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                # 0. 공매도 데이터 존재 여부 확인 (장중 당일 0.00 행 방어: avg_short_price > 0 조건 필수)
-                sql_sd = """
-                    SELECT avg_short_price, total_short_ratio, short_ratio 
-                    FROM daily_short_selling 
-                    WHERE stock_code = %s AND avg_short_price > 0 
-                    ORDER BY bsop_date DESC LIMIT 1
-                """
-                cursor.execute(sql_sd, (code,))
-                sd_row = cursor.fetchone()
-                has_short = True if sd_row and float(sd_row['avg_short_price'] or 0) > 0 else False
+            use_db = (short_row is False)
+            cursor = None
+            if use_db:
+                if not self.conn or not self.conn.open: self.connect()
+                cursor = self.conn.cursor(pymysql.cursors.DictCursor)
+            try:
+                # 0. 공매도 데이터 존재 여부 확인
+                if short_row is not False:
+                    sd_row = short_row
+                else:
+                    cursor.execute("""
+                        SELECT avg_short_price, total_short_ratio, short_ratio
+                        FROM daily_short_selling
+                        WHERE stock_code = %s AND avg_short_price > 0
+                        ORDER BY bsop_date DESC LIMIT 1
+                    """, (code,))
+                    sd_row = cursor.fetchone()
+                has_short = bool(sd_row and float(sd_row['avg_short_price'] or 0) > 0)
 
-                # 1. P축: 프로그램 수급 + 절대금액 + 외인/기관 양매수 (Max 30 or 40)
-                sql_pgm = """
-                    SELECT program_net_buy, captured_at 
-                    FROM stock_intraday_history 
-                    WHERE stock_code = %s AND DATE(captured_at) >= DATE_SUB(CURDATE(), INTERVAL 5 DAY)
-                    ORDER BY captured_at DESC
-                """
-                cursor.execute(sql_pgm, (code,))
-                pgm_rows = cursor.fetchall()
+                # 1. P축: 프로그램 수급(3틱 중앙값 스무딩) + 연속 순매수 + 외인/기관 양매수
                 p_score = 0.0
                 p_limit = 30.0 if has_short else 40.0
                 tags = []
 
-                if pgm_rows:
-                    curr_pgm = float(pgm_rows[0]['program_net_buy'] or 0)
+                if pgm_recent_vals is None or pgm_daily_vals is None:
+                    if cursor is None:
+                        if not self.conn or not self.conn.open: self.connect()
+                        cursor = self.conn.cursor(pymysql.cursors.DictCursor)
+                    cursor.execute("""
+                        SELECT program_net_buy, captured_at
+                        FROM stock_intraday_history
+                        WHERE stock_code = %s AND DATE(captured_at) >= DATE_SUB(CURDATE(), INTERVAL 5 DAY)
+                        ORDER BY captured_at DESC
+                    """, (code,))
+                    pgm_rows = cursor.fetchall()
+                    if pgm_rows:
+                        pgm_recent_vals = [float(r['program_net_buy'] or 0) for r in pgm_rows[:5]]
+                        df_pgm = pd.DataFrame(pgm_rows)
+                        df_pgm['date'] = pd.to_datetime(df_pgm['captured_at']).dt.date
+                        daily_pgm = df_pgm.sort_values('captured_at').groupby('date')['program_net_buy'].last().sort_index(ascending=False)
+                        pgm_daily_vals = [float(v or 0) for v in daily_pgm.values]
+                    else:
+                        pgm_recent_vals, pgm_daily_vals = [], []
+
+                if pgm_recent_vals:
+                    curr_pgm = float(np.median(pgm_recent_vals[:3]))
                     pgm_ratio = (curr_pgm / volume) * 100 if volume > 0 else 0
                     pgm_amt = curr_pgm * price
 
-                    # A. 비중(Ratio) vs 절대금액(Amount) 하이브리드 판정
-                    ratio_score = 0.0
-                    if pgm_ratio > 0:
-                        ratio_score = min(20.0 if has_short else 25.0, pgm_ratio * 1.5)
+                    ratio_score = min(20.0 if has_short else 25.0, pgm_ratio * 1.5) if pgm_ratio > 0 else 0.0
 
                     amt_score = 0.0
-                    if pgm_amt >= 50000000000:   amt_score = 20.0 if has_short else 25.0 # 500억 이상
-                    elif pgm_amt >= 20000000000: amt_score = 16.0 if has_short else 21.0 # 200억 이상
-                    elif pgm_amt >= 10000000000: amt_score = 13.0 if has_short else 17.0 # 100억 이상
-                    elif pgm_amt >= 5000000000:  amt_score = 10.0 if has_short else 13.0 # 50억 이상
-                    elif pgm_amt >= 2000000000:  amt_score = 6.0  if has_short else 8.0  # 20억 이상
-                    elif pgm_amt >= 1000000000:  amt_score = 3.0  if has_short else 4.0  # 10억 이상
+                    if pgm_amt >= 50000000000:   amt_score = 20.0 if has_short else 25.0
+                    elif pgm_amt >= 20000000000: amt_score = 16.0 if has_short else 21.0
+                    elif pgm_amt >= 10000000000: amt_score = 13.0 if has_short else 17.0
+                    elif pgm_amt >= 5000000000:  amt_score = 10.0 if has_short else 13.0
+                    elif pgm_amt >= 2000000000:  amt_score = 6.0  if has_short else 8.0
+                    elif pgm_amt >= 1000000000:  amt_score = 3.0  if has_short else 4.0
 
-                    # 둘 중 유리한 점수 채택 (최소 0점 하한선 방어)
                     base_p = max(0.0, max(ratio_score, amt_score))
 
-                    # B. 연속 순매수 가점
-                    df_pgm = pd.DataFrame(pgm_rows)
-                    df_pgm['date'] = pd.to_datetime(df_pgm['captured_at']).dt.date
-                    daily_pgm = df_pgm.sort_values('captured_at').groupby('date')['program_net_buy'].last().reset_index()
                     consecutive_days = 0
-                    for val in daily_pgm.sort_values('date', ascending=False)['program_net_buy']:
+                    for val in (pgm_daily_vals or []):
                         if val > 0: consecutive_days += 1
                         else: break
-                    consec_bonus = 0.0
-                    if consecutive_days >= 3: consec_bonus = 8.0
-                    elif consecutive_days >= 2: consec_bonus = 4.0
-
+                    consec_bonus = 8.0 if consecutive_days >= 3 else (4.0 if consecutive_days >= 2 else 0.0)
                     p_score = base_p + consec_bonus
 
-                # C. 외인/기관 양매수(쌍끌이) 팩터 결합 (daily_stock_investor 최근일 조회)
-                sql_inv = """
-                    SELECT foreign_net_buy, institution_net_buy, individual_net_buy 
-                    FROM daily_stock_investor 
-                    WHERE stock_code = %s 
-                    ORDER BY bsop_date DESC LIMIT 1
-                """
-                cursor.execute(sql_inv, (code,))
-                inv_row = cursor.fetchone()
-                if inv_row:
-                    f_buy = int(inv_row.get('foreign_net_buy') or 0)
-                    i_buy = int(inv_row.get('institution_net_buy') or 0)
-                    ind_buy = int(inv_row.get('individual_net_buy') or 0)
-
-                    if f_buy > 0 and i_buy > 0: # 외인 + 기관 동시 순매수 (쌍끌이)
-                        dual_bonus = 6.0 if has_short else 8.0
-                        p_score += dual_bonus
-                        if ind_buy < 0:
-                            tags.append("💎외인기관쌍끌이")
-                        else:
-                            tags.append("메이저양매수")
+                # C. 외인/기관 양매수(쌍끌이) 팩터 결합
+                if inv_row is not False:
+                    ir = inv_row
+                else:
+                    cursor.execute("""
+                        SELECT foreign_net_buy, institution_net_buy, individual_net_buy
+                        FROM daily_stock_investor
+                        WHERE stock_code = %s
+                        ORDER BY bsop_date DESC LIMIT 1
+                    """, (code,))
+                    ir = cursor.fetchone()
+                if ir:
+                    f_buy = int(ir.get('foreign_net_buy') or 0)
+                    i_buy = int(ir.get('institution_net_buy') or 0)
+                    ind_buy = int(ir.get('individual_net_buy') or 0)
+                    if f_buy > 0 and i_buy > 0:
+                        p_score += (6.0 if has_short else 8.0)
+                        tags.append("💎외인기관쌍끌이" if ind_buy < 0 else "메이저양매수")
                     elif f_buy > 0 or i_buy > 0:
-                        major_amt = max(f_buy, i_buy) * price
-                        if major_amt >= 10000000000: # 100억 이상 유입 시 보너스
+                        if max(f_buy, i_buy) * price >= 10000000000:
                             p_score += 3.0
 
                 p_score = max(0.0, min(p_limit, p_score))
@@ -232,144 +245,248 @@ class NextLeaderEngine(AIEngine):
                 # 2. S축: 숏스퀴즈 및 공매도 (Max 15 or 0)
                 s_score = 0.0
                 if has_short:
-                    s_boost, s_tag = self.get_short_cover_boost(code, price)
+                    s_boost, s_tag = self.get_short_cover_boost(code, price, preloaded_row=sd_row)
                     s_score = max(0.0, min(15.0, s_boost))
                     if s_tag: tags.extend([t.strip() for t in s_tag.split(',') if t.strip()])
 
-                # 3. O축: OBV 추세 (Max 25 or 30)
-                sql_obv = "SELECT MAX(obv) as max_o, MIN(obv) as min_o FROM stock_intraday_history WHERE stock_code = %s AND captured_at >= DATE_SUB(NOW(), INTERVAL 10 DAY)"
-                cursor.execute(sql_obv, (code,))
-                o_range = cursor.fetchone()
+                # 3. O축: 일봉 마감 OBV 정규화 + 신고가/잠행매집 다이버전스 (Max 25 or 30)
                 o_score = 0.0
                 o_limit = 20.0 if has_short else 25.0
-                if o_range and o_range['max_o'] is not None and o_range['min_o'] is not None:
-                    max_o, min_o = float(o_range['max_o']), float(o_range['min_o'])
+                o_cap = 25.0 if has_short else 30.0
+                if obv_daily_rows is None:
+                    if cursor is None:
+                        if not self.conn or not self.conn.open: self.connect()
+                        cursor = self.conn.cursor(pymysql.cursors.DictCursor)
+                    cursor.execute("""
+                        SELECT h.obv, h.price, DATE(h.captured_at) AS d
+                        FROM stock_intraday_history h
+                        JOIN (
+                            SELECT MAX(id) AS max_id
+                            FROM stock_intraday_history
+                            WHERE stock_code = %s AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 18 DAY)
+                            GROUP BY DATE(captured_at)
+                        ) t ON h.id = t.max_id
+                        ORDER BY d ASC
+                    """, (code,))
+                    obv_daily_rows = cursor.fetchall()
+
+                if obv_daily_rows:
+                    obvs = [float(r['obv'] or 0) for r in obv_daily_rows]
+                    max_o, min_o = max(obvs + [current_obv]), min(obvs + [current_obv])
                     if max_o > min_o:
                         pos_ratio = max(0.0, min(1.0, (current_obv - min_o) / (max_o - min_o)))
                         o_score += pos_ratio * o_limit
-                    
-                    sql_prev_max = "SELECT MAX(obv) as p_max FROM stock_intraday_history WHERE stock_code = %s AND captured_at < DATE(NOW()) AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 10 DAY)"
-                    cursor.execute(sql_prev_max, (code,))
-                    p_max_row = cursor.fetchone()
-                    if p_max_row and p_max_row['p_max'] and current_obv > float(p_max_row['p_max']): 
+
+                    today_d = datetime.now(self.tz).date()
+                    prev_obvs = [float(r['obv'] or 0) for r in obv_daily_rows if str(r.get('d', '')) < str(today_d)]
+                    if prev_obvs and current_obv > max(prev_obvs):
                         o_score += 5.0
                         tags.append("💎OBV매집포착")
+                    elif len(obv_daily_rows) >= 5:
+                        # [v55.2] 잠행 매집 다이버전스: 최근 5거래일 주가 횡보/하락(+1.5% 이하)인데 OBV 상승
+                        p5 = float(obv_daily_rows[-5]['price'] or 0)
+                        o5 = float(obv_daily_rows[-5]['obv'] or 0)
+                        if p5 > 0 and ((price - p5) / p5 * 100.0) <= 1.5 and current_obv > o5:
+                            o_score += 5.0
+                            tags.append("💎OBV잠행매집")
 
-                o_score = max(0.0, min(25.0 if has_short else 30.0, o_score))
+                o_score = max(0.0, min(o_cap, o_score))
 
-                # 4. T축: 거래대금 회전율 (Max 30) [50억 Floor + 절대 거래대금 티어 결합]
+                # 4. T축: 거래대금 회전율 (장중 경과시간 비례 환산 + 50억 Floor + 절대 티어)
                 t_score = 0.0
                 t_limit = 30.0
                 current_energy = price * volume
-                if current_energy < 5000000000: # 50억 미만은 노이즈 0점 Floor
-                    t_score = 0.0
-                else:
-                    # A. 과거 대비 급증율 (Surge)
-                    sql_avg_tr = """
-                        SELECT AVG(energy) as avg_tr FROM (
-                            SELECT MAX(volume * price) as energy 
-                            FROM stock_intraday_history 
-                            WHERE stock_code = %s AND captured_at < DATE(NOW())
-                            GROUP BY DATE(captured_at)
-                            ORDER BY DATE(captured_at) DESC LIMIT 5
-                        ) as sub
-                    """
-                    cursor.execute(sql_avg_tr, (code,))
-                    avg_tr_row = cursor.fetchone()
-                    surge_score = 0.0
-                    if avg_tr_row and avg_tr_row['avg_tr'] and float(avg_tr_row['avg_tr']) > 0:
-                        surge = current_energy / float(avg_tr_row['avg_tr'])
-                        surge_score = min(t_limit, surge * (t_limit / 3)) # 3배 급증 시 30점 만점
+                elapsed_ratio = self._get_market_elapsed_ratio()
+                est_daily_energy = current_energy / elapsed_ratio if elapsed_ratio > 0 else current_energy
+                if est_daily_energy >= 5000000000:
+                    if avg_energy_5d is None:
+                        if cursor is None:
+                            if not self.conn or not self.conn.open: self.connect()
+                            cursor = self.conn.cursor(pymysql.cursors.DictCursor)
+                        cursor.execute("""
+                            SELECT AVG(energy) as avg_tr FROM (
+                                SELECT MAX(volume * price) as energy
+                                FROM stock_intraday_history
+                                WHERE stock_code = %s AND captured_at < DATE(NOW())
+                                GROUP BY DATE(captured_at)
+                                ORDER BY DATE(captured_at) DESC LIMIT 5
+                            ) as sub
+                        """, (code,))
+                        avg_tr_row = cursor.fetchone()
+                        avg_energy_5d = float(avg_tr_row['avg_tr']) if (avg_tr_row and avg_tr_row['avg_tr']) else 0.0
 
-                    # B. 절대 거래대금 티어 (대형 메가 주도주 보장 Floor)
+                    surge_score = min(t_limit, (est_daily_energy / avg_energy_5d) * (t_limit / 3)) if avg_energy_5d > 0 else 0.0
                     tier_score = 0.0
-                    if current_energy >= 300000000000:   tier_score = 25.0 # 3,000억 이상
-                    elif current_energy >= 100000000000: tier_score = 20.0 # 1,000억 이상
-                    elif current_energy >= 50000000000:  tier_score = 15.0 # 500억 이상
-                    elif current_energy >= 20000000000:  tier_score = 10.0 # 200억 이상
+                    if est_daily_energy >= 300000000000:   tier_score = 25.0
+                    elif est_daily_energy >= 100000000000: tier_score = 20.0
+                    elif est_daily_energy >= 50000000000:  tier_score = 15.0
+                    elif est_daily_energy >= 20000000000:  tier_score = 10.0
 
                     t_score = max(0.0, min(t_limit, max(surge_score, tier_score)))
 
                 total_s = round(min(100.0, max(0.0, p_score + s_score + o_score + t_score)), 1)
-                
-                # 중복 태그 제거
                 unique_tags = []
                 for t in tags:
                     if t not in unique_tags: unique_tags.append(t)
-                tag_str = ", ".join(unique_tags)
-
-                return total_s, tag_str
+                return total_s, ", ".join(unique_tags)
+            finally:
+                if cursor is not None:
+                    cursor.close()
         except Exception as e:
             print(f">>> [Ultimate S-Score Error] {e}")
             return 0.0, ""
 
-    def get_short_cover_boost(self, code, current_price):
+    def get_short_cover_boost(self, code, current_price, preloaded_row=False):
         """
-        [v26.0] 숏커버링 및 숏스퀴즈 정밀 분석 (수집 데이터 기반)
-        핵심: 현재가와 공매도 세력 평단가(avg_short_price > 0)의 격차 분석
+        [v26.0 / v55.2] 숏커버링 및 숏스퀴즈 정밀 분석 (벌크 사전 로드 지원)
         """
         try:
-            if not self.conn or not self.conn.open: self.connect()
-            with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                # 1. 공매도 데이터 조회 (평단가 및 누적 비중 - 유효 평단가 행 필터)
-                sql = """
-                    SELECT avg_short_price, short_ratio, total_short_ratio 
-                    FROM daily_short_selling 
-                    WHERE stock_code = %s AND avg_short_price > 0 
-                    ORDER BY bsop_date DESC LIMIT 1
-                """
-                cursor.execute(sql, (code,))
-                curr = cursor.fetchone()
-                if not curr or not curr['avg_short_price']: return 0.0, ""
+            if preloaded_row is not False:
+                curr = preloaded_row
+            else:
+                if not self.conn or not self.conn.open: self.connect()
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                    sql = """
+                        SELECT avg_short_price, short_ratio, total_short_ratio
+                        FROM daily_short_selling
+                        WHERE stock_code = %s AND avg_short_price > 0
+                        ORDER BY bsop_date DESC LIMIT 1
+                    """
+                    cursor.execute(sql, (code,))
+                    curr = cursor.fetchone()
+            if not curr or not curr['avg_short_price']: return 0.0, ""
 
-                avg_price = float(curr['avg_short_price'])
-                total_ratio = float(curr['total_short_ratio'] or 0)
-                curr_ratio = float(curr['short_ratio'] or 0)
+            avg_price = float(curr['avg_short_price'])
+            total_ratio = float(curr['total_short_ratio'] or 0)
+            curr_ratio = float(curr['short_ratio'] or 0)
 
-                boost = 0.0
-                tags = []
+            boost = 0.0
+            tags = []
 
-                # A. 숏스퀴즈 압박 점수 (현재가 vs 공매도 평단가)
-                # 평단가보다 현재가가 높을수록 세력의 패닉(숏커버) 유도
-                if current_price > avg_price:
-                    diff_pct = ((current_price - avg_price) / avg_price) * 100
-                    boost += min(12.5, diff_pct * 1.25)
-                    if diff_pct > 5.0: tags.append("숏스퀴즈임박")
-                    elif diff_pct > 2.0: tags.append("세력손실전환")
+            # A. 숏스퀴즈 압박 점수 (현재가 vs 공매도 평단가)
+            # 평단가보다 현재가가 높을수록 세력의 패닉(숏커버) 유도
+            if current_price > avg_price:
+                diff_pct = ((current_price - avg_price) / avg_price) * 100
+                boost += min(12.5, diff_pct * 1.25)
+                if diff_pct > 5.0: tags.append("숏스퀴즈임박")
+                elif diff_pct > 2.0: tags.append("세력손실전환")
 
-                # B. 누적 에너지 가점 (누적 비중이 높을수록 폭발력 증가)
-                if total_ratio > 15.0:
-                    boost += 7.5
-                    tags.append("고농축공매도")
-                elif total_ratio > 10.0:
-                    boost += 4.0
+            # B. 누적 에너지 가점 (누적 비중이 높을수록 폭발력 증가)
+            if total_ratio > 15.0:
+                boost += 7.5
+                tags.append("고농축공매도")
+            elif total_ratio > 10.0:
+                boost += 4.0
 
-                # C. 공격 중단 가점 (당일 공매도 비중 급감 시)
-                if curr_ratio < 3.0 and total_ratio > 8.0:
-                    boost += 4.0
-                    tags.append("공매도항복")
+            # C. 공격 중단 가점 (당일 공매도 비중 급감 시)
+            if curr_ratio < 3.0 and total_ratio > 8.0:
+                boost += 4.0
+                tags.append("공매도항복")
 
-                return round(boost, 2), ",".join(tags)
+            return round(boost, 2), ",".join(tags)
         except: return 0.0, ""
+
+    def _get_market_elapsed_ratio(self):
+        """[v55.0] KRX 정규장(09:00~15:30=390분) 경과 비율 반환 (장외/주말은 1.0)"""
+        now = datetime.now(self.tz)
+        if now.weekday() >= 5:
+            return 1.0
+        cur_min = now.hour * 60 + now.minute
+        open_min = 9 * 60
+        close_min = 15 * 60 + 30
+        if cur_min <= open_min or cur_min >= close_min:
+            return 1.0
+        return max(0.08, min(1.0, (cur_min - open_min) / float(close_min - open_min)))
 
     def analyze_next_leaders(self):
         if not self.conn or not self.conn.open: self.connect()
         try:
-            # 1. 원본 데이터 수집
-            query = """
-                SELECT h1.*, m.stock_name 
+            # [v55.0] 재학습된 모델 자동 핫리로드
+            self.reload_models_if_updated()
+
+            # 1. 최신 스냅샷(당일 포함) + 진짜 직전 거래일 마감 스냅샷 분리 로드 (1틱 전 비교 버그 제거)
+            query_curr = """
+                SELECT h1.*, m.stock_name
                 FROM stock_intraday_history h1
                 JOIN stock_master m ON h1.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci
-                WHERE h1.id IN (
-                    SELECT id FROM (
-                        SELECT id, ROW_NUMBER() OVER(PARTITION BY stock_code ORDER BY captured_at DESC) as rn 
-                        FROM stock_intraday_history
-                        WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-                    ) t WHERE rn <= 2
-                )
+                JOIN (
+                    SELECT stock_code, MAX(id) AS max_id
+                    FROM stock_intraday_history
+                    WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+                    GROUP BY stock_code
+                ) t ON h1.id = t.max_id
+                WHERE h1.price > 0 AND h1.volume > 0
             """
-            df_raw = pd.read_sql(query, self.conn)
-            if df_raw.empty: return 0
+            df_curr = pd.read_sql(query_curr, self.conn)
+            if df_curr.empty: return 0
+
+            # 각 종목의 최신 스냅샷 날짜 기준 '이전 거래일' 마지막 스냅샷 조회
+            query_prev = """
+                SELECT h.stock_code, h.price, h.volume, h.rsi, h.ma5, h.ma20, h.obv, h.program_net_buy,
+                       DATE(h.captured_at) AS bar_date
+                FROM stock_intraday_history h
+                JOIN (
+                    SELECT s.stock_code, MAX(s.id) AS prev_id
+                    FROM stock_intraday_history s
+                    JOIN (
+                        SELECT stock_code, MAX(DATE(captured_at)) AS last_date
+                        FROM stock_intraday_history
+                        WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
+                          AND price > 0 AND volume > 0
+                        GROUP BY stock_code
+                    ) ld ON s.stock_code = ld.stock_code AND DATE(s.captured_at) < ld.last_date
+                    WHERE s.captured_at >= DATE_SUB(NOW(), INTERVAL 21 DAY)
+                      AND s.price > 0 AND s.volume > 0
+                    GROUP BY s.stock_code
+                ) p ON h.id = p.prev_id
+            """
+            df_prev = pd.read_sql(query_prev, self.conn)
+            prev_map = {row['stock_code']: row for _, row in df_prev.iterrows()} if not df_prev.empty else {}
+
+            # 실시간 유니버스 중앙값 수익률(당일 시장 레짐)
+            day_rets = []
+            for _, row in df_curr.iterrows():
+                pr = prev_map.get(row['stock_code'])
+                if pr is not None and float(pr['price'] or 0) > 0:
+                    day_rets.append(((float(row['price']) - float(pr['price'])) / float(pr['price'])) * 100.0)
+            curr_mkt_ret_1d = float(np.clip(np.median(day_rets), -10.0, 10.0)) if day_rets else 0.0
+
+            # 1-b. [v55.0] QLTX 12피처 공용 벌크 로드 (N+1 쿼리 제거 & 학습/추론 100% 일치)
+            inv_bulk = pd.read_sql("""
+                SELECT stock_code, bsop_date, close_price, foreign_net_buy, institution_net_buy, volume
+                FROM daily_stock_investor
+                WHERE bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 60 DAY), '%Y%m%d')
+                ORDER BY stock_code, bsop_date ASC
+            """, self.conn)
+            inv_groups = {c: g.reset_index(drop=True) for c, g in inv_bulk.groupby('stock_code', sort=False)} if not inv_bulk.empty else {}
+
+            intra_bulk = pd.read_sql("""
+                SELECT h.stock_code,
+                       DATE_FORMAT(h.captured_at, '%Y%m%d') AS bsop_date,
+                       h.price AS close_price,
+                       COALESCE(h.program_net_buy, 0) AS program_net_buy,
+                       h.volume
+                FROM stock_intraday_history h
+                JOIN (
+                    SELECT MAX(id) AS max_id
+                    FROM stock_intraday_history
+                    WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 55 DAY)
+                    GROUP BY stock_code, DATE(captured_at)
+                ) t ON h.id = t.max_id
+                WHERE h.price > 0 AND h.volume > 0
+                ORDER BY h.stock_code, bsop_date ASC
+            """, self.conn)
+            intra_groups = {c: g.reset_index(drop=True) for c, g in intra_bulk.groupby('stock_code', sort=False)} if not intra_bulk.empty else {}
+
+            # 일별 시장 레짐(mkt_ret_map) 산출
+            mkt_ret_map = {}
+            if not intra_bulk.empty:
+                tmp_m = intra_bulk.copy()
+                tmp_m['close_price'] = pd.to_numeric(tmp_m['close_price'], errors='coerce')
+                tmp_m['raw_ret'] = tmp_m.groupby('stock_code')['close_price'].pct_change() * 100.0
+                tmp_m['raw_ret'] = tmp_m['raw_ret'].replace([np.inf, -np.inf], np.nan).clip(-15.0, 15.0)
+                mkt_ret_map = tmp_m.groupby('bsop_date')['raw_ret'].median().fillna(0.0).to_dict()
+
             # 2. [v20.1] AI 전략 및 동적 가중치 로드 (4각 앙상블)
             strategy_mode = 'BALANCED'
             w_l, w_t, w_p, w_x = 0.20, 0.10, 0.35, 0.35
@@ -386,139 +503,282 @@ class NextLeaderEngine(AIEngine):
             except Exception as e:
                 print(f">>> [Warning] Failed to load dynamic weights: {e}")
 
-            # 전략별 임계값 설정 (else가 기본 BALANCED 역할을 수행)
-            if strategy_mode == 'STABLE': weight_algo, weight_ai, min_threshold = 0.7, 0.3, 80.0
-            elif strategy_mode == 'NEUTRAL': weight_algo, weight_ai, min_threshold = 0.5, 0.5, 60.0
-            elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, min_threshold = 0.4, 0.6, 55.0
-            elif strategy_mode == 'DEEP_AI': weight_algo, weight_ai, min_threshold = 0.3, 0.7, 55.0
-            else: weight_algo, weight_ai, min_threshold = 0.6, 0.4, 65.0
+            # [v55.3] 전략 모드별 Q / LTXP 실연동 (SmartMoney 20% 고정)
+            if strategy_mode == 'STABLE':       weight_algo, weight_ai, min_threshold = 0.50, 0.30, 80.0
+            elif strategy_mode == 'NEUTRAL':    weight_algo, weight_ai, min_threshold = 0.40, 0.40, 60.0
+            elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, min_threshold = 0.30, 0.50, 55.0
+            elif strategy_mode == 'DEEP_AI':    weight_algo, weight_ai, min_threshold = 0.25, 0.55, 55.0
+            else:                               weight_algo, weight_ai, min_threshold = 0.35, 0.45, 65.0
+            weight_smart = 0.20
 
-            print(f">>> [NextLeader] Mode: {strategy_mode} | Dynamic Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%)")
+            print(f">>> [NextLeader v55.3] Mode: {strategy_mode} (Q:{int(weight_algo*100)}% AI:{int(weight_ai*100)}% S:{int(weight_smart*100)}%) | Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%) | mkt_ret_1d={curr_mkt_ret_1d:+.2f}%")
 
+            # 52주 고가 보강 (stock_master 4건 -> intraday 180일 + daily_stock_investor MAX 보충)
             h52_map = {}
             try:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                    cursor.execute("""
+                        SELECT stock_code, MAX(price) AS max_p
+                        FROM stock_intraday_history
+                        WHERE price > 0 AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 180 DAY)
+                        GROUP BY stock_code
+                    """)
+                    for row in cursor.fetchall():
+                        h52_map[row['stock_code']] = float(row['max_p'])
+                    cursor.execute("""
+                        SELECT stock_code, MAX(close_price) AS max_p
+                        FROM daily_stock_investor
+                        WHERE close_price > 0
+                        GROUP BY stock_code
+                    """)
+                    for row in cursor.fetchall():
+                        prev_h = h52_map.get(row['stock_code'], 0.0)
+                        h52_map[row['stock_code']] = max(prev_h, float(row['max_p']))
                     cursor.execute("SELECT stock_code, h52_price FROM stock_master WHERE h52_price > 0")
                     for row in cursor.fetchall():
-                        h52_map[row['stock_code']] = float(row['h52_price'])
-            except: pass
+                        h52_map[row['stock_code']] = max(h52_map.get(row['stock_code'], 0.0), float(row['h52_price']))
+            except Exception as e:
+                print(f">>> [Warning] h52_map fallback error: {e}")
 
-            results = []
-            df_sorted = df_raw.sort_values('captured_at', ascending=True)
-            print(f">>> [NextLeader] Human-in-the-Loop Analysis for {df_sorted['stock_code'].nunique()} stocks...")
+            # 1-c. [v55.2] SmartMoney / Financial / ShortSelling 벌크 사전 로드 (1,786종목 루프 내 개별 DB 조회 0회!)
+            fin_map = {}
+            short_map = {}
+            inv_latest_map = {}
+            energy_5d_map = {}
+            obv_daily_map = {}
+            pgm_daily_map = {}
+            pgm_recent_map = {}
+            try:
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                    cursor.execute("""
+                        SELECT f.stock_code, f.revenue, f.op_profit, f.net_income, f.roe
+                        FROM company_financials f
+                        JOIN (
+                            SELECT stock_code, MAX(CONCAT(LPAD(report_year,4,'0'), LPAD(report_code,5,'0'))) AS mx
+                            FROM company_financials GROUP BY stock_code
+                        ) t ON f.stock_code = t.stock_code
+                           AND CONCAT(LPAD(f.report_year,4,'0'), LPAD(f.report_code,5,'0')) = t.mx
+                    """)
+                    for r in cursor.fetchall():
+                        fin_map[r['stock_code']] = r
 
-            for code, stock_history in df_sorted.groupby('stock_code', sort=False):
-                if len(stock_history) < 1: continue
-                curr = stock_history.iloc[-1]; prev = stock_history.iloc[0] if len(stock_history) > 1 else None
-                
-                # A. 퀀트 점수 (Q)
+                    cursor.execute("""
+                        SELECT s.stock_code, s.avg_short_price, s.total_short_ratio, s.short_ratio
+                        FROM daily_short_selling s
+                        JOIN (
+                            SELECT stock_code, MAX(bsop_date) AS mx_d
+                            FROM daily_short_selling WHERE avg_short_price > 0 GROUP BY stock_code
+                        ) t ON s.stock_code = t.stock_code AND s.bsop_date = t.mx_d
+                    """)
+                    for r in cursor.fetchall():
+                        short_map[r['stock_code']] = r
+
+                    cursor.execute("""
+                        SELECT d.stock_code, d.foreign_net_buy, d.institution_net_buy, d.individual_net_buy
+                        FROM daily_stock_investor d
+                        JOIN (
+                            SELECT stock_code, MAX(bsop_date) AS mx_d
+                            FROM daily_stock_investor GROUP BY stock_code
+                        ) t ON d.stock_code = t.stock_code AND d.bsop_date = t.mx_d
+                    """)
+                    for r in cursor.fetchall():
+                        inv_latest_map[r['stock_code']] = r
+
+                    # 최근 18일 일봉 마감 OBV / 가격 / 프로그램 (커버링 인덱스 MAX(id))
+                    cursor.execute("""
+                        SELECT h.stock_code, DATE(h.captured_at) AS d, h.obv, h.price, h.volume, h.program_net_buy
+                        FROM stock_intraday_history h
+                        JOIN (
+                            SELECT MAX(id) AS max_id
+                            FROM stock_intraday_history
+                            WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 18 DAY)
+                            GROUP BY stock_code, DATE(captured_at)
+                        ) t ON h.id = t.max_id
+                        ORDER BY h.stock_code, d ASC
+                    """)
+                    today_str_d = str(datetime.now(self.tz).date())
+                    tmp_energy = {}
+                    for r in cursor.fetchall():
+                        c = r['stock_code']
+                        obv_daily_map.setdefault(c, []).append(r)
+                        d_str = str(r['d'])
+                        if d_str < today_str_d:
+                            tmp_energy.setdefault(c, []).append(float(r['price'] or 0) * float(r['volume'] or 0))
+                        pgm_daily_map.setdefault(c, []).append(float(r['program_net_buy'] or 0))
+                    for c, vals in tmp_energy.items():
+                        recent5 = vals[-5:]
+                        energy_5d_map[c] = sum(recent5) / len(recent5) if recent5 else 0.0
+                    for c in list(pgm_daily_map.keys()):
+                        pgm_daily_map[c] = pgm_daily_map[c][-5:][::-1]  # 최신 -> 과거
+
+                    # 최근 3시간 내 종목별 최근 3틱 프로그램 순매수 (스무딩용)
+                    cursor.execute("""
+                        SELECT stock_code, program_net_buy
+                        FROM stock_intraday_history
+                        WHERE captured_at >= DATE_SUB(
+                            (SELECT MAX(captured_at) FROM stock_intraday_history),
+                            INTERVAL 2 HOUR
+                        )
+                        ORDER BY stock_code, captured_at DESC
+                    """)
+                    for r in cursor.fetchall():
+                        c = r['stock_code']
+                        lst = pgm_recent_map.setdefault(c, [])
+                        if len(lst) < 5:
+                            lst.append(float(r['program_net_buy'] or 0))
+            except Exception as e:
+                print(f">>> [Warning] SmartMoney bulk preload warning: {e}")
+
+            # 1차 패스: 원시 예측값(pred_*)과 퀀트/스마트머니 점수 수집
+            raw_candidates = []
+            print(f">>> [NextLeader v55.2] Analyzing {len(df_curr)} stocks (100% bulk preload + daily OBV divergence + smoothed P-axis)...")
+
+            for _, curr in df_curr.iterrows():
+                code = curr['stock_code']
+                prev = prev_map.get(code)
+                curr_price = float(curr['price'])
+                curr_vol = float(curr['volume'])
+                curr_pgm = float(curr.get('program_net_buy') or 0)
+
+                # A. 퀀트 점수 (Q) - 진짜 직전 거래일 대비 계산
                 algo_score, reason = self.calculate_turnaround_score(curr, prev)
-                
-                # B. AI 모델 점수 (L, T, X)
-                e_data = self.get_ensemble_score_details(code, float(curr['price']), 0, float(curr['volume']))
-                
+
+                # B. AI 모델 점수 (L, T, P, X) - 당일 프로그램 수급 & 시장 레짐 반영
+                e_data = self.get_ensemble_score_details(
+                    code, curr_price, curr_f=0, curr_vol=curr_vol,
+                    curr_pgm=curr_pgm, curr_inst=0, mkt_ret_1d=curr_mkt_ret_1d,
+                    inv_df=inv_groups.get(code), intra_df=intra_groups.get(code),
+                    mkt_ret_map=mkt_ret_map
+                )
+
                 # C. 실적 가점 (F-Boost)
-                f_boost, f_tag = self.get_financial_boost(code)
+                f_boost, f_tag = self.get_financial_boost(code, preloaded_row=fin_map.get(code))
                 if f_tag: reason = f"{f_tag}, {reason}"
-                
-                # D. 프로그램 매매 가점 (P-Boost) [v21.0]
-                p_boost, p_tag = self.get_program_boost(code, float(curr['volume']), float(curr['price']))
+
+                # D. 프로그램/공매도 태그 (점수는 s_score 20%에서 단일 반영 → algo 이중가산 제거!)
+                pgm_vals = pgm_recent_map.get(code, [curr_pgm])
+                _, p_tag = self.get_program_boost(code, curr_vol, curr_price, preloaded_vals=pgm_vals)
                 if p_tag: reason = f"{p_tag}, {reason}"
-                
-                # E. 공매도 및 숏커버링 가점 (S-Boost) [v25.0]
-                s_boost, s_tag = self.get_short_cover_boost(code, float(curr['price']))
+                s_row = short_map.get(code)
+                _, s_tag = self.get_short_cover_boost(code, curr_price, preloaded_row=s_row)
                 if s_tag: reason = f"{s_tag}, {reason}"
-                
-                # F. 초정밀 스마트머니 S-Score (v50.0) 선제적 계산
-                s_score, sm_tags = self.get_smart_money_score(code, float(curr['price']), float(curr['volume']), float(curr.get('obv', 0)))
+
+                # E. 초정밀 스마트머니 S-Score (벌크 + 일봉 OBV 다이버전스 + P축 스무딩 + T축 시간환산)
+                s_score, sm_tags = self.get_smart_money_score(
+                    code, curr_price, curr_vol, float(curr.get('obv', 0)),
+                    short_row=s_row,
+                    inv_row=inv_latest_map.get(code),
+                    pgm_recent_vals=pgm_vals,
+                    pgm_daily_vals=pgm_daily_map.get(code, []),
+                    obv_daily_rows=obv_daily_map.get(code, []),
+                    avg_energy_5d=energy_5d_map.get(code, 0.0),
+                )
                 if sm_tags: reason = f"{sm_tags}, {reason}"
 
-                # G. 최종 합산 (스마트머니 3축 직접 반영 v54.0, AI Feedback 수동 가중치 제거)
-                # 퀀트(Q) 점수에 기술적 지표 + 수급(프로그램) + 공매도(숏커버) 가점 반영 (s_score는 total에 직접 20% 반영하므로 중복 가산 제거)
-                algo_boost = p_boost + s_boost
-                algo_score = max(0, min(100, algo_score + algo_boost))
+                raw_candidates.append({
+                    'code': code,
+                    'name': curr['stock_name'],
+                    'algo_score': max(0.0, min(100.0, algo_score)),
+                    'f_boost': f_boost,
+                    's_score': s_score,
+                    'e_data': e_data,
+                    'rsi': float(curr['rsi'] or 50),
+                    'price': curr_price,
+                    'reason': reason,
+                })
 
-                # AI 모델(L, T, P, X)은 순수 시계열 예측력 보존 + 펀더멘털 실적 가점(f_boost)만 연계
-                lstm_f = max(0, min(100, e_data['lstm'] + f_boost))
-                tcn_f = max(0, min(100, e_data['tcn'] + f_boost))
-                patch_f = max(0, min(100, e_data.get('patchtst', 50.0) + f_boost))
-                xgb_f = max(0, min(100, e_data['xgb'] + f_boost))
-                
+            if not raw_candidates:
+                return 0
+
+            # 2차 패스: 횡단면 Z-score 캘리브레이션 (58~67점 뭉침 해소)
+            def calibrate_series(key):
+                vals = np.array([c['e_data'].get(key, 0.0) for c in raw_candidates], dtype=np.float32)
+                mean_v = float(np.mean(vals))
+                std_v = float(np.std(vals))
+                if std_v < 1e-6:
+                    return [max(5.0, min(95.0, 50.0 + float(v) * 6.0)) for v in vals]
+                return [max(5.0, min(95.0, 50.0 + ((float(v) - mean_v) / std_v) * 15.0)) for v in vals]
+
+            cal_l = calibrate_series('pred_lstm')
+            cal_t = calibrate_series('pred_tcn')
+            cal_p = calibrate_series('pred_patchtst')
+            cal_x = calibrate_series('pred_xgb')
+
+            results = []
+            for i, cand in enumerate(raw_candidates):
+                code = cand['code']
+                algo_score = cand['algo_score']
+                f_boost = cand['f_boost']
+                s_score = cand['s_score']
+                reason = cand['reason']
+                rsi = cand['rsi']
+                price = cand['price']
+
+                lstm_f = max(0.0, min(100.0, cal_l[i] + f_boost))
+                tcn_f = max(0.0, min(100.0, cal_t[i] + f_boost))
+                patch_f = max(0.0, min(100.0, cal_p[i] + f_boost))
+                xgb_f = max(0.0, min(100.0, cal_x[i] + f_boost))
+
                 e_score = (lstm_f * w_l) + (tcn_f * w_t) + (patch_f * w_p) + (xgb_f * w_x)
-                # [v54.0] 3축 직접 합산: algo 35% + deep-learning ensemble 45% + smart_money 20%
-                total_score = max(0, min(100, (algo_score * 0.35) + (e_score * 0.45) + (s_score * 0.20)))
+                # [v55.3] 전략 모드 연동 3축 직접 합산 (SmartMoney 20% 고정, 이중가산 없음)
+                total_score = max(0.0, min(100.0, (algo_score * weight_algo) + (e_score * weight_ai) + (s_score * weight_smart)))
 
-                # [v44.8] 진정한 바닥 탈출(52주 고점 기준) 눌림목 구제 로직
-                # RSI가 높아질수록 삭감하되, 52주 고점 대비 -3% 이상 하락 시 '눌림목'으로 간주하여 필터 제외
-                rsi = float(curr['rsi'] or 50)
-                price = float(curr['price'])
-                
-                # 52주 고가 조회 (사전 벌크 로드된 h52_map 활용)
                 h52 = h52_map.get(code, price)
-                
-                is_pullback = (price < h52 * 0.85) # [v44.8] 52주 고점 대비 15% 이상 하락 시 눌림목 간주 (바닥 탈출 적극 우대)
-                
-                if not is_pullback: # 눌림목이 아닐 때만 과열 필터 작동
+                is_pullback = (price < h52 * 0.85)
+                if not is_pullback:
                     if rsi >= 75:
-                        total_score *= 0.7  # 심각과열: -30%
+                        total_score *= 0.7
                         reason = f"⚠️심각과열, {reason}"
                     elif rsi >= 65:
-                        total_score *= 0.85 # 고점경계: -15%
+                        total_score *= 0.85
                         reason = f"⚠️고점경계, {reason}"
                     elif rsi >= 60:
-                        total_score *= 0.92 # 주의국면: -8%
+                        total_score *= 0.92
                         reason = f"⚠️추세주의, {reason}"
                     elif rsi >= 55:
-                        total_score *= 0.95 # 과열시작: -5%
+                        total_score *= 0.95
                         reason = f"⚠️과열진입, {reason}"
-                # RSI 55 미만이거나 눌림목(Pullback) 구간은 점수 100% 보존
 
-                # [v50.0] 리스크 관리 필터: '심각과열' 종목만 전격 배제 (고점경계는 추세로 인정하여 노출)
                 is_dangerous = "⚠️심각과열" in reason
-
-                # [v50.0] 85%+ 명예의 전당 (상위 1% 가치 기준) 주도주 직행 통과
                 if (total_score >= min_threshold or s_score >= 85.0) and not is_dangerous:
                     if s_score >= 85: reason = f"🔥스마트머니({int(s_score)}%), {reason}"
-
-                    # [v32.5] 태그 중복 제거 및 클린업 (모든 사유 노출)
                     reason_list = [r.strip() for r in reason.split(',') if r.strip()]
                     unique_reasons = []
                     for r in reason_list:
                         if r not in unique_reasons: unique_reasons.append(r)
-                    final_reason = ", ".join(unique_reasons) # 제한 없이 전체 노출
+                    final_reason = ", ".join(unique_reasons)
 
                     results.append({
-                        'code': code, 'name': curr['stock_name'],
+                        'code': code, 'name': cand['name'],
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
                         'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
-                        'price_at': float(curr['price']), 'reason': final_reason,
+                        'price_at': price, 'reason': final_reason,
                         'smart_score': s_score
                     })
 
-            # [v50.0] 랭킹 필터링 고도화 (종합 TOP 20 + 85%+ 명예의 전당 수급 대장주 합산)
+            # [v55.0] 중복 제거 후 반드시 total 내림차순 재정렬하고 TOP 10 태깅
             top_by_total = sorted(results, key=lambda x: x['total'], reverse=True)[:20]
             high_smart_money = [r for r in results if r['smart_score'] >= 85.0]
-            
-            # 중복 제거하며 두 리스트 합산 (수급 대장주 보호)
-            final_list = {item['code']: item for item in (top_by_total + high_smart_money)}.values()
-            
+            merged_map = {item['code']: item for item in (top_by_total + high_smart_money)}
+            final_list = sorted(merged_map.values(), key=lambda x: x['total'], reverse=True)
+
             with self.conn.cursor() as cursor:
                 cursor.execute("DELETE FROM ai_next_leaders WHERE DATE(captured_at) = CURDATE()")
                 for idx, item in enumerate(final_list):
-                    is_top10 = 'Y' if idx < 10 else 'N' # [v28.9.17] TOP 10 종목 별도 표시
-                    sql = """INSERT INTO ai_next_leaders 
-                             (stock_code, stock_name, total_score, algo_score, 
-                              lstm_score, tcn_score, xgb_score, patchtst_score, ensemble_score, 
-                              reason, price_at_recom, is_top10, smart_money_score, captured_at) 
+                    is_top10 = 'Y' if idx < 10 else 'N'
+                    sql = """INSERT INTO ai_next_leaders
+                             (stock_code, stock_name, total_score, algo_score,
+                              lstm_score, tcn_score, xgb_score, patchtst_score, ensemble_score,
+                              reason, price_at_recom, is_top10, smart_money_score, captured_at)
                              VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
                     cursor.execute(sql, (
-                        item['code'], item['name'], item['total'], item['algo'], 
-                        item['lstm'], item['tcn'], item['xgb'], item['patchtst'], item['ensemble'], 
+                        item['code'], item['name'], item['total'], item['algo'],
+                        item['lstm'], item['tcn'], item['xgb'], item['patchtst'], item['ensemble'],
                         item['reason'], item['price_at'], is_top10, item['smart_score']
                     ))
             self.conn.commit()
-            print(f">>> [Success] Hybrid AI (Quant + DeepLearning + Financial + Human) Sync Complete.")
+            print(f">>> [Success] QLTX v55.0 Sync Complete (saved={len(final_list)} / candidates={len(results)}).")
             return len(final_list)
         except Exception as e:
             print(f">>> [Error] {e}")
@@ -528,75 +788,67 @@ class NextLeaderEngine(AIEngine):
 
     def optimize_weights(self):
         """
-        [v19.4] 주말 자동 가중치 최적화 (Self-Evolving AI)
-        최근 7일간의 모델별(LSTM, TCN, XGB) 적중률을 분석하여 가중치를 재분배합니다.
+        [v55.2] 주말 자동 가중치 최적화 (Spearman Rank IC 기반)
+        최근 30일 채점 완료 표본(최소 40건)에서 모델별 예측점수와 실제 3거래일 수익률 간 Rank IC로 비중 산출.
+        표본 부족 또는 전 모델 IC <= 0 시 검증된 OOF 기본 가중치(L:20% T:30% P:25% X:25%) 유지.
         """
-        print(">>> [Auto-Optimization] Starting AI Weight Optimization...")
+        print(">>> [Auto-Optimization v55.2] Starting Rank-IC AI Weight Optimization...")
+        MIN_SAMPLES = 40
         try:
             if not self.conn or not self.conn.open: self.connect()
             with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                # 1. 모델별 최근 7일 적중률 조회
-                sql = """
-                    SELECT 
-                        COALESCE(ROUND(COUNT(CASE WHEN lstm_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN lstm_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as lstm_hr,
-                        COALESCE(ROUND(COUNT(CASE WHEN tcn_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN tcn_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as tcn_hr,
-                        COALESCE(ROUND(COUNT(CASE WHEN patchtst_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN patchtst_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as patchtst_hr,
-                        COALESCE(ROUND(COUNT(CASE WHEN xgb_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN xgb_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as xgb_hr
+                cursor.execute("""
+                    SELECT lstm_score, tcn_score, patchtst_score, xgb_score,
+                           ((price_after_3d - price_at_recom) / price_at_recom * 100.0) AS ret_3d
                     FROM ai_next_leaders
-                    WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-                """
-                cursor.execute(sql)
-                hr = cursor.fetchone()
-                
-                # [v23.2] 데이터 타입 캐스팅 (Decimal -> Float)
-                hit_rates = {
-                    'lstm': float(hr['lstm_hr']),
-                    'tcn': float(hr['tcn_hr']),
-                    'patchtst': float(hr['patchtst_hr']),
-                    'xgb': float(hr['xgb_hr'])
-                }
-                
-                # 2. 가중치 계산 (적중률 비례 분배, 최소 10% 보장)
-                total_hr = sum(hit_rates.values())
-                if total_hr > 0:
-                    new_l = max(15, round((hit_rates['lstm'] / total_hr) * 100))
-                    new_t = max(10, round((hit_rates['tcn'] / total_hr) * 100))
-                    new_p = max(15, round((hit_rates['patchtst'] / total_hr) * 100))
-                    new_x = max(20, 100 - new_l - new_t - new_p)
-                else:
-                    new_l, new_t, new_p, new_x = 25, 10, 25, 40
+                    WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                      AND hit_result IN ('SUCCESS', 'FAIL')
+                      AND price_at_recom > 0 AND price_after_3d > 0
+                """)
+                rows = cursor.fetchall()
 
-                # [v23.1] 고도화된 가중치 최적화 사유 생성
-                best_model = max(hit_rates, key=hit_rates.get).upper()
-                hr_info = f"L({hit_rates['lstm']}%), T({hit_rates['tcn']}%), P({hit_rates['patchtst']}%), X({hit_rates['xgb']}%)"
-                
-                if best_model == 'LSTM':
-                    analysis = "시계열 추세의 연속성이 뚜렷한 장세가 이어짐에 따라, 장기 기억 기반의 LSTM 모델이 탁월한 수익 궤적을 그려냈습니다. 안정적인 추세 추종을 위해 비중을 상향했습니다."
-                elif best_model == 'TCN':
-                    analysis = "순간적인 거래량 폭발과 미세한 패턴 변동이 잦은 변동성 장세입니다. 파동 포착에 능한 TCN 모델의 민감도를 극대화하여 단기 슈팅 종목 발굴력을 보강했습니다."
-                elif best_model == 'PATCHTST':
-                    analysis = "20거래일 중기 파동과 추세 어텐션이 강하게 작용하는 장세입니다. PatchTST Transformer의 중기 패턴 판별력을 중심으로 비중을 최적화했습니다."
-                else:
-                    analysis = "시장의 통계적 신뢰도가 중요한 변곡점입니다. 수만 개의 학습 데이터를 기반으로 냉철한 확률을 계산하는 XGBoost(Meta-Learner)의 의사결정 권한을 강화하여 판정의 무결성을 높였습니다."
+            n_samples = len(rows)
+            ics = {'lstm': 0.0, 'tcn': 0.0, 'patchtst': 0.0, 'xgb': 0.0}
+            if n_samples >= MIN_SAMPLES:
+                df_ev = pd.DataFrame(rows)
+                y_ret = pd.to_numeric(df_ev['ret_3d'], errors='coerce').fillna(0.0).values
+                for key, col in [('lstm', 'lstm_score'), ('tcn', 'tcn_score'), ('patchtst', 'patchtst_score'), ('xgb', 'xgb_score')]:
+                    x_s = pd.to_numeric(df_ev[col], errors='coerce').fillna(50.0).values
+                    ic, _ = spearmanr(x_s, y_ret)
+                    ics[key] = 0.0 if np.isnan(ic) else float(ic)
 
-                tuning_reason = f"[{best_model} 강세 분석] {analysis} (최근 적중률: {hr_info} | 조정 비중: L:{new_l}% T:{new_t}% P:{new_p}% X:{new_x}%)"
-                
-                # 3. DB 업데이트 (한글 깨짐 방지 강제 적용)
-                with self.conn.cursor() as cursor:
-                    cursor.execute("SET NAMES utf8mb4")
-                    cursor.execute("""
-                        UPDATE collector_config 
-                        SET weight_lstm = %s, weight_tcn = %s, weight_patchtst = %s, weight_xgb = %s, tuning_reason = %s
-                        WHERE id = 1
-                    """, (new_l / 100.0, new_t / 100.0, new_p / 100.0, new_x / 100.0, tuning_reason))
-                    
-                    # 로그 기록
-                    log_msg = f"[가중치최적화] {tuning_reason}"
-                    cursor.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('INFO', %s, NOW())", (log_msg,))
-                
-                self.conn.commit()
-                print(f">>> [Success] AI Weights Optimized: {tuning_reason}")
-                
+                pos_ics = {k: max(0.0, v) for k, v in ics.items()}
+                sum_pos = sum(pos_ics.values())
+                if sum_pos > 0.01:
+                    # 최소 10% 바닥 + 양의 Rank IC 비례 배분
+                    raw_w = {k: 10.0 + (v / sum_pos) * 60.0 for k, v in pos_ics.items()}
+                    new_l = int(round(raw_w['lstm']))
+                    new_t = int(round(raw_w['tcn']))
+                    new_p = int(round(raw_w['patchtst']))
+                    new_x = max(10, 100 - new_l - new_t - new_p)
+                    mode_tag = "Rank IC 비례"
+                else:
+                    new_l, new_t, new_p, new_x = 20, 30, 25, 25
+                    mode_tag = "OOF 기본값(전 모델 IC≤0)"
+            else:
+                new_l, new_t, new_p, new_x = 20, 30, 25, 25
+                mode_tag = f"OOF 기본값(표본 부족 {n_samples}/{MIN_SAMPLES})"
+
+            best_model = max(ics, key=ics.get).upper() if n_samples >= MIN_SAMPLES else "TCN"
+            ic_info = f"L({ics['lstm']:+.3f}), T({ics['tcn']:+.3f}), P({ics['patchtst']:+.3f}), X({ics['xgb']:+.3f})"
+            tuning_reason = f"[{best_model} 강세 | {mode_tag}] 최근 30일 n={n_samples} Rank IC: {ic_info} | 조정 비중: L:{new_l}% T:{new_t}% P:{new_p}% X:{new_x}%"
+
+            with self.conn.cursor() as cursor:
+                cursor.execute("SET NAMES utf8mb4")
+                cursor.execute("""
+                    UPDATE collector_config
+                    SET weight_lstm = %s, weight_tcn = %s, weight_patchtst = %s, weight_xgb = %s, tuning_reason = %s
+                    WHERE id = 1
+                """, (new_l / 100.0, new_t / 100.0, new_p / 100.0, new_x / 100.0, tuning_reason))
+                cursor.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('INFO', %s, NOW())", (f"[가중치최적화] {tuning_reason}",))
+
+            self.conn.commit()
+            print(f">>> [Success] {tuning_reason}")
             return True
         except Exception as e:
             print(f">>> [Auto-Optimization Error] {e}")

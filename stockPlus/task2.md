@@ -87,6 +87,29 @@
 - `collector/main.py`: 2026-10-26 이후 0건으로 멈춘 **Daum 모바일 거래원 크롤러(`trader.run_relay_cycle`)** 비활성화 (수집 속도·메모리 절감, `MegaCollector` 업종/테마 수집은 정상 유지).
 - `collector/main.py` (v54.5): **`blackbox_analyst.py` 30분(1800초) 쿨타임 + 정규장(`09:00~15:40`) 한정 가동** 및 **REB/KB 부동산 `collector_logs` 당일 기록 체크로 컨테이너 재시작 시 중복 실행 방지**.
 
+### 17. `QLTX v55.0` 딥러닝·SmartMoney 대수술 및 `daily_stock_investor` 전 종목(1,785개) 확장 ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [train_model.py](file:///Projects/stockPlus/collector/train_model.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py), [main.py](file:///Projects/stockPlus/collector/main.py), [DailyInvestorScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DailyInvestorScheduler.java), [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java))
+- **치명 버그·데이터 누수 제거 (1단계)**:
+  - `next_leader_engine.py`: 직전 1틱 비교(`rn <= 2`) 버그 → **진짜 전 거래일 마감 스냅샷(`prev_map`)** 비교로 교체; `curr_f=0` 마스킹 제거 및 당일 `program_net_buy`/시장 레짐(`mkt_ret_1d`) 실전달; `p_boost`/`s_boost`의 `algo_score` 이중가산 제거; **`T축`(거래대금) 장중 경과시간 비례 환산(`_get_market_elapsed_ratio`)**; `h52_map`(기존 4건) 180일 고가 자동 보강; `final_list` 명시적 `total` 내림차순 재정렬 후 `is_top10` 태깅; **모델 자동 핫리로드(`reload_models_if_updated`)** 추가.
+  - `AdminController.java`: `/ai-performance-report`의 `hit_result` 조회 버그(`'HIT'/'MISS'` → **`'SUCCESS'/'FAIL'`**) 수정.
+- **QLTX v55.0 재설계 & 무누수 재학습 (2단계)**:
+  - `ai_engine.py` / `train_model.py`: 공용 **`compute_stock_features()` 12피처** 통일(`ret_1d, ma5_ratio, ma20_ratio, ma5_ma20_gap, rsi14_norm, vol_surge, volatility_5d, foreign_ratio, institution_ratio, program_ratio, mkt_ret_1d, rs_1d`) — `program_net_buy`를 `foreign_net_buy`에서 완전 분리(`foreign_std` `19.781 → 6.654` 정상화).
+  - **날짜 기준 시계열 분할(80% | 3거래일 Purge Gap | 20%)**, **Train 전용 `StandardScaler`**, **3거래일 시장 초과수익률 타깃**, **3-Fold Chronological OOF 스태킹(XGBoost 15피처, PatchTST 포함)**, **Early Stopping + Cosine LR + Grad Clip**, **횡단면 Z-score 캘리브레이션** 적용.
+  - 커버링 인덱스(`idx_stock_time`) 전용 `MAX(id)` 쿼리로 365만 건 조회 병목 해소; `atomic_xgb_save` 확장자 버그(`.tmp` UBJSON → `.tmp_*.json`) 수정 (`XGB: n_features=15` 정상 로드).
+  - **Out-of-Sample 검증 결과**: `LSTM IC +0.0325` / `TCN IC +0.0555 (Spread +0.52%)` / `PatchTST IC +0.0288` / `XGBoost-OOF IC +0.0230` / **`4-Model Ens IC +0.0466 (Spread +0.40%)`**.
+- **전 종목 풀 수급 확장 (`v55.1`) & 6개월 KIS 백필 완료**:
+  - `DailyInvestorScheduler.java`: 평일 `20:15` 수집 대상을 관심종목 `92개` → **`stock_intraday_history` 최근 30일 활성 종목 + `watchlist`(약 1,786종목)** 1:1 동적 동기화 (`UNION` 콜레이션 `utf8mb4_unicode_ci` 수정, 서버 기동 `INIT`은 관심종목 경량 동기화 유지).
+  - `fetchShortSelling` 실패 시 외인/기관 수급까지 취소되던 `Mono.zip` 예외 격리(`onErrorResume`), **2027년 1월 연도 경계 버그(`12.30`→`20271230`) 수정**, 휴장일 무시 수동 백필 API(`POST /api/admin/intelligence/daily-investor/backfill`, `GET .../status`) 신설.
+  - [backfill_investor_history.py](file:///Projects/stockPlus/collector/backfill_investor_history.py) (`FHPTJ04160001`): `2026-06-29 ~ 2026-12-24` 전 종목 1회 백필 완료 → `daily_stock_investor` **`20,091건(92종목)` → `217,846건(1,759종목)`** (10.8배 확대).
+- **3단계 (`v55.2`) SmartMoney 정밀화 · 벌크 최적화 · Rank IC 자동 가중치**:
+  - `next_leader_engine.py`: P축 최근 3틱 중앙값 스무딩, O축 **일봉 마감 OBV 정규화 + `💎OBV잠행매집` 다이버전스(`+5점`)**, 7개 맵 벌크 사전 로드로 루프 내 개별 DB 조회 0회 (`307.6s → 248.5s`), `optimize_weights()` **Spearman Rank IC 기반(최소 40건 가드, 기본값 `L:20% T:30% P:25% X:25%`)** 개편.
+  - `train_model.py`: 날짜 80% → **샘플 80% 기준 시계열 분할(`Train 140,269 | 3일 Purge | Val 40,223`)**, XGBoost `reg:pseudohubererror` 강화; `ai_engine.py` `combine_first` `FutureWarning` 제거.
+  - **최종 풀 데이터 Out-of-Sample 검증 (무누수)**: `PatchTST IC +0.0427 (Dir 51.69%, Top20% +0.79%, Spread +0.31%)` / `LSTM IC -0.0448` / `TCN IC -0.0225` / `XGBoost-OOF IC -0.0364` / `4-Model Ens IC +0.0017` (Epoch 1 조기 종료 과적합 확인 → AI 모의투자 관망 전환 후 실전 검증).
+  - **실측 스모크 테스트**: `LSTM/TCN/PatchTST/XGB` 4대 모델 전부 `True` (`features=12`), TOP 10 중 비관심종목 **5종목에서 `💎외인기관쌍끌이`**, **3종목에서 `💎OBV잠행매집`** 포착 (`smart_money` 평균 `31.4 → 52.8`, `네오위즈 68.4` · `유성기업 65.5`).
+- **`v55.3` 과적합 완화 재학습 · 전략 모드 실연동 · UI 수식 일치화** ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [train_model.py](file:///Projects/stockPlus/collector/train_model.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py), [AdminDataCollection.jsx](file:///Projects/stockPlus/frontend/src/components/AdminDataCollection.jsx), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx)):
+  - 수급 극단값 `signed log1p` 꼬리 압축 (`foreign_std 19.881→2.584`, `program_std 16.657→2.134`), `dropout` 상향(`0.40/0.25`), `lr=0.0005`, `weight_decay=1e-3`, `patience=8` 적용.
+  - **전·후 Out-of-Sample 검증 비교**: **4대 모델 전원 `+` Rank IC 전환** — `LSTM -0.0448 → +0.0125`, `TCN -0.0225 → +0.0056`, `PatchTST +0.0154`, **`XGBoost-OOF -0.0364 → +0.0333 (Dir 51.39%, Top20% +0.79%, Spread +0.49%, best_iter=7)`**, `4-Model Ens +0.0017 → +0.0172`.
+  - **전략 모드(`ai_strategy_mode`) 실연동 (`SmartMoney 20% 고정`)**: `STABLE(50/30/20)` · `NEUTRAL(40/40/20)` · `BALANCED(35/45/20)` · `AGGRESSIVE(30/50/20)` · `DEEP_AI(25/55/20)` 실제 반영 및 데이터 수집 화면/가이드 모달 수식 1:1 동기화.
+
 ### 16. `Next-Leaders` `LIVE INTRADAY` → **`매수 후보 모니터`** 전면 교체 ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
 - `GET /api/admin/intelligence/next-leaders/candidates` 신설 (KIS API 호출 0회): `KisVtsTradeService` 실전 규칙(65점↑, 보유 여부, `MAX_HOLDINGS=7`, `kis_buy_hold_yn`, `determineStyle` `MID/SWING/SCALP`) 1:1 매칭 판정.
 - 상단 4칸 상태 바(매수 통과 수 · 보유 슬롯 · 매수 스위치 · 1순위 후보) 및 종목별 점수 부족분(`-X.X 부족` / `+X.X 통과`)·판정 배지 테이블 적용.

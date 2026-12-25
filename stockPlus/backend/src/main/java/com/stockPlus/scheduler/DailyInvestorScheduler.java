@@ -1,6 +1,7 @@
 package com.stockPlus.scheduler;
 
 import com.stockPlus.domain.InvestorDto;
+import com.stockPlus.domain.ShortSellingDto;
 import com.stockPlus.domain.StockChartDto;
 import com.stockPlus.mapper.DailyInvestorMapper;
 import com.stockPlus.mapper.ShortSellingMapper;
@@ -8,20 +9,27 @@ import com.stockPlus.mapper.WatchlistMapper;
 import com.stockPlus.service.KisStockService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.ZoneId;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
- * 매일 오전 9시 00분에 전일 최종 데이터를 확정하여 DB에 저장합니다.
- * 수급 데이터와 일봉 거래량 데이터를 병합하여 완벽한 LSTM 학습 데이터를 구축합니다.
+ * [v55.1] 전 종목(stock_intraday_history 최근 30일 유니버스 + 관심종목, 약 1,785종목) 확정 수급/공매도 수집기
+ * - 평일 20:15 (애프터마켓 20:10 종료 후) 전체 유니버스 확정 수급 + 공매도 수집
+ * - 연도 경계 버그(1월 초 전년도 12월 -> 차년도 저장) 수정
+ * - 종목별 개별 예외 격리로 공매도 미지원 종목도 외인/기관 수급 정상 저장
  */
 @Component
 @RequiredArgsConstructor
@@ -31,19 +39,28 @@ public class DailyInvestorScheduler {
     private final KisStockService kisStockService;
     private final WatchlistMapper watchlistMapper;
     private final DailyInvestorMapper dailyInvestorMapper;
-    private final ShortSellingMapper shortSellingMapper; // [v23.5] 공매도 매퍼 추가
-    private final com.stockPlus.mapper.AdminMapper adminMapper; // [v17.8] 추가
+    private final ShortSellingMapper shortSellingMapper;
+    private final com.stockPlus.mapper.AdminMapper adminMapper;
+    private final JdbcTemplate jdbcTemplate;
+
+    private final AtomicBoolean isCollecting = new AtomicBoolean(false);
+    private final AtomicInteger progressDone = new AtomicInteger(0);
+    private final AtomicInteger progressTotal = new AtomicInteger(0);
+    private final AtomicInteger savedRows = new AtomicInteger(0);
+    private volatile String lastStatus = "IDLE";
+    private volatile String lastStartedAt = "";
+    private volatile String lastFinishedAt = "";
 
     /**
-     * 서버 시작 시 덤프 실행 (10초 후)
+     * 서버 시작 시 덤프 실행 (빠른 기동 유지를 위해 관심종목만 경량 동기화, 개장일 한정)
      */
     @jakarta.annotation.PostConstruct
     public void init() {
-        log.info(">>> [INIT] Starting Historical Data Aggregation...");
+        log.info(">>> [INIT] Starting Lightweight Watchlist Investor Sync...");
         new Thread(() -> {
             try {
                 Thread.sleep(10000);
-                collectDailyInvestorDataInternal(true);
+                collectDailyInvestorDataInternal(true, false, false);
             } catch (Exception e) {
                 log.error(">>> [INIT] Aggregation failed", e);
             }
@@ -51,95 +68,187 @@ public class DailyInvestorScheduler {
     }
 
     /**
-     * 평일 오후 20:15 실행 (애프터마켓 20:10 종료 후 당일 최종 확정 수집)
+     * 평일 오후 20:15 실행 (애프터마켓 20:10 종료 후 전 종목 확정 수급 수집)
      */
     @Scheduled(cron = "0 15 20 * * MON-FRI", zone = "Asia/Seoul")
     public void collectDailyInvestorData() {
-        collectDailyInvestorDataInternal(false);
+        collectDailyInvestorDataInternal(false, true, false);
     }
 
-    private void collectDailyInvestorDataInternal(boolean isInit) {
-        // 휴장일 체크
-        if (!isMarketOpen()) {
+    /**
+     * 수동/백필 트리거 (휴장일 무시 옵션 지원, 비동기 실행)
+     */
+    public Map<String, Object> triggerFullBackfillAsync() {
+        if (isCollecting.get()) {
+            return getBackfillStatus();
+        }
+        new Thread(() -> {
+            try {
+                collectDailyInvestorDataInternal(false, true, true);
+            } catch (Exception e) {
+                log.error(">>> [Backfill] Failed", e);
+                lastStatus = "ERROR: " + e.getMessage();
+            }
+        }, "daily-investor-backfill").start();
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("status", "STARTED");
+        res.put("message", "전 종목 수급 백필이 백그라운드에서 시작되었습니다.");
+        return res;
+    }
+
+    public Map<String, Object> getBackfillStatus() {
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("running", isCollecting.get());
+        res.put("status", lastStatus);
+        res.put("done", progressDone.get());
+        res.put("total", progressTotal.get());
+        res.put("savedRows", savedRows.get());
+        res.put("startedAt", lastStartedAt);
+        res.put("finishedAt", lastFinishedAt);
+        return res;
+    }
+
+    private List<String> resolveTargetStockCodes(boolean fullUniverse) {
+        if (!fullUniverse) {
+            return watchlistMapper.findAllGlobal().stream()
+                    .map(w -> w.getStockCode())
+                    .distinct()
+                    .collect(Collectors.toList());
+        }
+        try {
+            return jdbcTemplate.queryForList(
+                "SELECT stock_code FROM (" +
+                "  SELECT DISTINCT stock_code COLLATE utf8mb4_unicode_ci AS stock_code FROM stock_intraday_history " +
+                "  WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) " +
+                "  UNION " +
+                "  SELECT DISTINCT stock_code COLLATE utf8mb4_unicode_ci AS stock_code FROM watchlist" +
+                ") u ORDER BY stock_code",
+                String.class
+            );
+        } catch (Exception e) {
+            log.warn(">>> [DailyInvestor] Failed to load full universe, fallback to watchlist: {}", e.getMessage());
+            return watchlistMapper.findAllGlobal().stream()
+                    .map(w -> w.getStockCode())
+                    .distinct()
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private String resolveDateKey(String mmdd, LocalDate today) {
+        if (mmdd == null || mmdd.length() < 5) return null;
+        String clean = mmdd.replace(".", "-").replace("/", "-");
+        String[] parts = clean.split("-");
+        if (parts.length != 2) return null;
+        int mm = Integer.parseInt(parts[0]);
+        int dd = Integer.parseInt(parts[1]);
+        int year = (mm > today.getMonthValue() + 1) ? today.getYear() - 1 : today.getYear();
+        return String.format("%04d-%02d-%02d", year, mm, dd);
+    }
+
+    private void collectDailyInvestorDataInternal(boolean isInit, boolean fullUniverse, boolean ignoreHoliday) {
+        if (!ignoreHoliday && !isMarketOpen()) {
+            return;
+        }
+        if (!isCollecting.compareAndSet(false, true)) {
+            log.info(">>> [DailyInvestor] Already running, skipping duplicate trigger.");
             return;
         }
 
-        String label = isInit ? "INIT" : "Batch";
-        String timeInfo = isInit ? "Startup/Manual" : "19:00";
-        log.info(">>> [{}] Starting High-Precision Data Collection ({})...", label, timeInfo);
-        
-        List<String> stockCodes = watchlistMapper.findAllGlobal().stream()
-                .map(w -> w.getStockCode())
-                .distinct()
-                .collect(Collectors.toList());
+        String label = ignoreHoliday ? "Backfill" : (isInit ? "INIT" : "Batch");
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        lastStartedAt = java.time.LocalDateTime.now(ZoneId.of("Asia/Seoul")).toString();
+        lastFinishedAt = "";
+        progressDone.set(0);
+        savedRows.set(0);
+        lastStatus = "RUNNING";
 
-        for (String code : stockCodes) {
-            try {
-                // [v23.5] 수급, 일봉, 공매도 데이터를 병렬로 호출
-                Mono.zip(
-                    kisStockService.fetchInvestors(code, "J"),
-                    kisStockService.fetchUnifiedChart(code, "J", "1D"),
-                    kisStockService.fetchShortSelling(code)
-                ).subscribe(tuple -> {
-                    List<InvestorDto.InvestorItem> investors = tuple.getT1().getItems();
-                    List<StockChartDto> charts = tuple.getT2();
-                    com.stockPlus.domain.ShortSellingDto shortSelling = tuple.getT3();
-                    
-                    if (investors == null || charts == null) return;
+        try {
+            List<String> stockCodes = resolveTargetStockCodes(fullUniverse);
+            progressTotal.set(stockCodes.size());
+            log.info(">>> [{}] Starting High-Precision Data Collection (fullUniverse={}, stocks={})...", label, fullUniverse, stockCodes.size());
 
-                    // 공매도 데이터 저장 처리
-                    if (shortSelling != null && shortSelling.getItems() != null) {
-                        for (com.stockPlus.domain.ShortSellingDto.ShortSellingItem item : shortSelling.getItems()) {
-                            try {
-                                Map<String, Object> sp = new HashMap<>();
-                                String rawDate = item.getDate(); // YYYYMMDD
-                                String formattedDate = rawDate.substring(0, 4) + "-" + rawDate.substring(4, 6) + "-" + rawDate.substring(6, 8);
-                                sp.put("stockCode", code);
-                                sp.put("bsopDate", formattedDate);
-                                sp.put("shortCntgQty", Long.parseLong(item.getShortCntgQty()));
-                                sp.put("shortRatio", Double.parseDouble(item.getShortRatio()));
-                                sp.put("shortAmtRatio", Double.parseDouble(item.getShortAmtRatio())); // [v24.2] 추가
-                                sp.put("shortCntgAmt", Long.parseLong(item.getShortCntgAmt()));
-                                sp.put("totalShortCntgQty", Long.parseLong(item.getTotalShortCntgQty()));
-                                sp.put("totalShortRatio", Double.parseDouble(item.getTotalShortRatio()));
-                                sp.put("totalShortAmtRatio", Double.parseDouble(item.getTotalShortAmtRatio())); // [v24.2] 추가
-                                sp.put("totalShortAmt", Long.parseLong(item.getTotalShortAmt()));
-                                sp.put("avgShortPrice", Double.parseDouble(item.getAvgShortPrice()));
-                                sp.put("shortBalance", Long.parseLong(item.getTotalShortCntgQty())); 
-                                shortSellingMapper.insertOrUpdateShortSelling(sp);
-                            } catch (Exception e) {
-                                // 파싱 에러 등 무시
+            for (String code : stockCodes) {
+                try {
+                    Mono<InvestorDto> invMono = kisStockService.fetchInvestors(code, "J")
+                            .onErrorResume(e -> Mono.empty())
+                            .defaultIfEmpty(new InvestorDto());
+                    Mono<List<StockChartDto>> chartMono = kisStockService.fetchUnifiedChart(code, "J", "1D")
+                            .onErrorResume(e -> Mono.just(Collections.emptyList()))
+                            .defaultIfEmpty(Collections.emptyList());
+                    Mono<ShortSellingDto> shortMono = kisStockService.fetchShortSelling(code)
+                            .onErrorResume(e -> Mono.empty())
+                            .defaultIfEmpty(new ShortSellingDto());
+
+                    Mono.zip(invMono, chartMono, shortMono).subscribe(tuple -> {
+                        List<InvestorDto.InvestorItem> investors = tuple.getT1().getItems();
+                        List<StockChartDto> charts = tuple.getT2();
+                        ShortSellingDto shortSelling = tuple.getT3();
+
+                        // 공매도 데이터 저장 (미지원 종목은 무시)
+                        if (shortSelling != null && shortSelling.getItems() != null) {
+                            for (ShortSellingDto.ShortSellingItem item : shortSelling.getItems()) {
+                                try {
+                                    Map<String, Object> sp = new HashMap<>();
+                                    String rawDate = item.getDate();
+                                    String formattedDate = rawDate.substring(0, 4) + "-" + rawDate.substring(4, 6) + "-" + rawDate.substring(6, 8);
+                                    sp.put("stockCode", code);
+                                    sp.put("bsopDate", formattedDate);
+                                    sp.put("shortCntgQty", Long.parseLong(item.getShortCntgQty()));
+                                    sp.put("shortRatio", Double.parseDouble(item.getShortRatio()));
+                                    sp.put("shortAmtRatio", Double.parseDouble(item.getShortAmtRatio()));
+                                    sp.put("shortCntgAmt", Long.parseLong(item.getShortCntgAmt()));
+                                    sp.put("totalShortCntgQty", Long.parseLong(item.getTotalShortCntgQty()));
+                                    sp.put("totalShortRatio", Double.parseDouble(item.getTotalShortRatio()));
+                                    sp.put("totalShortAmtRatio", Double.parseDouble(item.getTotalShortAmtRatio()));
+                                    sp.put("totalShortAmt", Long.parseLong(item.getTotalShortAmt()));
+                                    sp.put("avgShortPrice", Double.parseDouble(item.getAvgShortPrice()));
+                                    sp.put("shortBalance", Long.parseLong(item.getTotalShortCntgQty()));
+                                    shortSellingMapper.insertOrUpdateShortSelling(sp);
+                                } catch (Exception ignored) {
+                                }
                             }
                         }
-                    }
 
-                    // 차트 데이터를 날짜별 맵으로 변환 (YYYY-MM-DD -> Volume)
-                    Map<String, StockChartDto> chartMap = charts.stream()
-                            .collect(Collectors.toMap(StockChartDto::getDate, c -> c, (a, b) -> a));
+                        if (investors == null || charts == null || charts.isEmpty()) return;
 
-                    int count = 0;
-                    String currentYear = String.valueOf(LocalDate.now().getYear());
+                        Map<String, StockChartDto> chartMap = charts.stream()
+                                .collect(Collectors.toMap(StockChartDto::getDate, c -> c, (a, b) -> a));
 
-                    for (InvestorDto.InvestorItem inv : investors) {
-                        // 수급 날짜: "MM.DD" -> "YYYY-MM-DD"
-                        String dateKey = currentYear + "-" + inv.getDate().replace(".", "-");
-                        
-                        // 차트 데이터(거래량 포함)가 있는 경우에만 결합하여 저장
-                        if (chartMap.containsKey(dateKey)) {
-                            StockChartDto chart = chartMap.get(dateKey);
-                            saveMergedData(code, dateKey.replace("-", ""), inv, chart);
-                            count++;
+                        int count = 0;
+                        for (InvestorDto.InvestorItem inv : investors) {
+                            try {
+                                String dateKey = resolveDateKey(inv.getDate(), today);
+                                if (dateKey != null && chartMap.containsKey(dateKey)) {
+                                    saveMergedData(code, dateKey.replace("-", ""), inv, chartMap.get(dateKey));
+                                    count++;
+                                }
+                            } catch (Exception ignored) {
+                            }
                         }
+                        if (count > 0) {
+                            savedRows.addAndGet(count);
+                            if (progressDone.get() % 100 == 0 || !fullUniverse) {
+                                log.info(">>> [{}] MERGE SUCCESS for {}: {} records (totalSaved={})", label, code, count, savedRows.get());
+                            }
+                        }
+                    });
+
+                    int done = progressDone.incrementAndGet();
+                    if (fullUniverse && done % 200 == 0) {
+                        log.info(">>> [{}] Progress: {}/{} stocks (savedRows={})", label, done, stockCodes.size(), savedRows.get());
                     }
-                    if (count > 0) log.info(">>> [{}] MERGE SUCCESS for {}: {} records.", label, code, count);
-                });
-                
-                Thread.sleep(300); // KIS API TPS 보호
-            } catch (Exception e) {
-                log.error(">>> [{}] Error merging stock {}: {}", label, code, e.getMessage());
+                    Thread.sleep(fullUniverse ? 320 : 300); // KIS API TPS 보호
+                } catch (Exception e) {
+                    progressDone.incrementAndGet();
+                    log.error(">>> [{}] Error merging stock {}: {}", label, code, e.getMessage());
+                }
             }
+            lastStatus = "COMPLETED";
+            lastFinishedAt = java.time.LocalDateTime.now(ZoneId.of("Asia/Seoul")).toString();
+            log.info(">>> [{}] Completed! stocks={}, savedRows={}", label, stockCodes.size(), savedRows.get());
+        } finally {
+            isCollecting.set(false);
         }
-        log.info(">>> [{}] High-Precision Collection Process Launched!", label);
     }
 
     private void saveMergedData(String stockCode, String date, InvestorDto.InvestorItem inv, StockChartDto chart) {

@@ -46,8 +46,8 @@ public class AdminController {
         try {
             Map<String, Object> nlSummary = jdbcTemplate.queryForMap(
                 "SELECT COUNT(*) AS totalCount, " +
-                "SUM(CASE WHEN hit_result = 'HIT' THEN 1 ELSE 0 END) AS hitCount, " +
-                "SUM(CASE WHEN hit_result = 'MISS' THEN 1 ELSE 0 END) AS missCount, " +
+                "SUM(CASE WHEN hit_result = 'SUCCESS' THEN 1 ELSE 0 END) AS hitCount, " +
+                "SUM(CASE WHEN hit_result = 'FAIL' THEN 1 ELSE 0 END) AS missCount, " +
                 "SUM(CASE WHEN hit_result = 'PENDING' OR hit_result IS NULL THEN 1 ELSE 0 END) AS pendingCount, " +
                 "ROUND(AVG(lstm_score), 1) AS avgLstm, " +
                 "ROUND(AVG(tcn_score), 1) AS avgTcn, " +
@@ -68,8 +68,8 @@ public class AdminController {
                 "SELECT DATE_FORMAT(captured_at, '%m.%d') AS dt, " +
                 "COUNT(*) AS cnt, " +
                 "SUM(CASE WHEN total_score >= 65 THEN 1 ELSE 0 END) AS ge65Count, " +
-                "SUM(CASE WHEN hit_result = 'HIT' THEN 1 ELSE 0 END) AS hitCount, " +
-                "SUM(CASE WHEN hit_result = 'MISS' THEN 1 ELSE 0 END) AS missCount, " +
+                "SUM(CASE WHEN hit_result = 'SUCCESS' THEN 1 ELSE 0 END) AS hitCount, " +
+                "SUM(CASE WHEN hit_result = 'FAIL' THEN 1 ELSE 0 END) AS missCount, " +
                 "ROUND(AVG(total_score), 1) AS avgTotal, " +
                 "ROUND(AVG(lstm_score), 1) AS avgLstm, " +
                 "ROUND(AVG(tcn_score), 1) AS avgTcn, " +
@@ -714,6 +714,18 @@ public class AdminController {
                 .contentType(org.springframework.http.MediaType.parseMediaType("application/vnd.android.package-archive"))
                 .contentLength(apkFile.length())
                 .body(resource);
+    }
+
+    @PostMapping("/intelligence/daily-investor/backfill")
+    public Map<String, Object> triggerDailyInvestorBackfill(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        return dailyInvestorScheduler.triggerFullBackfillAsync();
+    }
+
+    @GetMapping("/intelligence/daily-investor/status")
+    public Map<String, Object> getDailyInvestorBackfillStatus(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        return dailyInvestorScheduler.getBackfillStatus();
     }
 
     @GetMapping("/tmuxhub/info")
