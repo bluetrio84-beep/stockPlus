@@ -87,7 +87,7 @@ const DailyReportMagazine = () => {
     const handleGenerate = async () => {
         if (generating) return;
         setGenerating(true);
-        showNotice(`${selectedDate} 기준 네이버 증권 리서치 취합 및 10개 섹션 생성을 시작합니다 (약 40~90초 소요)...`, 'info');
+        showNotice(`${selectedDate} 기준 백그라운드 생성을 시작합니다 (약 40~90초 소요, 화면을 잠시 벗어나도 계속 진행)...`, 'info');
         try {
             const res = await fetch(`/api/admin/magazine/generate?date=${encodeURIComponent(selectedDate)}`, {
                 method: 'POST',
@@ -95,23 +95,57 @@ const DailyReportMagazine = () => {
             });
             const contentType = res.headers.get('content-type') || '';
             if (!res.ok || !contentType.includes('application/json')) {
-                // 긴 생성 요청 중 연결 끊김/타임아웃이어도 백엔드에서 저장 완료되었을 수 있으므로 재조회
                 await fetchMagazine(selectedDate);
-                showNotice(`응답이 지연/중단되었으나(HTTP ${res.status}), 최신 저장 상태를 다시 불러왔습니다.`, 'info');
+                showNotice(`요청 응답 오류(HTTP ${res.status}), 최신 저장 상태를 다시 불러왔습니다.`, 'info');
+                setGenerating(false);
                 return;
             }
             const data = await res.json();
+            // 즉시 완료 응답(구버전 호환)
             if (data.status === 'SUCCESS') {
                 showNotice(`생성 완료! 총 ${data.reportCount || 0}건의 리포트를 취합했습니다.`, 'success');
-                if (data.data?.magazine) {
-                    setMagazine(data.data.magazine);
-                    setAvailableDates(data.data.availableDates || availableDates);
-                } else {
-                    await fetchMagazine(selectedDate);
-                }
-            } else {
-                showNotice(data.message || '매거진 생성에 실패했습니다.', 'error');
+                await fetchMagazine(selectedDate);
+                setGenerating(false);
+                return;
             }
+            if (data.status === 'ERROR') {
+                showNotice(data.message || '매거진 생성에 실패했습니다.', 'error');
+                setGenerating(false);
+                return;
+            }
+
+            // 비동기 RUNNING 상태 → 4초 간격 폴링 (최대 4분)
+            const started = Date.now();
+            while (Date.now() - started < 240000) {
+                await new Promise((r) => setTimeout(r, 4000));
+                const elapsedSec = Math.round((Date.now() - started) / 1000);
+                try {
+                    const stRes = await fetch(`/api/admin/magazine/status?date=${encodeURIComponent(selectedDate)}`, {
+                        headers: getAuthHeaders(),
+                    });
+                    if (!stRes.ok) continue;
+                    const st = await stRes.json();
+                    if (st.status === 'RUNNING') {
+                        setNotice({
+                            text: `${st.message || '매거진 생성 진행 중...'} (${elapsedSec}초 경과)`,
+                            type: 'info',
+                        });
+                    } else if (st.status === 'SUCCESS') {
+                        showNotice(`생성 완료! 총 ${st.reportCount || 0}건의 리포트를 취합했습니다. (${elapsedSec}초)`, 'success');
+                        await fetchMagazine(selectedDate);
+                        setGenerating(false);
+                        return;
+                    } else if (st.status === 'ERROR') {
+                        showNotice(st.message || '매거진 생성에 실패했습니다.', 'error');
+                        setGenerating(false);
+                        return;
+                    }
+                } catch {
+                    // 일시적 모바일 네트워크 끊김 무시하고 재시도
+                }
+            }
+            await fetchMagazine(selectedDate);
+            showNotice('생성 시간이 길어지고 있습니다. 잠시 후 새로고침해 확인해 주세요.', 'info');
         } catch (err) {
             await fetchMagazine(selectedDate);
             showNotice(`응답 대기 중 연결이 끊어졌으나 백엔드 저장 상태를 다시 불러왔습니다. (${err.message})`, 'info');

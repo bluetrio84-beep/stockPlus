@@ -41,6 +41,26 @@
 - **스마트머니 3축 직접 합산(`35 / 45 / 20`)**: 기존 `algo_score` 중복 보너스(`+4/+8`)를 제거하고 `total_score = algo*0.35 + ensemble*0.45 + smart_money*0.20`로 변경. 최근 4일치(`12/21~24`) 시뮬레이션 기준 `카페24(sm=0)`·`GST(sm=11)` 등 무수급 종목이 TOP 3에서 탈락하고 `>=65점` 후보가 `1~5개`로 안정화됨.
 - **딥러닝 모델 재학습**: `LSTM·TCN·XGB·PatchTST` 4개 모델 모두 `2026-12-21` 최신 학습 상태이며 일요일(12/27) 20:30 자동 재학습 예정.
 
+### 8. 모바일 시황홈 `DAILY REPORT MAGAZINE` + `주요 증시 캘린더` 카드 추가 ([MarketHome_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Mobile.jsx))
+- `useMarketHome.js`가 이미 조회 중인 `latestMagazine`·`calendarEvents`를 모바일 시황홈에도 연동해 컴팩트 카드로 추가 (매거진 썸네일·요약·TOP PICKS 5칩, 증시 캘린더 4건·D-Day·핵심 배지).
+
+### 9. 매거진 비동기 생성(폴링)·`AI 성과 리포트` v54.0 추이·수집기 로그 정리·시황홈 강세 업종 TOP 5
+- **매거진 비동기 생성 + 폴링** ([DailyReportMagazineService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/DailyReportMagazineService.java), [DailyReportMagazineController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/DailyReportMagazineController.java), [DailyReportMagazine.jsx](file:///Projects/stockPlus/frontend/src/components/DailyReportMagazine.jsx)): `POST /api/admin/magazine/generate`를 즉시 `RUNNING` 반환하는 백그라운드 스레드로 전환하고 `GET /api/admin/magazine/status` 4초 폴링으로 모바일 절전/연결 끊김 시에도 `Broken pipe` 없이 진행 경과 표시 및 완료 자동 반영.
+- **`AI 성과 리포트` v54.0 검증 컬럼** ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx)): 최근 14일 일자별 추이 테이블에 **`65점↑` 후보 수** 및 **`HIT/MISS`** 컬럼 추가.
+- **수집기 로그 정리** ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py)): `finally` 블록 중복 `self.conn.close()` 제거해 `>>> [Post Cycle Error] Already closed` 완전 해소.
+- **시황홈 `오늘의 강세 업종 TOP 5` (PC·모바일)** ([useMarketHome.js](file:///Projects/stockPlus/frontend/src/components/useMarketHome.js), [MarketHome_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Desktop.jsx), [MarketHome_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/MarketHome_Mobile.jsx)): `/api/admin/intelligence/dashboard`의 `heatmap` 상위 5개 업종 + 대표주 2개 표시, 클릭 시 `SECTOR TREEMAP`(`/admin/chart`) 바로 이동.
+
+### 10. 부동산 공휴일 무관 수집·`MONTHLY` 최신화·지도 8주 추이 차트·기준일 배지 ([main.py](file:///Projects/stockPlus/collector/main.py), [real_estate_collector.py](file:///Projects/stockPlus/collector/real_estate_collector.py), [RealEstateDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateDashboard.jsx), [RealEstateMapGrid.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateMapGrid.jsx))
+- **공휴일 무관 수집**: REB(목 15:00+)·KB(금 10:00+) 스케줄을 `is_holiday` 분기 **위**로 이동해 성탄절(12/25)·신정(1/1) 등 주식 휴장일에도 정상 실행되도록 개선.
+- **`MONTHLY` 자동 수집/롤업**: KB 라이브 API(`월간주간구분코드=01`)로 `MONTHLY`를 함께 수집하고, REB는 `WEEKLY` 2026.10 이후 데이터를 `MONTHLY`로 자동 롤업(`sync_reb_monthly_from_weekly`)하여 `2026.09` 정체 해소.
+- **최신 기준일 배지 & 8주 추이 미니 차트**: 부동산 상단에 **`REB 최신` / `KB 최신` 배지** 추가, 지도 지역 클릭 팝업에 **`최근 8주/8개월` 바 차트 및 직전 대비(`▲/▼`) 변화량** 추가.
+- **PC 2단 고정 레이아웃**: PC(`lg:`)에서 좌측 8열(지도 `530px` / 타일 그리드) + 우측 4열 상시 고정 상세 패널(선택 지역·`최근 8주/8개월` 바 차트·미선택 시 상승 TOP 3 바로 보기)로 개편해 스크롤 없이 즉시 확인 가능 (모바일은 기존 하단 팝업 유지).
+
+### 11. `AI 모의투자` / `AI 성과 리포트` 휴장일·주말 일별 성적표 제외 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml), [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java))
+- `recordDailySnapshot()`에 주말·`market_holidays` 체크 추가하여 휴장일 중복 스냅샷(`daily_pnl=0`) 적재 원천 차단.
+- `findKisDailyPerformance` 및 `/ai-performance-report` 조회 SQL에 주말·공휴일 제외 조건 추가(이중 방어) 및 기존 `2026-12-25` 휴장일 행 삭제.
+- **부동산 `추이·토허제` 기본 지역 변경** ([RealEstateTrendTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateTrendTab.jsx)): `selectedRegion` 기본값을 `안양시 동안구` → **`서울`**로 변경.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍

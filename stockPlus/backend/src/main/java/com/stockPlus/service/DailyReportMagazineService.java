@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 네이버 증권 리서치 6개 카테고리(~70건) 통합 요약 데일리 매거진 조회·생성·블로그 임시저장 서비스
@@ -29,6 +30,7 @@ public class DailyReportMagazineService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final Map<String, Map<String, Object>> jobStatuses = new ConcurrentHashMap<>();
 
     @PostConstruct
     public void ensureTable() {
@@ -100,6 +102,66 @@ public class DailyReportMagazineService {
         res.put("reportDate", row.get("reportDate"));
         res.put("magazine", row);
         return res;
+    }
+
+    public Map<String, Object> startGenerateAsync(String dateStr) {
+        String targetDate = (dateStr != null && !dateStr.isBlank())
+                ? dateStr.trim()
+                : LocalDate.now(KST).toString();
+
+        Map<String, Object> existing = jobStatuses.get(targetDate);
+        if (existing != null && "RUNNING".equals(existing.get("status"))) {
+            return existing;
+        }
+
+        Map<String, Object> statusMap = new LinkedHashMap<>();
+        statusMap.put("status", "RUNNING");
+        statusMap.put("date", targetDate);
+        statusMap.put("message", "네이버 증권 리서치 취합 및 AI 요약·카드뉴스 생성 중...");
+        statusMap.put("startedAt", System.currentTimeMillis());
+        jobStatuses.put(targetDate, statusMap);
+
+        Thread worker = new Thread(() -> {
+            try {
+                Map<String, Object> result = generateMagazine(targetDate);
+                Map<String, Object> done = new LinkedHashMap<>();
+                done.put("date", targetDate);
+                done.put("status", result.getOrDefault("status", "ERROR"));
+                done.put("message", result.getOrDefault("message",
+                        "SUCCESS".equals(result.get("status"))
+                                ? "생성 완료! 총 " + result.getOrDefault("reportCount", 0) + "건 취합"
+                                : "매거진 생성 실패"));
+                done.put("reportCount", result.get("reportCount"));
+                done.put("finishedAt", System.currentTimeMillis());
+                jobStatuses.put(targetDate, done);
+            } catch (Exception e) {
+                log.error(">>> [DailyMagazine] async generate failed", e);
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("date", targetDate);
+                err.put("status", "ERROR");
+                err.put("message", "매거진 생성 실패: " + e.getMessage());
+                err.put("finishedAt", System.currentTimeMillis());
+                jobStatuses.put(targetDate, err);
+            }
+        }, "magazine-gen-" + targetDate);
+        worker.setDaemon(true);
+        worker.start();
+
+        return statusMap;
+    }
+
+    public Map<String, Object> getGenerateStatus(String dateStr) {
+        String targetDate = (dateStr != null && !dateStr.isBlank())
+                ? dateStr.trim()
+                : LocalDate.now(KST).toString();
+        Map<String, Object> st = jobStatuses.get(targetDate);
+        if (st == null) {
+            Map<String, Object> idle = new LinkedHashMap<>();
+            idle.put("status", "IDLE");
+            idle.put("date", targetDate);
+            return idle;
+        }
+        return st;
     }
 
     public Map<String, Object> generateMagazine(String dateStr) {

@@ -26,7 +26,12 @@ public class DailyReportMagazineController {
 
     @PostMapping("/generate")
     public Map<String, Object> generateMagazine(@RequestParam(required = false) String date) {
-        return magazineService.generateMagazine(date);
+        return magazineService.startGenerateAsync(date);
+    }
+
+    @GetMapping("/status")
+    public Map<String, Object> getGenerateStatus(@RequestParam(required = false) String date) {
+        return magazineService.getGenerateStatus(date);
     }
 
     @PostMapping("/blog-draft")

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
     MapPin, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, 
     Flame, Sparkles, Filter, ChevronRight, Layers, Eye, Info, CheckCircle2,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import classNames from 'classnames';
 import capitalMapData from '../data/capitalMapPaths.js';
+import { fetchRealEstateHistory } from '../api/stockApi';
 
 // ============================================================================
 // 수도권 행정구역 82개 전수 실측 위·경도(Lat, Lng) 및 표준 메타데이터 정의
@@ -142,6 +143,35 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
     const [hoveredRegionCode, setHoveredRegionCode] = useState(null);
     // 모바일 기본값: 스크롤 우선(false), 토글 시 지도 자유 이동(true)
     const [mapPanUnlocked, setMapPanUnlocked] = useState(false);
+    // 선택된 지역 최근 8회차(주/월) 추이 히스토리
+    const [districtHistory, setDistrictHistory] = useState([]);
+    const [historyLoading, setHistoryLoading] = useState(false);
+
+    useEffect(() => {
+        if (!selectedDistrict?.name) {
+            setDistrictHistory([]);
+            return;
+        }
+        let active = true;
+        setHistoryLoading(true);
+        const queryName = selectedDistrict.match?.[0] || selectedDistrict.name;
+        fetchRealEstateHistory(queryName, periodType === 'MONTHLY' ? 'MONTHLY' : 'WEEKLY')
+            .then((rows) => {
+                if (!active) return;
+                const filtered = (Array.isArray(rows) ? rows : [])
+                    .filter((r) => r && r.source_type === sourceType && r.base_date)
+                    .sort((a, b) => a.base_date.localeCompare(b.base_date))
+                    .slice(-8);
+                setDistrictHistory(filtered);
+            })
+            .catch(() => {
+                if (active) setDistrictHistory([]);
+            })
+            .finally(() => {
+                if (active) setHistoryLoading(false);
+            });
+        return () => { active = false; };
+    }, [selectedDistrict, sourceType, periodType]);
 
     // DB 데이터(data)를 각 지역 메타데이터에 매핑
     const mappedDistricts = useMemo(() => {
@@ -537,9 +567,10 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                 </div>
             </div>
 
-            {/* 3. 메인 콘텐츠 영역: [실제 지도 뷰] OR [네모박스 타일 그리드] */}
+            {/* 3. 메인 콘텐츠 영역: PC 좌측 8열(지도/타일) + 우측 4열(상세·8주 추이 고정 패널) / 모바일 하단 팝업 유지 */}
             <div className="flex-1 overflow-y-auto p-2 sm:p-5 relative">
-                <div className="max-w-7xl mx-auto space-y-2.5 sm:space-y-4">
+                <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
+                    <div className="lg:col-span-8 min-w-0 space-y-2.5 sm:space-y-4">
                     {/* ======================================================== */}
                     {/* [A] 초경량 수도권 시군구 SVG 벡터 히트맵 지도 뷰 */}
                     {/* ======================================================== */}
@@ -561,7 +592,7 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                             {/* SVG 벡터 지도 컨테이너 */}
                             <div
                                 className={classNames(
-                                    "relative w-full h-[400px] sm:h-[580px] lg:h-[640px] rounded-lg sm:rounded-xl overflow-hidden border border-slate-800 bg-[#090e1a] select-none",
+                                    "relative w-full h-[400px] sm:h-[500px] lg:h-[530px] rounded-lg sm:rounded-xl overflow-hidden border border-slate-800 bg-[#090e1a] select-none",
                                     mapPanUnlocked
                                         ? "touch-none cursor-grab active:cursor-grabbing"
                                         : "touch-pan-y sm:touch-none sm:cursor-grab sm:active:cursor-grabbing"
@@ -727,7 +758,7 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                                         </div>
 
                                         {/* 타일 카드 그리드 */}
-                                        <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2">
+                                        <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                                             {itemsInGroup.map(district => {
                                                 const theme = getHeatmapColor(district.rate);
                                                 const isSelected = selectedDistrict?.id === district.id;
@@ -787,9 +818,165 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                         </div>
                     )}
 
-                    {/* 선택된 지역 상세 팝업 모달 */}
+                    </div>
+
+                    {/* PC 전용 우측 4열 고정 상세 + 8주/8개월 추이 패널 */}
+                    <div className="hidden lg:flex lg:flex-col lg:col-span-4 lg:sticky lg:top-0 bg-slate-900 text-white rounded-2xl border border-rose-500/35 p-4 shadow-2xl space-y-4">
+                        {selectedDistrict ? (
+                            <>
+                                <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-800">
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-rose-500 text-white">
+                                                {selectedDistrict.parent}
+                                            </span>
+                                            {selectedDistrict.rank && (
+                                                <span className="text-[10px] font-mono font-black text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded border border-amber-500/30">
+                                                    수도권 #{selectedDistrict.rank}위
+                                                </span>
+                                            )}
+                                        </div>
+                                        <h4 className="text-lg font-black tracking-tight text-white mt-1.5 truncate">
+                                            {selectedDistrict.name}
+                                        </h4>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">
+                                            {sourceType} {periodType} · 기준일 {baseDate || '최신'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        onClick={() => setSelectedDistrict(null)}
+                                        className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors shrink-0"
+                                        title="선택 해제"
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2.5">
+                                    <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                                        <span className="text-[10px] font-bold text-slate-400 block">현재 변동률</span>
+                                        <span className={classNames(
+                                            "text-xl font-black font-mono mt-0.5 block",
+                                            selectedDistrict.rate > 0 ? "text-rose-400" : selectedDistrict.rate < 0 ? "text-blue-400" : "text-slate-300"
+                                        )}>
+                                            {selectedDistrict.rate !== null
+                                                ? (selectedDistrict.rate > 0 ? `+${selectedDistrict.rate}%` : `${selectedDistrict.rate}%`)
+                                                : '-'}
+                                        </span>
+                                    </div>
+                                    <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                                        <span className="text-[10px] font-bold text-slate-400 block">직전 회차 대비</span>
+                                        {districtHistory.length >= 2 ? (() => {
+                                            const curr = Number(districtHistory[districtHistory.length - 1].fluctuation_rate || 0);
+                                            const prev = Number(districtHistory[districtHistory.length - 2].fluctuation_rate || 0);
+                                            const diff = +(curr - prev).toFixed(2);
+                                            return (
+                                                <span className={classNames(
+                                                    "text-base font-black font-mono mt-1 block",
+                                                    diff > 0 ? "text-rose-400" : diff < 0 ? "text-blue-400" : "text-slate-400"
+                                                )}>
+                                                    {diff > 0 ? `▲ +${diff}%p` : diff < 0 ? `▼ ${diff}%p` : '0.00%p'}
+                                                </span>
+                                            );
+                                        })() : (
+                                            <span className="text-sm font-bold text-slate-500 mt-1 block">-</span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* 최근 8회차(주/월) 추이 바 차트 */}
+                                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5">
+                                    <div className="text-[11px] font-black text-slate-300 mb-3 flex items-center justify-between">
+                                        <span>최근 8{periodType === 'MONTHLY' ? '개월' : '주'} {sourceType} 추이</span>
+                                        <span className="text-[10px] text-slate-500 font-mono">%</span>
+                                    </div>
+                                    {historyLoading ? (
+                                        <div className="h-36 flex items-center justify-center text-xs text-slate-500">추이 불러오는 중...</div>
+                                    ) : districtHistory.length === 0 ? (
+                                        <div className="h-24 flex items-center justify-center text-xs text-slate-500">추이 데이터가 없습니다.</div>
+                                    ) : (
+                                        <div className="grid grid-cols-8 gap-1.5 items-end h-36">
+                                            {(() => {
+                                                const maxAbs = Math.max(0.15, ...districtHistory.map(r => Math.abs(Number(r.fluctuation_rate || 0))));
+                                                return districtHistory.map((r, idx) => {
+                                                    const v = Number(r.fluctuation_rate || 0);
+                                                    const hPct = Math.max(10, Math.round((Math.abs(v) / maxAbs) * 100));
+                                                    const lbl = r.base_date.length >= 10 ? r.base_date.slice(5) : r.base_date.slice(2);
+                                                    return (
+                                                        <div key={idx} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                                                            <span className={classNames(
+                                                                "text-[9px] font-mono font-bold leading-none",
+                                                                v > 0 ? "text-rose-400" : v < 0 ? "text-blue-400" : "text-slate-400"
+                                                            )}>
+                                                                {v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2)}
+                                                            </span>
+                                                            <div className="w-full h-24 flex items-end bg-slate-800/60 rounded overflow-hidden">
+                                                                <div
+                                                                    className={classNames(
+                                                                        "w-full rounded-t transition-all",
+                                                                        v > 0 ? "bg-rose-500" : v < 0 ? "bg-blue-500" : "bg-slate-500"
+                                                                    )}
+                                                                    style={{ height: `${hPct}%` }}
+                                                                />
+                                                            </div>
+                                                            <span className="text-[8.5px] text-slate-500 font-mono leading-none">{lbl}</span>
+                                                        </div>
+                                                    );
+                                                });
+                                            })()}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="text-[10.5px] text-slate-500 font-mono">
+                                    좌표: {selectedDistrict.lat}, {selectedDistrict.lng}
+                                </div>
+                            </>
+                        ) : (
+                            <div className="py-6 space-y-4">
+                                <div className="text-center space-y-1.5">
+                                    <div className="w-10 h-10 mx-auto rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+                                        <MapPin size={18} />
+                                    </div>
+                                    <div className="text-sm font-black text-white">지역을 선택하세요</div>
+                                    <p className="text-xs text-slate-400 leading-relaxed">
+                                        좌측 지도 또는 타일에서 구/시를 클릭하면<br />
+                                        최근 8{periodType === 'MONTHLY' ? '개월' : '주'} 추이 차트가 여기 표시됩니다.
+                                    </p>
+                                </div>
+
+                                {/* 상승 TOP 3 빠른 선택 */}
+                                {mappedDistricts.some(d => d.rate !== null) && (
+                                    <div className="pt-3 border-t border-slate-800 space-y-2">
+                                        <div className="text-[10.5px] font-black text-slate-400">🔥 상승 TOP 3 바로 보기</div>
+                                        {[...mappedDistricts]
+                                            .filter(d => d.rate !== null)
+                                            .sort((a, b) => b.rate - a.rate)
+                                            .slice(0, 3)
+                                            .map((d, idx) => (
+                                                <button
+                                                    key={d.id}
+                                                    onClick={() => setSelectedDistrict(d)}
+                                                    className="w-full p-2.5 rounded-xl bg-slate-950/70 hover:bg-slate-800/80 border border-slate-800 hover:border-rose-500/40 flex items-center justify-between text-left transition-all"
+                                                >
+                                                    <span className="text-xs font-bold text-white">
+                                                        <span className="text-slate-500 mr-1.5">#{idx + 1}</span>
+                                                        {d.name}
+                                                    </span>
+                                                    <span className="text-xs font-black font-mono text-rose-400">
+                                                        {d.rate > 0 ? `+${d.rate}%` : `${d.rate}%`}
+                                                    </span>
+                                                </button>
+                                            ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* 모바일 전용 선택된 지역 하단 팝업 모달 (기존 그대로 유지) */}
                     {selectedDistrict && (
-                        <div className="fixed inset-x-4 bottom-4 md:static md:mt-4 bg-slate-900 text-white rounded-2xl border border-rose-500/40 p-4 shadow-2xl z-50 animate-in fade-in slide-in-from-bottom-2">
+                        <div className="lg:hidden fixed inset-x-4 bottom-4 bg-slate-900 text-white rounded-2xl border border-rose-500/40 p-4 shadow-2xl z-50 animate-in fade-in slide-in-from-bottom-2">
                             <div className="flex items-start justify-between gap-3">
                                 <div className="flex items-center gap-3">
                                     <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30">
@@ -834,6 +1021,62 @@ const RealEstateMapGrid = ({ data = [], sourceType = 'KB', periodType = 'WEEKLY'
                                         ✕
                                     </button>
                                 </div>
+                            </div>
+
+                            {/* 최근 8회차(주/월) 추이 미니 바 차트 */}
+                            <div className="mt-3 pt-3 border-t border-slate-800">
+                                <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-400 mb-2">
+                                    <span>최근 8{periodType === 'MONTHLY' ? '개월' : '주'} {sourceType} 추이</span>
+                                    {districtHistory.length >= 2 && (() => {
+                                        const curr = Number(districtHistory[districtHistory.length - 1].fluctuation_rate || 0);
+                                        const prev = Number(districtHistory[districtHistory.length - 2].fluctuation_rate || 0);
+                                        const diff = +(curr - prev).toFixed(2);
+                                        return (
+                                            <span className={classNames(
+                                                "font-mono font-black",
+                                                diff > 0 ? "text-rose-400" : diff < 0 ? "text-blue-400" : "text-slate-400"
+                                            )}>
+                                                직전 대비 {diff > 0 ? `▲ +${diff}%p` : diff < 0 ? `▼ ${diff}%p` : '0.00%p'}
+                                            </span>
+                                        );
+                                    })()}
+                                </div>
+                                {historyLoading ? (
+                                    <div className="h-14 flex items-center justify-center text-[11px] text-slate-500">추이 불러오는 중...</div>
+                                ) : districtHistory.length === 0 ? (
+                                    <div className="h-10 flex items-center justify-center text-[11px] text-slate-500">추이 데이터가 없습니다.</div>
+                                ) : (
+                                    <div className="grid grid-cols-8 gap-1.5 items-end h-16">
+                                        {(() => {
+                                            const maxAbs = Math.max(0.15, ...districtHistory.map(r => Math.abs(Number(r.fluctuation_rate || 0))));
+                                            return districtHistory.map((r, idx) => {
+                                                const v = Number(r.fluctuation_rate || 0);
+                                                const hPct = Math.max(12, Math.round((Math.abs(v) / maxAbs) * 100));
+                                                const lbl = r.base_date.length >= 10 ? r.base_date.slice(5) : r.base_date.slice(2);
+                                                return (
+                                                    <div key={idx} className="flex flex-col items-center gap-1 h-full justify-end">
+                                                        <span className={classNames(
+                                                            "text-[8.5px] font-mono font-bold leading-none",
+                                                            v > 0 ? "text-rose-400" : v < 0 ? "text-blue-400" : "text-slate-400"
+                                                        )}>
+                                                            {v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2)}
+                                                        </span>
+                                                        <div className="w-full h-9 flex items-end bg-slate-800/60 rounded overflow-hidden">
+                                                            <div
+                                                                className={classNames(
+                                                                    "w-full rounded-t transition-all",
+                                                                    v > 0 ? "bg-rose-500" : v < 0 ? "bg-blue-500" : "bg-slate-500"
+                                                                )}
+                                                                style={{ height: `${hPct}%` }}
+                                                            />
+                                                        </div>
+                                                        <span className="text-[8.5px] text-slate-500 font-mono leading-none">{lbl}</span>
+                                                    </div>
+                                                );
+                                            });
+                                        })()}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

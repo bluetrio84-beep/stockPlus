@@ -54,6 +54,7 @@ export const useMarketHome = () => {
     const [realEstateSummary, setRealEstateSummary] = useState(null);
     const [realEstateTop, setRealEstateTop] = useState([]);
     const [topLeaders, setTopLeaders] = useState([]);
+    const [topSectors, setTopSectors] = useState([]);
     const [latestMagazine, setLatestMagazine] = useState(null);
     const [calendarEvents, setCalendarEvents] = useState([]);
     const [lastUpdated, setLastUpdated] = useState(null);
@@ -101,7 +102,7 @@ export const useMarketHome = () => {
 
     const loadContextPanels = useCallback(async () => {
         try {
-            const [insightRes, newsRes, reNewsRes, reSummaryRes, reRankRes, capRes, calRes, magRes] = await Promise.allSettled([
+            const [insightRes, newsRes, reNewsRes, reSummaryRes, reRankRes, capRes, calRes, magRes, secRes] = await Promise.allSettled([
                 fetchMarketInsightDetail(),
                 fetchNaverMainNews(8),
                 fetchNaverRealEstateNews(8),
@@ -113,6 +114,15 @@ export const useMarketHome = () => {
                     const token = localStorage.getItem('token');
                     if (!token) return null;
                     const res = await fetch('/api/admin/magazine', {
+                        headers: { Authorization: `Bearer ${token}` }
+                    });
+                    if (!res.ok) return null;
+                    return await res.json();
+                })(),
+                (async () => {
+                    const token = localStorage.getItem('token');
+                    if (!token) return null;
+                    const res = await fetch('/api/admin/intelligence/dashboard', {
                         headers: { Authorization: `Bearer ${token}` }
                     });
                     if (!res.ok) return null;
@@ -137,6 +147,13 @@ export const useMarketHome = () => {
             }
             if (magRes.status === 'fulfilled' && magRes.value?.found && magRes.value?.magazine) {
                 setLatestMagazine(magRes.value.magazine);
+            }
+            if (secRes.status === 'fulfilled' && Array.isArray(secRes.value?.heatmap)) {
+                const sorted = [...secRes.value.heatmap]
+                    .filter((item) => item && item.industry_name)
+                    .sort((a, b) => parseFloat(b.change_rate || 0) - parseFloat(a.change_rate || 0))
+                    .slice(0, 5);
+                setTopSectors(sorted);
             }
         } catch (e) {
             console.error('MarketHome context panels error:', e);
@@ -191,6 +208,7 @@ export const useMarketHome = () => {
         realEstateSummary,
         realEstateTop,
         topLeaders,
+        topSectors,
         latestMagazine,
         calendarEvents,
         lastUpdated,

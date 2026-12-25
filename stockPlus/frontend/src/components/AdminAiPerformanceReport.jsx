@@ -201,30 +201,44 @@ const AdminAiPerformanceReport = () => {
                             <table className="w-full text-xs">
                                 <thead className="bg-[var(--theme-bg)]/50 text-slate-400 border-b border-[var(--theme-border)]">
                                     <tr>
-                                        <th className="text-left px-4 py-2.5 font-semibold">일자</th>
-                                        <th className="text-right px-2.5 py-2.5 font-semibold">종목수</th>
-                                        <th className="text-right px-2.5 py-2.5 font-semibold">종합</th>
-                                        <th className="text-right px-2.5 py-2.5 font-semibold">PatchTST</th>
-                                        <th className="text-right px-2.5 py-2.5 font-semibold">LSTM</th>
-                                        <th className="text-right px-2.5 py-2.5 font-semibold">TCN</th>
-                                        <th className="text-right px-4 py-2.5 font-semibold">스마트머니</th>
+                                        <th className="text-left px-3 py-2.5 font-semibold">일자</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold">전체</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold text-amber-400">65점↑</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold">종합</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold">PatchTST</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold">LSTM</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold">TCN</th>
+                                        <th className="text-right px-2 py-2.5 font-semibold">스마트머니</th>
+                                        <th className="text-right px-3 py-2.5 font-semibold">HIT/MISS</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--theme-border)] tabular-nums">
                                     {trend.length === 0 ? (
-                                        <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">데이터가 없습니다.</td></tr>
+                                        <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-500">데이터가 없습니다.</td></tr>
                                     ) : (
-                                        trend.map((t) => (
-                                            <tr key={t.dt} className="hover:bg-[var(--theme-bg)]/30">
-                                                <td className="px-4 py-2 font-mono font-bold">{t.dt}</td>
-                                                <td className="px-2.5 py-2 text-right text-slate-400">{t.cnt}</td>
-                                                <td className="px-2.5 py-2 text-right font-black text-[var(--theme-point)]">{t.avgTotal}</td>
-                                                <td className="px-2.5 py-2 text-right">{t.avgPatchtst}</td>
-                                                <td className="px-2.5 py-2 text-right">{t.avgLstm}</td>
-                                                <td className="px-2.5 py-2 text-right">{t.avgTcn}</td>
-                                                <td className="px-4 py-2 text-right">{t.avgSmartMoney}</td>
-                                            </tr>
-                                        ))
+                                        trend.map((t) => {
+                                            const h = Number(t.hitCount || 0);
+                                            const m = Number(t.missCount || 0);
+                                            return (
+                                                <tr key={t.dt} className="hover:bg-[var(--theme-bg)]/30">
+                                                    <td className="px-3 py-2 font-mono font-bold">{t.dt}</td>
+                                                    <td className="px-2 py-2 text-right text-slate-400">{t.cnt}</td>
+                                                    <td className="px-2 py-2 text-right font-black text-amber-400">{t.ge65Count ?? 0}</td>
+                                                    <td className="px-2 py-2 text-right font-black text-[var(--theme-point)]">{t.avgTotal}</td>
+                                                    <td className="px-2 py-2 text-right">{t.avgPatchtst}</td>
+                                                    <td className="px-2 py-2 text-right">{t.avgLstm}</td>
+                                                    <td className="px-2 py-2 text-right">{t.avgTcn}</td>
+                                                    <td className="px-2 py-2 text-right">{t.avgSmartMoney}</td>
+                                                    <td className="px-3 py-2 text-right">
+                                                        {(h + m) > 0 ? (
+                                                            <span><span className="text-rose-400 font-bold">{h}</span>/<span className="text-blue-400 font-bold">{m}</span></span>
+                                                        ) : (
+                                                            <span className="text-slate-500">대기</span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
                                     )}
                                 </tbody>
                             </table>

@@ -468,7 +468,26 @@ def main():
                 if now_min == 0: print(f">>> [Weekend] 주말 휴식 중... (Policy: {policy['weekend']})")
                 time.sleep(60); continue
 
-            # 2. 공휴일 체크 (설정이 'N'이면 정지)
+            # [v54.1] 부동산 시장 데이터 정기 수집 (주식시장 공휴일과 무관하게 실행 — 목/금 공표 + 지연 시 자동 따라잡기)
+            # (1) 한국부동산원(REB) 주간/월간 동향: 매주 목요일 15:00+
+            if now_weekday == 3 and now_hour >= 15 and last_reb_date != now_str:
+                try:
+                    mega.log_to_db("INFO", "[부동산] 한국부동산원(REB) 주간·월간 동향 정기 수집 (목요일 15시+, 공휴일 무관)")
+                    run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="한국부동산원(REB)수집", mega=mega)
+                    last_reb_date = now_str
+                except Exception as e:
+                    mega.log_to_db("ERROR", f"[한국부동산원 수집 오류] {e}")
+
+            # (2) KB부동산 주간/월간 동향: 매주 금요일 10:00+
+            if now_weekday == 4 and now_hour >= 10 and last_kb_date != now_str:
+                try:
+                    mega.log_to_db("INFO", "[부동산] KB부동산 주간·월간 동향 정기 수집 (금요일 10시+, 공휴일 무관)")
+                    run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="KB부동산수집", mega=mega)
+                    last_kb_date = now_str
+                except Exception as e:
+                    mega.log_to_db("ERROR", f"[KB부동산 수집 오류] {e}")
+
+            # 2. 공휴일 체크 (설정이 'N'이면 주식 수집 정지)
             is_holiday = False
             conn = mega.get_db_connection()
             try:
@@ -524,25 +543,6 @@ def main():
             if now_hour == 20 and now_min == 30 and last_sync_date != now_str:
                 mega.sync_market_cap()
                 last_sync_date = now_str
-
-            # [v16.72] 부동산 시장 데이터 정기 수집 스케줄러 (실거래가 하드코딩 폐기 -> 목/금 라이브 공표 동기화)
-            # (1) 한국부동산원(REB) 주간 아파트 시세 동향: 매주 목요일 15:00 공표 직후 자동 동기화 (15시 이후 1회 보장)
-            if now_weekday == 3 and now_hour >= 15 and last_reb_date != now_str:
-                try:
-                    mega.log_to_db("INFO", "[부동산] 한국부동산원(REB) 주간 아파트 시세 동향 정기 수집 (목요일 15시+)")
-                    run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="한국부동산원(REB)수집", mega=mega)
-                    last_reb_date = now_str
-                except Exception as e:
-                    mega.log_to_db("ERROR", f"[한국부동산원 수집 오류] {e}")
-
-            # (3) KB부동산 주간 아파트 시장 동향: 매주 금요일 10:00 공표 직후 자동 동기화 (10시 이후 1회 보장)
-            if now_weekday == 4 and now_hour >= 10 and last_kb_date != now_str:
-                try:
-                    mega.log_to_db("INFO", "[부동산] KB부동산 주간 아파트 시장 동향 정기 수집 (금요일 10시+)")
-                    run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="KB부동산수집", mega=mega)
-                    last_kb_date = now_str
-                except Exception as e:
-                    mega.log_to_db("ERROR", f"[KB부동산 수집 오류] {e}")
 
             # 8. 실시간 수집 (정책에 따라 가동: 08:00 ~ 20:10 KRX 애프터마켓 및 야간장 최종 마감 대응)
             is_realtime_market_hours = (8 <= now_hour < 20) or (now_hour == 20 and now_min <= 10)

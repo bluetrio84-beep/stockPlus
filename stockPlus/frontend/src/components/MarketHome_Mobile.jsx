@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import classNames from 'classnames';
 import {
-    ArrowUpRight, ArrowDownRight, Bot, Building2, CandlestickChart,
-    ChevronRight, Globe2, LineChart, Newspaper, RefreshCw, Sparkles, TrendingUp
+    ArrowUpRight, ArrowDownRight, Bot, Building2, Calendar, CandlestickChart,
+    ChevronRight, FileText, Globe2, LineChart, Newspaper, RefreshCw, Sparkles, TrendingUp
 } from 'lucide-react';
 import { ALL_HOME_SYMBOLS, MARKET_HOME_SYMBOLS } from './useMarketHome';
 import MarketHomeChart from './MarketHomeChart';
@@ -26,6 +26,7 @@ const MarketHomeMobile = ({ logic }) => {
         navigate, prices, selectedSymbol, setSelectedSymbol,
         chartData, chartType, setChartType, isChartLoading,
         insight, news, realEstateNews, newsTab, setNewsTab, realEstateSummary, realEstateTop,
+        topSectors, latestMagazine, calendarEvents,
         isRefreshing, handleManualRefresh
     } = logic;
 
@@ -220,6 +221,170 @@ const MarketHomeMobile = ({ logic }) => {
                     <ChevronRight size={14} className="text-slate-500" />
                 </button>
             </div>
+
+            {/* Daily Report Magazine Summary Card */}
+            <div
+                onClick={() => navigate('/admin/magazine')}
+                className="bg-[var(--theme-header)] border border-[var(--theme-border)] active:scale-[0.99] rounded-2xl p-4 space-y-2.5 cursor-pointer transition-all"
+            >
+                <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-black text-[var(--theme-text)] flex items-center gap-1.5 min-w-0">
+                        <FileText size={14} className="text-amber-400 shrink-0" />
+                        <span className="truncate">DAILY REPORT MAGAZINE</span>
+                    </div>
+                    <span className="text-[10.5px] font-bold text-amber-400 shrink-0 flex items-center gap-0.5">
+                        보기 <ChevronRight size={13} />
+                    </span>
+                </div>
+                {latestMagazine ? (
+                    <>
+                        <div className="flex items-start gap-3">
+                            <div className="flex-1 min-w-0 space-y-1.5">
+                                {latestMagazine.reportDate && (
+                                    <span className="inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-black bg-amber-500/15 text-amber-400 border border-amber-500/30 tabular-nums">
+                                        {latestMagazine.reportDate} · {latestMagazine.reportCount || 0}건
+                                    </span>
+                                )}
+                                <div className="text-xs font-black text-[var(--theme-text)] leading-snug line-clamp-2">
+                                    {latestMagazine.summary?.title || latestMagazine.title}
+                                </div>
+                                {latestMagazine.summary?.oneLineSummary && (
+                                    <div className="text-[11px] text-[var(--theme-text)]/80 line-clamp-2 leading-relaxed">
+                                        “{latestMagazine.summary.oneLineSummary}”
+                                    </div>
+                                )}
+                            </div>
+                            {latestMagazine.summary?.cardImages?.[0] && (
+                                <img
+                                    src={latestMagazine.summary.cardImages[0]}
+                                    alt="데일리 인포그래픽"
+                                    loading="lazy"
+                                    className="w-16 h-20 rounded-lg object-cover shrink-0 border border-[var(--theme-border)] bg-slate-950"
+                                />
+                            )}
+                        </div>
+                        {(latestMagazine.summary?.topPicks?.rows || []).length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-1.5 border-t border-[var(--theme-border)]/50">
+                                {latestMagazine.summary.topPicks.rows.slice(0, 5).map((r, idx) => (
+                                    <span
+                                        key={idx}
+                                        className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/25 truncate max-w-[120px]"
+                                    >
+                                        {r.stock}
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+                    </>
+                ) : (
+                    <div className="py-4 text-center text-[11px] text-slate-400 bg-[var(--theme-bg)]/40 rounded-xl border border-dashed border-[var(--theme-border)]">
+                        최신 매거진이 없거나 관리자 로그인이 필요합니다.
+                    </div>
+                )}
+            </div>
+
+            {/* Upcoming Market Calendar Card */}
+            <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-black text-[var(--theme-text)] flex items-center gap-1.5 min-w-0">
+                        <Calendar size={14} className="text-emerald-400 shrink-0" />
+                        <span className="truncate">주요 증시 캘린더</span>
+                    </div>
+                    <button
+                        onClick={() => navigate('/market-cap')}
+                        className="text-[10.5px] font-bold text-emerald-400 shrink-0 flex items-center gap-0.5"
+                    >
+                        전체 <ChevronRight size={13} />
+                    </button>
+                </div>
+                <div className="space-y-1.5">
+                    {calendarEvents.length > 0 ? calendarEvents.slice(0, 4).map((ev, idx) => (
+                        <div
+                            key={idx}
+                            className="p-2.5 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/50 flex items-start justify-between gap-2"
+                        >
+                            <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className={classNames(
+                                        'px-1.5 py-0.5 rounded text-[9px] font-black border',
+                                        ev.impact === 'HIGH'
+                                            ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                                            : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+                                    )}>
+                                        {ev.category}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-amber-400 tabular-nums">{ev.date}</span>
+                                    {ev.dDay && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[9px] font-black tabular-nums">
+                                            {ev.dDay}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="text-[11.5px] font-bold text-[var(--theme-text)] line-clamp-1">{ev.title}</div>
+                            </div>
+                            {ev.impact === 'HIGH' && (
+                                <span className="text-[9px] font-black text-rose-400 shrink-0 mt-0.5">핵심</span>
+                            )}
+                        </div>
+                    )) : (
+                        <div className="py-4 text-center text-[11px] text-slate-400">증시 일정을 불러오는 중...</div>
+                    )}
+                </div>
+            </div>
+
+            {/* Today's Leading Sectors TOP 5 */}
+            {topSectors.length > 0 && (
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-black text-[var(--theme-text)] flex items-center gap-1.5 min-w-0">
+                            <TrendingUp size={14} className="text-rose-400 shrink-0" />
+                            <span className="truncate">오늘의 강세 업종 TOP 5</span>
+                        </div>
+                        <button
+                            onClick={() => navigate('/admin/chart')}
+                            className="text-[10.5px] font-bold text-rose-400 shrink-0 flex items-center gap-0.5"
+                        >
+                            맵 <ChevronRight size={13} />
+                        </button>
+                    </div>
+                    <div className="space-y-1.5">
+                        {topSectors.map((sec, idx) => {
+                            const rate = parseFloat(sec.change_rate || 0);
+                            const leadList = String(sec.lead_stocks || '')
+                                .split(/,\s*(?![^(]*\))/)
+                                .map((s) => s.trim())
+                                .filter(Boolean)
+                                .slice(0, 2)
+                                .map((s) => s.replace(/\([^)]*\)$/, '').trim());
+                            return (
+                                <button
+                                    key={sec.industry_name || idx}
+                                    onClick={() => navigate('/admin/chart')}
+                                    className="w-full p-2.5 rounded-xl bg-[var(--theme-bg)]/50 border border-[var(--theme-border)]/50 flex items-center justify-between gap-2 text-left"
+                                >
+                                    <div className="min-w-0">
+                                        <div className="text-xs font-black text-[var(--theme-text)] truncate">
+                                            <span className="text-[10px] text-slate-400 mr-1.5">#{idx + 1}</span>
+                                            {sec.industry_name}
+                                        </div>
+                                        {leadList.length > 0 && (
+                                            <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                                                {leadList.join(' · ')}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <span className={classNames(
+                                        'text-xs font-black tabular-nums shrink-0',
+                                        rate > 0 ? 'text-rose-400' : rate < 0 ? 'text-blue-400' : 'text-slate-400'
+                                    )}>
+                                        {rate > 0 ? `+${rate.toFixed(2)}%` : `${rate.toFixed(2)}%`}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
 
             {/* Real Estate Top 3 */}
             {realEstateTop.length > 0 && (

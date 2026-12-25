@@ -31,29 +31,33 @@ def get_db():
 # =============================================================================
 # 1. KB부동산 데이터허브 공식 라이브 API 수집기
 # =============================================================================
-def fetch_and_sync_kb_live(recent_weeks=20):
+def fetch_and_sync_kb_live(recent_weeks=20, period_type='WEEKLY'):
     url = 'https://data-api.kbland.kr/bfmstat/weekMnthlyHuseTrnd/priceIndex'
     headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+    is_monthly = (period_type.upper() == 'MONTHLY')
+    p_code = '01' if is_monthly else '02'
+    p_type = 'MONTHLY' if is_monthly else 'WEEKLY'
+    p_label = '월간' if is_monthly else '주간'
 
-    print(">>> [Collector] KB부동산 데이터허브 공식 라이브 API 호출 시작...")
+    print(f">>> [Collector] KB부동산 데이터허브 공식 라이브 API 호출 시작 ({p_type})...")
 
     try:
         r_main = requests.get(url, params={
-            '기간': '2', '매매전세코드': '01', '매물종별구분': '01', '월간주간구분코드': '02', '메뉴코드': '2'
+            '기간': '2', '매매전세코드': '01', '매물종별구분': '01', '월간주간구분코드': p_code, '메뉴코드': '2'
         }, headers=headers, timeout=15).json()
     except Exception as e:
-        print(f">>> [Collector ERR] KB 총괄 API 호출 실패: {e}")
+        print(f">>> [Collector ERR] KB 총괄 API 호출 실패({p_type}): {e}")
         return
 
     main_data = r_main.get('dataBody', {}).get('data', {})
     dates = main_data.get('날짜리스트', [])
     if not dates:
-        print(">>> [Collector ERR] KB 날짜리스트가 비어있습니다.")
+        print(f">>> [Collector ERR] KB 날짜리스트가 비어있습니다({p_type}).")
         return
 
     target_dates = dates[-recent_weeks:]
     target_indices = [dates.index(d) for d in target_dates]
-    print(f">>> [Collector] KB 수집 대상 주차: {len(target_dates)}개 주차 ({target_dates[0]} ~ {target_dates[-1]})")
+    print(f">>> [Collector] KB {p_label} 수집 대상: {len(target_dates)}개 ({target_dates[0]} ~ {target_dates[-1]})")
 
     def calc_rate(d_list, idx):
         if not d_list or idx <= 0 or idx >= len(d_list):
@@ -88,7 +92,7 @@ def fetch_and_sync_kb_live(recent_weeks=20):
     for reg_code, reg_label, reg_type in region_targets:
         try:
             r = requests.get(url, params={
-                '기간': '2', '매매전세코드': '01', '매물종별구분': '01', '월간주간구분코드': '02',
+                '기간': '2', '매매전세코드': '01', '매물종별구분': '01', '월간주간구분코드': p_code,
                 '지역코드': reg_code, '메뉴코드': '2'
             }, headers=headers, timeout=15).json()
 
@@ -118,7 +122,7 @@ def fetch_and_sync_kb_live(recent_weeks=20):
         # [신규] 동일 지역 KB 전세(매매전세코드='02') 주간 변동률 수집
         try:
             rj = requests.get(url, params={
-                '기간': '2', '매매전세코드': '02', '매물종별구분': '01', '월간주간구분코드': '02',
+                '기간': '2', '매매전세코드': '02', '매물종별구분': '01', '월간주간구분코드': p_code,
                 '지역코드': reg_code, '메뉴코드': '2'
             }, headers=headers, timeout=15).json()
 
@@ -145,7 +149,7 @@ def fetch_and_sync_kb_live(recent_weeks=20):
     conn = get_db()
     with conn.cursor() as cur:
         for d in target_dates:
-            formatted_date = f"{d[:4]}.{d[4:6]}.{d[6:]}"
+            formatted_date = f"{d[:4]}.{d[4:6]}" if is_monthly else f"{d[:4]}.{d[4:6]}.{d[6:]}"
             sum_vals = summary_by_date.get(d, {})
             nat = sum_vals.get('전국', 0.0)
             cap = sum_vals.get('수도권', 0.0)
@@ -154,12 +158,12 @@ def fetch_and_sync_kb_live(recent_weeks=20):
             inc = sum_vals.get('인천', 0.0)
             loc = sum_vals.get('지방5대광역시', 0.0)
 
-            desc = f"[KB {formatted_date}] KB부동산 공식 공표 주간 아파트 시세 동향 (수도권 {cap:+0.2f}%, 서울 {seo:+0.2f}%)"
+            desc = f"[KB {formatted_date}] KB부동산 공식 공표 {p_label} 아파트 시세 동향 (수도권 {cap:+0.2f}%, 서울 {seo:+0.2f}%)"
 
             cur.execute("""
                 INSERT INTO real_estate_market_summary
                 (base_date, source_type, period_type, nation_rate, capital_rate, seoul_rate, gyeonggi_rate, incheon_rate, local_rate, summary_text)
-                VALUES (%s, 'KB', 'WEEKLY', %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, 'KB', %s, %s, %s, %s, %s, %s, %s, %s)
                 ON DUPLICATE KEY UPDATE
                 nation_rate = VALUES(nation_rate),
                 capital_rate = VALUES(capital_rate),
@@ -168,12 +172,12 @@ def fetch_and_sync_kb_live(recent_weeks=20):
                 incheon_rate = VALUES(incheon_rate),
                 local_rate = VALUES(local_rate),
                 summary_text = VALUES(summary_text)
-            """, (formatted_date, nat, cap, seo, gg, inc, loc, desc))
+            """, (formatted_date, p_type, nat, cap, seo, gg, inc, loc, desc))
 
             cur.execute("""
                 DELETE FROM real_estate_weekly_trend
-                WHERE source_type = 'KB' AND period_type = 'WEEKLY' AND base_date = %s
-            """, (formatted_date,))
+                WHERE source_type = 'KB' AND period_type = %s AND base_date = %s
+            """, (p_type, formatted_date))
 
             dist_list = districts_by_date.get(d, [])
             sorted_dists = sorted(dist_list, key=lambda x: x['rate'], reverse=True)
@@ -183,14 +187,70 @@ def fetch_and_sync_kb_live(recent_weeks=20):
                 cur.execute("""
                     INSERT INTO real_estate_weekly_trend
                     (source_type, period_type, base_date, region_name, region_type, fluctuation_rate, jeonse_rate, rank_no)
-                    VALUES ('KB', 'WEEKLY', %s, %s, %s, %s, %s, %s)
-                """, (formatted_date, dist['region_name'], dist['region_type'], dist['rate'], j_rate, idx))
+                    VALUES ('KB', %s, %s, %s, %s, %s, %s, %s)
+                """, (p_type, formatted_date, dist['region_name'], dist['region_type'], dist['rate'], j_rate, idx))
 
         conn.commit()
     conn.close()
 
-    latest_formatted = f"{target_dates[-1][:4]}.{target_dates[-1][4:6]}.{target_dates[-1][6:]}"
-    print(f">>> [Collector SUCCESS] KB부동산 공식 라이브 통계 {len(target_dates)}개 주차 DB 적재 완료! (최신: {latest_formatted})")
+    last_d = target_dates[-1]
+    latest_formatted = f"{last_d[:4]}.{last_d[4:6]}" if is_monthly else f"{last_d[:4]}.{last_d[4:6]}.{last_d[6:]}"
+    print(f">>> [Collector SUCCESS] KB부동산 {p_label} 공식 라이브 통계 {len(target_dates)}개 DB 적재 완료! (최신: {latest_formatted})")
+
+
+def sync_reb_monthly_from_weekly():
+    """REB 주간 시계열(2026.10 이후)을 월간(YYYY.MM)으로 자동 롤업 적재"""
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT LEFT(base_date, 7) AS ym,
+                   ROUND(SUM(nation_rate), 2), ROUND(SUM(capital_rate), 2),
+                   ROUND(SUM(seoul_rate), 2), ROUND(SUM(gyeonggi_rate), 2),
+                   ROUND(SUM(incheon_rate), 2), ROUND(SUM(local_rate), 2)
+            FROM real_estate_market_summary
+            WHERE source_type = 'REB' AND period_type = 'WEEKLY' AND LEFT(base_date, 7) >= '2026.10'
+            GROUP BY LEFT(base_date, 7)
+            ORDER BY ym
+        """)
+        sum_rows = cur.fetchall()
+        for ym, nat, cap, seo, gg, inc, loc in sum_rows:
+            desc = f"[REB {ym}] 한국부동산원 주간 공표 기반 월간 누적 아파트 동향 (수도권 {float(cap or 0):+0.2f}%, 서울 {float(seo or 0):+0.2f}%)"
+            cur.execute("""
+                INSERT INTO real_estate_market_summary
+                (base_date, source_type, period_type, nation_rate, capital_rate, seoul_rate, gyeonggi_rate, incheon_rate, local_rate, summary_text)
+                VALUES (%s, 'REB', 'MONTHLY', %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                nation_rate = VALUES(nation_rate), capital_rate = VALUES(capital_rate),
+                seoul_rate = VALUES(seoul_rate), gyeonggi_rate = VALUES(gyeonggi_rate),
+                incheon_rate = VALUES(incheon_rate), local_rate = VALUES(local_rate),
+                summary_text = VALUES(summary_text)
+            """, (ym, nat or 0, cap or 0, seo or 0, gg or 0, inc or 0, loc or 0, desc))
+
+        cur.execute("""
+            SELECT LEFT(base_date, 7) AS ym, region_name, region_type,
+                   ROUND(SUM(fluctuation_rate), 2) AS m_rate,
+                   ROUND(SUM(COALESCE(jeonse_rate, 0)), 2) AS m_jrate
+            FROM real_estate_weekly_trend
+            WHERE source_type = 'REB' AND period_type = 'WEEKLY' AND LEFT(base_date, 7) >= '2026.10'
+            GROUP BY LEFT(base_date, 7), region_name, region_type
+        """)
+        dist_rows = cur.fetchall()
+        by_ym = {}
+        for ym, rname, rtype, mrate, mjrate in dist_rows:
+            by_ym.setdefault(ym, []).append((rname, rtype, float(mrate or 0), float(mjrate or 0)))
+        for ym, items in by_ym.items():
+            items.sort(key=lambda x: x[2], reverse=True)
+            cur.execute("DELETE FROM real_estate_weekly_trend WHERE source_type = 'REB' AND period_type = 'MONTHLY' AND base_date = %s", (ym,))
+            for rank, (rname, rtype, mrate, mjrate) in enumerate(items, 1):
+                cur.execute("""
+                    INSERT INTO real_estate_weekly_trend
+                    (source_type, period_type, base_date, region_name, region_type, fluctuation_rate, jeonse_rate, rank_no)
+                    VALUES ('REB', 'MONTHLY', %s, %s, %s, %s, %s, %s)
+                """, (ym, rname, rtype, mrate, mjrate, rank))
+        conn.commit()
+    conn.close()
+    if by_ym:
+        print(f">>> [Collector SUCCESS] REB 월간 롤업 완료: {sorted(by_ym.keys())}")
 
 # =============================================================================
 # 2. 한국부동산원(REB) 공식 보도자료 실시간 파서 & DB 적재기
@@ -392,10 +452,14 @@ if __name__ == '__main__':
     if args.transactions:
         collect_real_estate_transactions()
     elif args.source == 'KB':
-        fetch_and_sync_kb_live(recent_weeks=args.weeks)
+        fetch_and_sync_kb_live(recent_weeks=args.weeks, period_type='WEEKLY')
+        fetch_and_sync_kb_live(recent_weeks=12, period_type='MONTHLY')
     elif args.source == 'REB':
         collect_reb_official_report()
+        sync_reb_monthly_from_weekly()
     else:
-        # ALL: KB 라이브 API(매매+전세) 및 REB 공식 보도자료 실시간 수집 전체 가동
-        fetch_and_sync_kb_live(recent_weeks=args.weeks)
+        # ALL: KB 라이브 API(주간+월간) 및 REB 공식 보도자료(주간+월간 롤업) 전체 가동
+        fetch_and_sync_kb_live(recent_weeks=args.weeks, period_type='WEEKLY')
+        fetch_and_sync_kb_live(recent_weeks=12, period_type='MONTHLY')
         collect_reb_official_report()
+        sync_reb_monthly_from_weekly()

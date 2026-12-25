@@ -66,6 +66,9 @@ public class AdminController {
             List<Map<String, Object>> dailyTrend = jdbcTemplate.queryForList(
                 "SELECT DATE_FORMAT(captured_at, '%m.%d') AS dt, " +
                 "COUNT(*) AS cnt, " +
+                "SUM(CASE WHEN total_score >= 65 THEN 1 ELSE 0 END) AS ge65Count, " +
+                "SUM(CASE WHEN hit_result = 'HIT' THEN 1 ELSE 0 END) AS hitCount, " +
+                "SUM(CASE WHEN hit_result = 'MISS' THEN 1 ELSE 0 END) AS missCount, " +
                 "ROUND(AVG(total_score), 1) AS avgTotal, " +
                 "ROUND(AVG(lstm_score), 1) AS avgLstm, " +
                 "ROUND(AVG(tcn_score), 1) AS avgTcn, " +
@@ -102,7 +105,10 @@ public class AdminController {
             List<Map<String, Object>> kisDaily = jdbcTemplate.queryForList(
                 "SELECT DATE_FORMAT(trade_date, '%m.%d') AS dt, total_assets AS totalAssets, " +
                 "eval_pnl AS evalPnl, daily_pnl AS dailyPnl, daily_return_rate AS dailyReturnRate, cum_return_rate AS cumReturnRate " +
-                "FROM kis_daily_performance ORDER BY trade_date DESC LIMIT 30"
+                "FROM kis_daily_performance " +
+                "WHERE DAYOFWEEK(trade_date) NOT IN (1, 7) " +
+                "AND trade_date NOT IN (SELECT holiday_date FROM market_holidays) " +
+                "ORDER BY trade_date DESC LIMIT 30"
             );
             res.put("kisDailyList", kisDaily);
         } catch (Exception e) {

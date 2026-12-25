@@ -1370,6 +1370,18 @@ public class KisVtsTradeService {
 
     private void recordDailySnapshot(Map<String, Object> summary, int holdingsCount) {
         try {
+            LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+            // 주말 및 DB 지정 공휴일(성탄절·신정 등)에는 일별 스냅샷을 기록하지 않음
+            if (today.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || today.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+                return;
+            }
+            String todayStr = today.toString();
+            try {
+                Integer holCnt = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM market_holidays WHERE holiday_date = ?", Integer.class, todayStr);
+                if (holCnt != null && holCnt > 0) return;
+            } catch (Exception ignored) {}
+
             long totalAssets = Math.round(parseDouble(String.valueOf(summary.getOrDefault("totalAssets", 0))));
             if (totalAssets <= 0) return;
 
@@ -1378,7 +1390,6 @@ public class KisVtsTradeService {
             long purchaseTotal = Math.round(parseDouble(String.valueOf(summary.getOrDefault("purchaseTotal", 0))));
             long evalPnl = Math.round(parseDouble(String.valueOf(summary.getOrDefault("evalPnl", 0))));
 
-            String todayStr = LocalDate.now(ZoneId.of("Asia/Seoul")).toString();
             long prevAssets = 100_000_000L;
             Map<String, Object> prevRow = paperMapper.findLatestKisDailyBefore(todayStr);
             if (prevRow != null && prevRow.get("totalAssets") != null) {

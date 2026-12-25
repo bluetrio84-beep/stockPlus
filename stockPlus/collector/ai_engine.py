@@ -431,9 +431,10 @@ class AIEngine:
             return 0
         finally:
             try:
-                if self.conn and self.conn.open: self.conn.close()
-            except: pass
-            if self.conn: self.conn.close()
+                if self.conn and self.conn.open:
+                    self.conn.close()
+            except Exception:
+                pass
 
 if __name__ == "__main__":
     engine = AIEngine()

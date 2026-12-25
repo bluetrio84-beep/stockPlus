@@ -66,7 +66,7 @@ const MarketHomeDesktop = ({ logic }) => {
         navigate, prices, selectedSymbol, setSelectedSymbol,
         chartData, chartType, setChartType, isChartLoading,
         insight, news, realEstateNews, newsTab, setNewsTab,
-        realEstateSummary, realEstateTop, topLeaders,
+        realEstateSummary, realEstateTop, topLeaders, topSectors,
         latestMagazine, calendarEvents,
         lastUpdated, isRefreshing, handleManualRefresh,
         isRefreshingInsight, handleRefreshInsight
@@ -402,6 +402,56 @@ const MarketHomeDesktop = ({ logic }) => {
                             </div>
                         </div>
                     </div>
+
+                    {/* Today's Leading Sectors TOP 5 Strip (links to SECTOR TREEMAP) */}
+                    {topSectors.length > 0 && (
+                        <div className="bg-[var(--theme-header)]/95 border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg">
+                            <div className="flex items-center justify-between mb-3">
+                                <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2">
+                                    <TrendingUp size={16} className="text-rose-400" />
+                                    오늘의 강세 업종 TOP 5
+                                </h3>
+                                <button
+                                    onClick={() => navigate('/admin/chart')}
+                                    className="text-xs font-bold text-rose-400 hover:underline flex items-center gap-0.5 cursor-pointer"
+                                >
+                                    SECTOR TREEMAP <ChevronRight size={14} />
+                                </button>
+                            </div>
+                            <div className="grid grid-cols-5 gap-3">
+                                {topSectors.map((sec, idx) => {
+                                    const rate = parseFloat(sec.change_rate || 0);
+                                    const leadList = String(sec.lead_stocks || '')
+                                        .split(/,\s*(?![^(]*\))/)
+                                        .map((s) => s.trim())
+                                        .filter(Boolean)
+                                        .slice(0, 2)
+                                        .map((s) => s.replace(/\([^)]*\)$/, '').trim());
+                                    return (
+                                        <button
+                                            key={sec.industry_name || idx}
+                                            onClick={() => navigate('/admin/chart')}
+                                            className="text-left p-3 rounded-xl bg-[var(--theme-bg)]/60 border border-[var(--theme-border)] hover:border-rose-500/50 transition-all cursor-pointer"
+                                        >
+                                            <div className="flex items-center justify-between gap-1 mb-1">
+                                                <span className="text-[10px] font-black text-slate-400">#{idx + 1}</span>
+                                                <span className={classNames(
+                                                    'text-xs font-black tabular-nums',
+                                                    rate > 0 ? 'text-rose-400' : rate < 0 ? 'text-blue-400' : 'text-slate-400'
+                                                )}>
+                                                    {rate > 0 ? `+${rate.toFixed(2)}%` : `${rate.toFixed(2)}%`}
+                                                </span>
+                                            </div>
+                                            <div className="text-xs font-black text-[var(--theme-text)] truncate">{sec.industry_name}</div>
+                                            <div className="text-[10px] text-slate-400 truncate mt-1">
+                                                {leadList.length > 0 ? leadList.join(' · ') : '-'}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
                 </div>
 
                 {/* Right 4 Cols: AI Insight + Real Estate + News */}

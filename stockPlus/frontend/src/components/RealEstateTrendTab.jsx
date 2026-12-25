@@ -53,7 +53,7 @@ const REGULATION_GROUPS = [
 ];
 
 export default function RealEstateTrendTab({ sourceType = 'KB' }) {
-    const [selectedRegion, setSelectedRegion] = useState('안양시 동안구');
+    const [selectedRegion, setSelectedRegion] = useState('서울');
     const [comboAreaFilter, setComboAreaFilter] = useState('ALL'); // 'ALL' | 'SEOUL' | 'GYEONGGI' | 'INCHEON' | 'LOCAL'
     const [monitorScope, setMonitorScope] = useState('GROUPS'); // 'GROUPS' | 'SEOUL' | 'METRO' | 'NON_REG'
 

@@ -41,6 +41,19 @@ const RealEstateDashboard = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [searchKeyword, setSearchKeyword] = useState('');
     const [showScheduleTip, setShowScheduleTip] = useState(false);
+    const [latestDates, setLatestDates] = useState({ kb: '', reb: '' });
+
+    useEffect(() => {
+        Promise.allSettled([
+            fetchRealEstateDates('KB', 'WEEKLY'),
+            fetchRealEstateDates('REB', 'WEEKLY'),
+        ]).then(([kbRes, rebRes]) => {
+            setLatestDates({
+                kb: kbRes.status === 'fulfilled' && kbRes.value?.[0] ? kbRes.value[0] : '',
+                reb: rebRes.status === 'fulfilled' && rebRes.value?.[0] ? rebRes.value[0] : '',
+            });
+        });
+    }, []);
 
     // 기간 구분 또는 기관 변경 시 기준일자 목록 로드
     useEffect(() => {
@@ -171,6 +184,16 @@ const RealEstateDashboard = () => {
                             <p className="hidden sm:block text-[11px] font-bold text-slate-500 mt-0.5">
                                 한국부동산원(REB) &amp; KB부동산 공표 주간·월간·연간 변동률, 20주 추이·토허제 및 매매·전세 수급 심리
                             </p>
+                            {(latestDates.kb || latestDates.reb) && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 tabular-nums">
+                                        REB 최신: {latestDates.reb || '-'}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/10 text-amber-400 border border-amber-500/30 tabular-nums">
+                                        KB 최신: {latestDates.kb || '-'}
+                                    </span>
+                                </div>
+                            )}
                         </div>
                     </div>
 
