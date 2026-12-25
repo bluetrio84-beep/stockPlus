@@ -30,6 +30,7 @@ public class AdminController {
     private final com.stockPlus.service.StockAnalysisService stockAnalysisService;
     private final com.stockPlus.service.KisStockService kisStockService; // [추가] 실적 수집용 서비스
     private final com.stockPlus.service.SystemMonitoringService systemMonitoringService; // [신규] 시스템 관제 서비스
+    private final com.stockPlus.service.KisVtsTradeService kisVtsTradeService; // [v54.6] 매수 후보 모니터 실시간 보유종목 연동
     private final JdbcTemplate jdbcTemplate;
 
     @GetMapping("/ai-performance-report")
@@ -334,14 +335,27 @@ public class AdminController {
         } catch (Exception ignored) {}
 
         Set<String> heldCodes = new HashSet<>();
+        int fallbackHoldingsCount = 0;
         try {
-            List<String> codes = jdbcTemplate.queryForList(
-                    "SELECT stock_code FROM ai_paper_holdings WHERE usr_id = 'KIS_VTS' AND quantity > 0", String.class);
-            if (codes != null) heldCodes.addAll(codes);
+            Map<String, Object> dash = kisVtsTradeService.getDashboard();
+            if (dash != null && dash.get("holdings") instanceof List<?> hList) {
+                for (Object obj : hList) {
+                    if (obj instanceof Map<?, ?> hm && hm.get("stockCode") != null) {
+                        heldCodes.add(String.valueOf(hm.get("stockCode")));
+                    }
+                }
+            }
         } catch (Exception ignored) {}
+        if (heldCodes.isEmpty()) {
+            try {
+                Integer hc = jdbcTemplate.queryForObject(
+                        "SELECT holdings_count FROM kis_daily_performance ORDER BY trade_date DESC LIMIT 1", Integer.class);
+                if (hc != null) fallbackHoldingsCount = hc;
+            } catch (Exception ignored) {}
+        }
 
         int maxHoldings = 7;
-        int currentHoldings = heldCodes.size();
+        int currentHoldings = heldCodes.isEmpty() ? fallbackHoldingsCount : heldCodes.size();
         boolean slotFull = currentHoldings >= maxHoldings;
 
         String latestDate = null;
