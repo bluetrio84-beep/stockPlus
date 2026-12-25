@@ -629,7 +629,7 @@ const AdminIntelligenceDashboard = () => {
                                 최근 시장 주체별 순매수 추이 (일별 자금 흐름)
                             </h3>
                         </div>
-                        <span className="text-[11px] text-[var(--theme-text)] opacity-60 font-bold">단위: 주</span>
+                        <span className="text-[11px] text-[var(--theme-text)] opacity-60 font-bold">단위: 억원</span>
                     </div>
 
                     <div className="overflow-x-auto">

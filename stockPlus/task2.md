@@ -79,6 +79,14 @@
 - **`smart_score` 하드코딩 제거**: 미매칭 종목의 `COALESCE(..., 75.0)` 기본값 제거 (`NULL` 반환).
 - **`LIMIT 10` 압축 & 문구 정정** ([AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml), [SmartMoneyDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/SmartMoneyDashboard.jsx)): `세력 잠행 매집`을 금액 상위 10개로 압축, 명예의 전당(`>= 85`) 유지 및 안내 문구 `90점` → `85점` 일치화.
 
+### 15. `마켓 인텔리전스` 리네이밍 · `MARKET COMPASS` SQL 버그 2건 수정 · 미사용 스냅샷 배치 중단 ([Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx), [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml), [AdminIntelligenceDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/AdminIntelligenceDashboard.jsx), [main.py](file:///Projects/stockPlus/collector/main.py))
+- 좌측 메뉴(PC·모바일): `ADMIN 대시보드` → **`마켓 인텔리전스`**.
+- `getMarketCompassMetrics`: 20분 구간 중복 합산 버그 제거 (`stock_code`별 `MAX(id)` 최신 1건 집계).
+- `getMarketCompassInvestorFlow`: 단순 주식 수(`주`) 합산 → **순매수 금액(`억원`)** 기준으로 변경 및 UI 단위 라벨 동기화.
+- `collector/main.py`: 미사용 **23:00 히트맵 캡처(`--mode heatmap`)** 및 **07:20 랭킹 스냅샷(`--mode ranking`)** 주석 처리 비활성화 (`08:25 데일리 매거진`은 유지).
+- `collector/main.py`: 2026-10-26 이후 0건으로 멈춘 **Daum 모바일 거래원 크롤러(`trader.run_relay_cycle`)** 비활성화 (수집 속도·메모리 절감, `MegaCollector` 업종/테마 수집은 정상 유지).
+- `collector/main.py` (v54.5): **`blackbox_analyst.py` 30분(1800초) 쿨타임 + 정규장(`09:00~15:40`) 한정 가동** 및 **REB/KB 부동산 `collector_logs` 당일 기록 체크로 컨테이너 재시작 시 중복 실행 방지**.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍

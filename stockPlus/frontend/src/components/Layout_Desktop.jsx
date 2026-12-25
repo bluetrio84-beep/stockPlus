@@ -22,7 +22,7 @@ const LayoutDesktop = ({ logic }) => {
     ];
 
     if (isAdmin()) {
-        navItems.push({ name: 'ADMIN 대시보드', path: '/admin/intel', icon: LayoutDashboard });
+        navItems.push({ name: '마켓 인텔리전스', path: '/admin/intel', icon: LayoutDashboard });
         navItems.push({ name: 'AI 성과 리포트', path: '/admin/ai-report', icon: Brain });
         navItems.push({ name: 'DAILY REPORT MAGAZINE', path: '/admin/magazine', icon: Newspaper });
         navItems.push({ name: 'NEXT LEADERS', path: '/admin/next-leaders', icon: Award });

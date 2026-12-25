@@ -396,11 +396,12 @@ def run_realtime_cycle():
         total_collected += (q_cnt if q_cnt else 0)
     except Exception as e:
         print(f">>> [Quick Sync Error] {e}", flush=True)
-    try:
-        t_cnt = trader.run_relay_cycle(mega)
-        total_collected += (t_cnt if t_cnt else 0)
-    except Exception as e:
-        print(f">>> [Relay Cycle Error] {e}", flush=True)
+    # [v54.4] Daum 모바일 거래원 크롤러(stock_supply_demand)는 2026-10-26 이후 미사용/0건 상태로 비활성화
+    # try:
+    #     t_cnt = trader.run_relay_cycle(mega)
+    #     total_collected += (t_cnt if t_cnt else 0)
+    # except Exception as e:
+    #     print(f">>> [Relay Cycle Error] {e}", flush=True)
     try:
         d_cnt = mega.run_deep_analysis(sects, themes)
         total_collected += (d_cnt if d_cnt else 0)
@@ -424,6 +425,22 @@ def main():
     last_re_tx_hour = -1
     last_reb_date = ""
     last_kb_date = ""
+    last_blackbox_ts = 0.0
+
+    def already_logged_today(keyword, date_str):
+        try:
+            c = mega.get_db_connection()
+            try:
+                with c.cursor() as cur:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM collector_logs WHERE DATE(created_at) = %s AND message LIKE %s",
+                        (date_str, f"%{keyword}%")
+                    )
+                    return cur.fetchone()[0] > 0
+            finally:
+                c.close()
+        except Exception:
+            return False
     
     while True:
         try:
@@ -468,24 +485,30 @@ def main():
                 if now_min == 0: print(f">>> [Weekend] 주말 휴식 중... (Policy: {policy['weekend']})")
                 time.sleep(60); continue
 
-            # [v54.1] 부동산 시장 데이터 정기 수집 (주식시장 공휴일과 무관하게 실행 — 목/금 공표 + 지연 시 자동 따라잡기)
-            # (1) 한국부동산원(REB) 주간/월간 동향: 매주 목요일 15:00+
+            # [v54.5] 부동산 시장 데이터 정기 수집 (공휴일 무관 + 재시작 시 DB 중복 방지)
+            # (1) 한국부동산원(REB) 주간/월간 동향: 매주 목요일 15:00+ (일 1회)
             if now_weekday == 3 and now_hour >= 15 and last_reb_date != now_str:
-                try:
-                    mega.log_to_db("INFO", "[부동산] 한국부동산원(REB) 주간·월간 동향 정기 수집 (목요일 15시+, 공휴일 무관)")
-                    run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="한국부동산원(REB)수집", mega=mega)
+                if already_logged_today("한국부동산원(REB) 주간", now_str):
                     last_reb_date = now_str
-                except Exception as e:
-                    mega.log_to_db("ERROR", f"[한국부동산원 수집 오류] {e}")
+                else:
+                    try:
+                        mega.log_to_db("INFO", "[부동산] 한국부동산원(REB) 주간·월간 동향 정기 수집 (목요일 15시+, 공휴일 무관)")
+                        run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="한국부동산원(REB)수집", mega=mega)
+                        last_reb_date = now_str
+                    except Exception as e:
+                        mega.log_to_db("ERROR", f"[한국부동산원 수집 오류] {e}")
 
-            # (2) KB부동산 주간/월간 동향: 매주 금요일 10:00+
+            # (2) KB부동산 주간/월간 동향: 매주 금요일 10:00+ (일 1회)
             if now_weekday == 4 and now_hour >= 10 and last_kb_date != now_str:
-                try:
-                    mega.log_to_db("INFO", "[부동산] KB부동산 주간·월간 동향 정기 수집 (금요일 10시+, 공휴일 무관)")
-                    run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="KB부동산수집", mega=mega)
+                if already_logged_today("KB부동산 주간", now_str):
                     last_kb_date = now_str
-                except Exception as e:
-                    mega.log_to_db("ERROR", f"[KB부동산 수집 오류] {e}")
+                else:
+                    try:
+                        mega.log_to_db("INFO", "[부동산] KB부동산 주간·월간 동향 정기 수집 (금요일 10시+, 공휴일 무관)")
+                        run_subtask(["python3", "real_estate_collector.py"], timeout_sec=180, label="KB부동산수집", mega=mega)
+                        last_kb_date = now_str
+                    except Exception as e:
+                        mega.log_to_db("ERROR", f"[KB부동산 수집 오류] {e}")
 
             # 2. 공휴일 체크 (설정이 'N'이면 주식 수집 정지)
             is_holiday = False
@@ -505,11 +528,11 @@ def main():
             #     mega.log_to_db("INFO", "[수집시작] 박달동 로컬 호재 뉴스 수집 (06시 30분)")
             #     subprocess.run(["python3", "snapshot_engine.py", "--mode", "local_news"])
 
-            # 3. [23:00] 어제의 잔상 기록 (히트맵)
-            if now_hour == 23 and 0 <= now_min <= 5 and last_snapshot_date != now_str:
-                mega.log_to_db("INFO", "[스냅샷] 히트맵 캡처 시작 (23시)")
-                run_subtask(["python3", "snapshot_engine.py", "--mode", "heatmap"], timeout_sec=180, label="히트맵스냅샷", mega=mega)
-                last_snapshot_date = now_str
+            # 3. [23:00] 어제의 잔상 기록 (히트맵) — [v54.4] 미사용 화면 정리로 비활성화
+            # if now_hour == 23 and 0 <= now_min <= 5 and last_snapshot_date != now_str:
+            #     mega.log_to_db("INFO", "[스냅샷] 히트맵 캡처 시작 (23시)")
+            #     run_subtask(["python3", "snapshot_engine.py", "--mode", "heatmap"], timeout_sec=180, label="히트맵스냅샷", mega=mega)
+            #     last_snapshot_date = now_str
 
             # 4. [07:00] 오늘의 바닥 탈출 분석
             if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str:
@@ -520,11 +543,11 @@ def main():
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
 
-            # 5. [07:20] 오늘의 유망주 랭킹 리스트 스냅샷 (v19.4 시간 앞당김)
-            if now_hour == 7 and 20 <= now_min <= 25:
-                if last_next_leader_date == now_str:
-                    mega.log_to_db("INFO", "[스냅샷] Next Leaders 랭킹 리스트 캡처 시작 (07시 20분)")
-                    run_subtask(["python3", "snapshot_engine.py", "--mode", "ranking"], timeout_sec=120, label="랭킹스냅샷", mega=mega)
+            # 5. [07:20] 오늘의 유망주 랭킹 리스트 스냅샷 — [v54.4] 미사용 화면 정리로 비활성화
+            # if now_hour == 7 and 20 <= now_min <= 25:
+            #     if last_next_leader_date == now_str:
+            #         mega.log_to_db("INFO", "[스냅샷] Next Leaders 랭킹 리스트 캡처 시작 (07시 20분)")
+            #         run_subtask(["python3", "snapshot_engine.py", "--mode", "ranking"], timeout_sec=120, label="랭킹스냅샷", mega=mega)
 
             # 6. [08:25] 데일리 리포트 매거진 생성 (네이버 증권 리서치 통합 요약 - 유튜브 수집 직전)
             if now_hour == 8 and 25 <= now_min <= 29:
@@ -557,13 +580,14 @@ def main():
 
                 mega.log_to_db("INFO", f"[수집시작] 통합 수집 사이클 가동 (주기: {interval}s)")
                 
-                # [v35.90] 최우선 순위 가동: AI 관제탑 블랙박스 분석 (09:00 ~ 20:10 애프터마켓 최종 마감 전구간 대응)
-                is_blackbox_hours = (9 <= now_hour < 20) or (now_hour == 20 and now_min <= 10)
-                if is_blackbox_hours:
+                # [v54.5] AI 관제탑 블랙박스 분석 (정규장 09:00 ~ 15:40, 30분 쿨타임 적용)
+                is_blackbox_hours = (9 <= now_hour < 15) or (now_hour == 15 and now_min <= 40)
+                if is_blackbox_hours and (time.time() - last_blackbox_ts >= 1800):
                     try:
                         mega.log_to_db("INFO", "[지능가동] AI 관제탑 블랙박스 정밀 분석 수행")
                         run_subtask(["python3", "blackbox_analyst.py"], timeout_sec=180, label="블랙박스분석", mega=mega)
                         mega.log_to_db("INFO", "[지능완료] AI 관제탑 정밀 분석 및 리포트 생성 완료")
+                        last_blackbox_ts = time.time()
                     except Exception as e:
                         mega.log_to_db("ERROR", f"[분석오류] {str(e)}")
 

@@ -323,7 +323,7 @@
         LIMIT 10
     </select>
 
-    <!-- [v16.54] 시장 전환점 나침반 (Market Turning Point / Peak & Bottom) 종합 지표 -->
+    <!-- [v54.4] 시장 전환점 나침반 (종목당 최신 1건 집계로 중복 합산 제거) -->
     <select id="getMarketCompassMetrics" resultType="map">
         SELECT 
             (SELECT COUNT(CASE WHEN change_rate > 0 THEN 1 END) FROM industry_quotes) as rising_industries,
@@ -339,22 +339,28 @@
         FROM (
             SELECT 
                 COUNT(*) as total_stocks,
-                COUNT(CASE WHEN rsi &lt;= 30 THEN 1 END) as rsi_oversold,
-                COUNT(CASE WHEN rsi >= 70 THEN 1 END) as rsi_overbought,
-                ROUND(AVG(rsi), 1) as avg_rsi,
-                COUNT(CASE WHEN is_golden_cross = 1 THEN 1 END) as golden_cross_cnt,
-                SUM(program_net_buy) as total_program_net_buy
-            FROM stock_intraday_history
-            WHERE captured_at >= (SELECT MAX(captured_at) FROM stock_intraday_history) - INTERVAL 20 MINUTE
+                COUNT(CASE WHEN s.rsi &lt;= 30 THEN 1 END) as rsi_oversold,
+                COUNT(CASE WHEN s.rsi >= 70 THEN 1 END) as rsi_overbought,
+                ROUND(AVG(s.rsi), 1) as avg_rsi,
+                COUNT(CASE WHEN s.is_golden_cross = 1 THEN 1 END) as golden_cross_cnt,
+                SUM(s.program_net_buy) as total_program_net_buy
+            FROM stock_intraday_history s
+            INNER JOIN (
+                SELECT stock_code, MAX(id) as max_id
+                FROM stock_intraday_history
+                WHERE captured_at >= (SELECT MAX(captured_at) FROM stock_intraday_history) - INTERVAL 1 DAY
+                GROUP BY stock_code
+            ) latest ON s.id = latest.max_id
         ) t
     </select>
 
+    <!-- [v54.4] 수량(주) 대신 순매수 금액(억원) 기준으로 왜곡 제거 -->
     <select id="getMarketCompassInvestorFlow" resultType="map">
         SELECT 
             d.bsop_date as date,
-            SUM(d.foreign_net_buy) as foreign_net_buy,
-            SUM(d.institution_net_buy) as inst_net_buy,
-            SUM(d.individual_net_buy) as indiv_net_buy
+            ROUND(SUM(d.foreign_net_buy * d.close_price) / 100000000, 1) as foreign_net_buy,
+            ROUND(SUM(d.institution_net_buy * d.close_price) / 100000000, 1) as inst_net_buy,
+            ROUND(SUM(d.individual_net_buy * d.close_price) / 100000000, 1) as indiv_net_buy
         FROM daily_stock_investor d
         WHERE d.bsop_date >= (SELECT MIN(bsop_date) FROM (SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 7) tmp)
         GROUP BY d.bsop_date
