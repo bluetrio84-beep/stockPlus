@@ -318,6 +318,111 @@ public class AdminController {
         return adminMapper.getLiveNextLeaders();
     }
 
+    /**
+     * [v54.6] AI 모의투자 매수 후보 모니터 — KisVtsTradeService 실전 규칙 1:1 매칭 (KIS API 호출 0회)
+     */
+    @GetMapping("/intelligence/next-leaders/candidates")
+    public Map<String, Object> getPaperBuyCandidates(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        Map<String, Object> res = new LinkedHashMap<>();
+
+        boolean buyHoldEnabled = false;
+        try {
+            String yn = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(kis_buy_hold_yn, 'N') FROM collector_config WHERE id = 1", String.class);
+            buyHoldEnabled = "Y".equalsIgnoreCase(yn);
+        } catch (Exception ignored) {}
+
+        Set<String> heldCodes = new HashSet<>();
+        try {
+            List<String> codes = jdbcTemplate.queryForList(
+                    "SELECT stock_code FROM ai_paper_holdings WHERE usr_id = 'KIS_VTS' AND quantity > 0", String.class);
+            if (codes != null) heldCodes.addAll(codes);
+        } catch (Exception ignored) {}
+
+        int maxHoldings = 7;
+        int currentHoldings = heldCodes.size();
+        boolean slotFull = currentHoldings >= maxHoldings;
+
+        String latestDate = null;
+        List<Map<String, Object>> rows = Collections.emptyList();
+        try {
+            latestDate = jdbcTemplate.queryForObject(
+                    "SELECT DATE_FORMAT(MAX(captured_at), '%Y-%m-%d') FROM ai_next_leaders", String.class);
+            if (latestDate != null) {
+                rows = jdbcTemplate.queryForList(
+                        "SELECT stock_code, stock_name, total_score, algo_score, patchtst_score, " +
+                        "smart_money_score, price_at_recom, reason, DATE_FORMAT(captured_at, '%Y-%m-%d %H:%i') AS captured_at " +
+                        "FROM ai_next_leaders WHERE DATE(captured_at) = ? ORDER BY total_score DESC",
+                        latestDate
+                );
+            }
+        } catch (Exception ignored) {}
+
+        int passCount = 0;
+        int heldMatchCount = 0;
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        Map<String, Object> topPick = null;
+
+        for (Map<String, Object> r : rows) {
+            String code = String.valueOf(r.getOrDefault("stock_code", ""));
+            double score = r.get("total_score") instanceof Number ? ((Number) r.get("total_score")).doubleValue() : 0.0;
+            double pScore = r.get("patchtst_score") instanceof Number ? ((Number) r.get("patchtst_score")).doubleValue() : 50.0;
+            double sScore = r.get("smart_money_score") instanceof Number ? ((Number) r.get("smart_money_score")).doubleValue() : 0.0;
+
+            String plannedStyle;
+            if (score >= 67.5 && pScore >= 61.0 && sScore >= 35.0) plannedStyle = "MID";
+            else if (score >= 65.0 && sScore >= 30.0) plannedStyle = "SWING";
+            else plannedStyle = "SCALP";
+
+            boolean isHeld = heldCodes.contains(code);
+            double gap = Math.round((score - 65.0) * 10.0) / 10.0;
+            String verdict;
+            String verdictCode;
+            if (isHeld) {
+                verdict = "보유중";
+                verdictCode = "HELD";
+                heldMatchCount++;
+            } else if (score < 65.0) {
+                verdict = "점수 미달";
+                verdictCode = "LOW_SCORE";
+            } else if (buyHoldEnabled) {
+                verdict = "관망 차단";
+                verdictCode = "HOLD";
+            } else if (slotFull) {
+                verdict = "슬롯 만석";
+                verdictCode = "FULL";
+            } else {
+                verdict = "후보 통과";
+                verdictCode = "PASS";
+                passCount++;
+            }
+
+            Map<String, Object> item = new LinkedHashMap<>(r);
+            item.put("plannedStyle", plannedStyle);
+            item.put("scoreGap", gap);
+            item.put("isHeld", isHeld);
+            item.put("verdict", verdict);
+            item.put("verdictCode", verdictCode);
+            candidates.add(item);
+
+            if (topPick == null && "PASS".equals(verdictCode)) {
+                topPick = item;
+            }
+        }
+
+        res.put("latestDate", latestDate);
+        res.put("buyHoldEnabled", buyHoldEnabled);
+        res.put("currentHoldings", currentHoldings);
+        res.put("maxHoldings", maxHoldings);
+        res.put("slotFull", slotFull);
+        res.put("passCount", passCount);
+        res.put("heldMatchCount", heldMatchCount);
+        res.put("topPick", topPick);
+        res.put("candidates", candidates);
+        return res;
+    }
+
     @GetMapping("/intelligence/ai-review")
     public Map<String, Object> getAiReviewData(org.springframework.security.core.Authentication authentication) {
         validateAdmin(authentication);

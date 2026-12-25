@@ -87,6 +87,10 @@
 - `collector/main.py`: 2026-10-26 이후 0건으로 멈춘 **Daum 모바일 거래원 크롤러(`trader.run_relay_cycle`)** 비활성화 (수집 속도·메모리 절감, `MegaCollector` 업종/테마 수집은 정상 유지).
 - `collector/main.py` (v54.5): **`blackbox_analyst.py` 30분(1800초) 쿨타임 + 정규장(`09:00~15:40`) 한정 가동** 및 **REB/KB 부동산 `collector_logs` 당일 기록 체크로 컨테이너 재시작 시 중복 실행 방지**.
 
+### 16. `Next-Leaders` `LIVE INTRADAY` → **`매수 후보 모니터`** 전면 교체 ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
+- `GET /api/admin/intelligence/next-leaders/candidates` 신설 (KIS API 호출 0회): `KisVtsTradeService` 실전 규칙(65점↑, 보유 여부, `MAX_HOLDINGS=7`, `kis_buy_hold_yn`, `determineStyle` `MID/SWING/SCALP`) 1:1 매칭 판정.
+- 상단 4칸 상태 바(매수 통과 수 · 보유 슬롯 · 매수 스위치 · 1순위 후보) 및 종목별 점수 부족분(`-X.X 부족` / `+X.X 통과`)·판정 배지 테이블 적용.
+
 ---
 
 ## 🚀 이전 업데이트 현황 (v17.42) - `증시 캘린더·공시` 고도화 & 키워드 뉴스 정밀 수집 개선 📅 🔍

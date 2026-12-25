@@ -101,18 +101,20 @@ const NextLeaderDashboard = () => {
         }
     };
 
+    const [candidateData, setCandidateData] = useState({ candidates: [], passCount: 0, currentHoldings: 0, maxHoldings: 7, buyHoldEnabled: false, topPick: null, latestDate: '' });
+
     const fetchLiveLeaders = async () => {
         try {
             setIsLoading(true);
-            const res = await fetch(`/api/admin/intelligence/next-leaders/live`, {
+            const res = await fetch(`/api/admin/intelligence/next-leaders/candidates`, {
                 headers: getAuthHeader()
             });
             if (res.ok) {
                 const json = await res.json();
-                setLiveLeaders(json);
+                setCandidateData(json || { candidates: [] });
             }
         } catch (e) {
-            console.error("Live Leaders Fetch Error:", e);
+            console.error("Candidates Fetch Error:", e);
         } finally {
             setIsLoading(false);
         }
@@ -296,85 +298,158 @@ const NextLeaderDashboard = () => {
         </div>
     );
 
-    const renderLiveTab = () => (
-        <div id="next-leader-live-area" className="flex-1 w-full min-w-0 max-w-full min-h-[480px] bg-[var(--theme-header)] transition-colors duration-500/50 border border-[var(--theme-border)] transition-colors duration-500 rounded-2xl lg:rounded-3xl overflow-hidden shadow-2xl backdrop-blur-sm flex flex-col mx-0 lg:mx-0 animate-in fade-in duration-500">
-            <div className="p-3 border-b border-[var(--theme-border)] transition-colors duration-500 flex items-center justify-between bg-[var(--theme-header)] transition-colors duration-500/80 shrink-0">
-                <div className="flex items-center gap-2">
-                    <h3 className="text-[var(--theme-text)] text-xs lg:text-base font-black flex items-center gap-1.5 uppercase tracking-tighter transition-colors">
-                        <Zap className="text-amber-400" size={16} /> 장중 수급 급상승 Top 10 (실시간 30분)
-                    </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500/10 text-amber-500 border border-amber-500/20 animate-pulse">
-                        LIVE INTRADAY
-                    </span>
-                </div>
-                <div className="flex items-center gap-2">
-                    <button onClick={fetchLiveLeaders} className="text-xs font-black text-slate-500 hover:text-amber-400 transition-colors flex items-center gap-1">
-                        <Activity size={13} /> 갱신
-                    </button>
-                </div>
-            </div>
-
-            <div className="w-full min-w-0 overflow-x-auto sm:overflow-visible flex-1 relative">
-                <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 z-10 bg-[var(--theme-header)] transition-colors duration-500 shadow-sm">
-                        <tr>
-                            <th className="px-1.5 sm:px-4 lg:px-6 py-2 sm:py-3 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest bg-[var(--theme-header)] text-center w-7 sm:w-16">Rank</th>
-                            <th className="px-1.5 sm:px-4 lg:px-6 py-2 sm:py-3 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest bg-[var(--theme-header)] w-24 sm:w-36 lg:w-44">Stock</th>
-                            <th className="px-1 sm:px-4 lg:px-6 py-2 sm:py-3 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest text-center bg-[var(--theme-header)] w-14 sm:w-auto">Live Score</th>
-                            <th className="px-1.5 sm:px-4 lg:px-6 py-2 sm:py-3 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest text-right bg-[var(--theme-header)]">Current Price</th>
-                            <th className="px-1.5 sm:px-4 lg:px-6 py-2 sm:py-3 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-widest text-right bg-[var(--theme-header)]">Program Net (주)</th>
-                            <th className="hidden sm:table-cell px-4 lg:px-6 py-3 text-[10px] font-black text-slate-500 uppercase tracking-widest text-center bg-[var(--theme-header)]">RSI / OBV</th>
-                            <th className="hidden md:table-cell px-4 lg:px-6 py-3 text-[10px] font-black text-slate-500 uppercase tracking-widest text-center bg-[var(--theme-header)]">Captured Time</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/50">
-                        {isLoading ? (
-                            <tr><td colSpan="7" className="py-20 text-center"><Loader2 className="animate-spin text-amber-500 mx-auto" size={32} /></td></tr>
-                        ) : liveLeaders.length > 0 ? (
-                            liveLeaders.map((item, idx) => (
-                                <tr key={item.stock_code} className="hover:bg-[var(--theme-bg)]/40 transition-colors">
-                                    <td className="px-1.5 sm:px-4 lg:px-6 py-1.5 sm:py-3 text-center">
-                                        <span className={classNames("w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg inline-flex items-center justify-center font-mono font-black text-[9px] sm:text-xs", idx < 3 ? "bg-amber-500/20 text-amber-400 border border-amber-500/30" : "bg-slate-500/10 text-slate-400")}>
-                                            {idx + 1}
-                                        </span>
-                                    </td>
-                                    <td className="px-1.5 sm:px-4 lg:px-6 py-1.5 sm:py-3 cursor-pointer group min-w-0" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}>
-                                        <div className="font-black text-[11px] sm:text-sm text-[var(--theme-text)] group-hover:text-amber-400 transition-colors flex items-center gap-1 truncate max-w-[65px] xs:max-w-[90px] sm:max-w-none">
-                                            {item.stock_name}
-                                            <ArrowUpRight size={11} className="opacity-0 group-hover:opacity-100 transition-opacity hidden sm:inline" />
-                                        </div>
-                                        <span className="text-[8px] sm:text-[10px] font-mono text-slate-500">{item.stock_code}</span>
-                                    </td>
-                                    <td className="px-1 sm:px-4 lg:px-6 py-1.5 sm:py-3 text-center">
-                                        <span className="px-1.5 sm:px-2.5 py-0.2 sm:py-1 rounded-full text-[9.5px] sm:text-xs font-black bg-amber-500/10 text-amber-400 border border-amber-500/30 whitespace-nowrap">
-                                            {item.live_score} pt
-                                        </span>
-                                    </td>
-                                    <td className="px-1.5 sm:px-4 lg:px-6 py-1.5 sm:py-3 text-right font-mono font-black text-[10px] sm:text-sm text-[var(--theme-text)] whitespace-nowrap">
-                                        {Number(item.price || 0).toLocaleString()}원
-                                    </td>
-                                    <td className="px-1.5 sm:px-4 lg:px-6 py-1.5 sm:py-3 text-right font-mono font-black text-[9.5px] sm:text-xs whitespace-nowrap">
-                                        <span className={item.program_net_buy > 0 ? "text-rose-400" : "text-blue-400"}>
-                                            {item.program_net_buy > 0 ? "+" : ""}{Number(item.program_net_buy || 0).toLocaleString()}
-                                        </span>
-                                    </td>
-                                    <td className="hidden sm:table-cell px-4 lg:px-6 py-3 text-center font-mono text-xs text-slate-400">
-                                        <span className="px-1.5 py-0.5 rounded bg-slate-500/10 border border-slate-500/20 mr-1">RSI {item.rsi}</span>
-                                        <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">{item.obv > 0 ? 'OBV양호' : 'OBV관망'}</span>
-                                    </td>
-                                    <td className="hidden md:table-cell px-4 lg:px-6 py-3 text-center font-mono text-xs text-slate-500">
-                                        {item.captured_time}
-                                    </td>
-                                </tr>
-                            ))
+    const renderLiveTab = () => {
+        const list = Array.isArray(candidateData?.candidates) ? candidateData.candidates : [];
+        const tp = candidateData?.topPick;
+        return (
+            <div id="next-leader-live-area" className="flex-1 w-full min-w-0 max-w-full min-h-[480px] flex flex-col gap-3 lg:gap-4 overflow-y-auto custom-scrollbar animate-in fade-in duration-500">
+                {/* 상단 실전 규칙 상태 바 4칸 */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3 shrink-0">
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-3.5 shadow-lg">
+                        <span className="text-[10px] font-black text-slate-400 block">매수 후보 통과 (65점↑)</span>
+                        <span className="text-xl font-black font-mono text-emerald-400 mt-0.5 block">
+                            {candidateData?.passCount ?? 0}개
+                        </span>
+                        <span className="text-[9.5px] text-slate-500 font-bold">기준일: {candidateData?.latestDate || '-'}</span>
+                    </div>
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-3.5 shadow-lg">
+                        <span className="text-[10px] font-black text-slate-400 block">현재 보유 슬롯</span>
+                        <span className={classNames("text-xl font-black font-mono mt-0.5 block", candidateData?.slotFull ? "text-rose-400" : "text-cyan-400")}>
+                            {candidateData?.currentHoldings ?? 0} / {candidateData?.maxHoldings ?? 7}종목
+                        </span>
+                        <span className="text-[9.5px] text-slate-500 font-bold">{candidateData?.slotFull ? '슬롯 만석 (신규 중단)' : '여유 슬롯 있음'}</span>
+                    </div>
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-3.5 shadow-lg">
+                        <span className="text-[10px] font-black text-slate-400 block">모의투자 매수 스위치</span>
+                        <span className={classNames("text-base font-black mt-1 block", candidateData?.buyHoldEnabled ? "text-amber-400" : "text-emerald-400")}>
+                            {candidateData?.buyHoldEnabled ? '관망 (매수중단)' : '자동 매수 가동중'}
+                        </span>
+                        <span className="text-[9.5px] text-slate-500 font-bold">KIS_VTS 실전 연동</span>
+                    </div>
+                    <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-3.5 shadow-lg">
+                        <span className="text-[10px] font-black text-slate-400 block">예상 1순위 후보</span>
+                        {tp ? (
+                            <>
+                                <span
+                                    onClick={() => navigate(`/stock/${tp.stock_code}`, { state: { stockName: tp.stock_name, fromLabel: '넥스트리더스' } })}
+                                    className="text-sm font-black text-indigo-400 mt-0.5 block truncate cursor-pointer hover:underline"
+                                >
+                                    {tp.stock_name} ({Number(tp.total_score).toFixed(1)})
+                                </span>
+                                <span className="text-[9.5px] text-slate-400 font-bold">예정 전략: {tp.plannedStyle}</span>
+                            </>
                         ) : (
-                            <tr><td colSpan="7" className="py-20 text-center text-slate-500 text-xs font-bold">장중 수급 데이터 준비 중입니다 (장 시작 후 자동 집계)</td></tr>
+                            <>
+                                <span className="text-sm font-black text-slate-500 mt-0.5 block">통과 종목 없음</span>
+                                <span className="text-[9.5px] text-slate-500 font-bold">65점↑ 미보유 기준</span>
+                            </>
                         )}
-                    </tbody>
-                </table>
+                    </div>
+                </div>
+
+                {/* 후보 판정 테이블 */}
+                <div className="flex-1 min-h-[360px] bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl lg:rounded-3xl overflow-hidden shadow-2xl flex flex-col">
+                    <div className="p-3 border-b border-[var(--theme-border)] flex items-center justify-between shrink-0">
+                        <div className="flex items-center gap-2">
+                            <Target className="text-emerald-400" size={16} />
+                            <h3 className="text-[var(--theme-text)] text-xs lg:text-sm font-black tracking-tight">
+                                AI 모의투자 매수 후보 모니터 (실전 규칙 1:1)
+                            </h3>
+                        </div>
+                        <button onClick={fetchLiveLeaders} className="text-xs font-black text-slate-400 hover:text-emerald-400 transition-colors flex items-center gap-1 cursor-pointer">
+                            <Activity size={13} /> 갱신
+                        </button>
+                    </div>
+
+                    <div className="w-full overflow-x-auto flex-1">
+                        <table className="w-full text-left border-collapse">
+                            <thead className="sticky top-0 z-10 bg-[var(--theme-header)] shadow-sm">
+                                <tr>
+                                    <th className="px-2 sm:px-4 py-2.5 text-[10px] font-black text-slate-500 uppercase text-center w-10">#</th>
+                                    <th className="px-2 sm:px-4 py-2.5 text-[10px] font-black text-slate-500 uppercase">종목</th>
+                                    <th className="px-2 sm:px-3 py-2.5 text-[10px] font-black text-slate-500 uppercase text-center">종합점수 (65↑)</th>
+                                    <th className="hidden sm:table-cell px-3 py-2.5 text-[10px] font-black text-slate-500 uppercase text-center">수급 / Patch</th>
+                                    <th className="px-2 sm:px-3 py-2.5 text-[10px] font-black text-slate-500 uppercase text-center">예정 전략</th>
+                                    <th className="px-2 sm:px-3 py-2.5 text-[10px] font-black text-slate-500 uppercase text-center">매수 판정</th>
+                                    <th className="hidden md:table-cell px-4 py-2.5 text-[10px] font-black text-slate-500 uppercase">핵심 사유</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/50">
+                                {isLoading ? (
+                                    <tr><td colSpan="7" className="py-16 text-center"><Loader2 className="animate-spin text-emerald-500 mx-auto" size={28} /></td></tr>
+                                ) : list.length > 0 ? (
+                                    list.map((item, idx) => {
+                                        const score = Number(item.total_score || 0);
+                                        const gap = Number(item.scoreGap || 0);
+                                        const vc = item.verdictCode;
+                                        const badgeCls =
+                                            vc === 'PASS' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' :
+                                            vc === 'HELD' ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/35' :
+                                            vc === 'HOLD' ? 'bg-amber-500/15 text-amber-400 border-amber-500/35' :
+                                            vc === 'FULL' ? 'bg-rose-500/15 text-rose-400 border-rose-500/35' :
+                                            'bg-slate-500/10 text-slate-400 border-slate-500/25';
+                                        const styleCls =
+                                            item.plannedStyle === 'MID' ? 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' :
+                                            item.plannedStyle === 'SWING' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                                            'bg-slate-500/10 text-slate-400 border-slate-500/20';
+                                        const tags = String(item.reason || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 3);
+                                        return (
+                                            <tr key={item.stock_code} className="hover:bg-[var(--theme-bg)]/40 transition-colors">
+                                                <td className="px-2 sm:px-4 py-2.5 text-center font-mono text-xs font-black text-slate-400">{idx + 1}</td>
+                                                <td
+                                                    className="px-2 sm:px-4 py-2.5 cursor-pointer group"
+                                                    onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}
+                                                >
+                                                    <div className="font-black text-xs sm:text-sm text-[var(--theme-text)] group-hover:text-emerald-400 transition-colors truncate max-w-[110px] sm:max-w-none">
+                                                        {item.stock_name}
+                                                    </div>
+                                                    <div className="text-[9.5px] font-mono text-slate-500">{item.stock_code}</div>
+                                                </td>
+                                                <td className="px-2 sm:px-3 py-2.5 text-center font-mono whitespace-nowrap">
+                                                    <div className={classNames("text-xs sm:text-sm font-black", score >= 65 ? "text-emerald-400" : "text-slate-300")}>
+                                                        {score.toFixed(1)}점
+                                                    </div>
+                                                    <div className={classNames("text-[9.5px] font-bold", gap >= 0 ? "text-emerald-500" : "text-rose-400")}>
+                                                        {gap >= 0 ? `+${gap.toFixed(1)} 통과` : `${gap.toFixed(1)} 부족`}
+                                                    </div>
+                                                </td>
+                                                <td className="hidden sm:table-cell px-3 py-2.5 text-center font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                                                    <span>SM {Number(item.smart_money_score || 0).toFixed(0)}</span>
+                                                    <span className="text-slate-600 mx-1">/</span>
+                                                    <span>P {Number(item.patchtst_score || 0).toFixed(0)}</span>
+                                                </td>
+                                                <td className="px-2 sm:px-3 py-2.5 text-center">
+                                                    <span className={classNames("px-2 py-0.5 rounded-md text-[10px] font-black border", styleCls)}>
+                                                        {item.plannedStyle}
+                                                    </span>
+                                                </td>
+                                                <td className="px-2 sm:px-3 py-2.5 text-center whitespace-nowrap">
+                                                    <span className={classNames("px-2 py-0.5 rounded-full text-[10px] font-black border", badgeCls)}>
+                                                        {item.verdict}
+                                                    </span>
+                                                </td>
+                                                <td className="hidden md:table-cell px-4 py-2.5">
+                                                    <div className="flex flex-wrap gap-1">
+                                                        {tags.map((t, i) => (
+                                                            <span key={i} className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-[var(--theme-bg)] text-slate-400 border border-[var(--theme-border)]">
+                                                                {t}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                ) : (
+                                    <tr><td colSpan="7" className="py-16 text-center text-slate-500 text-xs font-bold">매수 후보 데이터가 없습니다.</td></tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
-        </div>
-    );
+        );
+    };
 
     const renderReviewTab = () => {
         const s = reviewData.summary || {};
@@ -736,7 +811,7 @@ const NextLeaderDashboard = () => {
             <div className="flex justify-end lg:mt-[-8px] shrink-0 transition-colors">
                 <div className="flex bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 p-1 rounded-xl w-full lg:w-fit shadow-xl transition-colors">
                     <button onClick={() => setActiveTab('ranking')} className={classNames("flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-2 transition-colors", activeTab === 'ranking' ? "bg-[var(--theme-point)] text-white shadow-lg shadow-[var(--theme-point)]/20" : "text-slate-500 hover:text-[var(--theme-text)]")}><TrendingUp size={12} /> RANKING</button>
-                    <button onClick={() => setActiveTab('live')} className={classNames("flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-2 transition-colors", activeTab === 'live' ? "bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20" : "text-slate-500 hover:text-[var(--theme-text)]")}><Zap size={12} /> LIVE INTRADAY</button>
+                    <button onClick={() => setActiveTab('live')} className={classNames("flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-2 transition-colors", activeTab === 'live' ? "bg-emerald-600 text-white shadow-lg shadow-emerald-600/20" : "text-slate-500 hover:text-[var(--theme-text)]")}><Target size={12} /> 매수 후보 모니터</button>
                     <button onClick={() => setActiveTab('review')} className={classNames("flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-2 transition-colors", activeTab === 'review' ? "bg-rose-600 text-white shadow-lg shadow-rose-600/20" : "text-slate-500 hover:text-[var(--theme-text)]")}><Brain size={12} /> AI REVIEW</button>
                 </div>
             </div>
