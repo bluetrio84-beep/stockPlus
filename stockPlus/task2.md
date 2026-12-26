@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.4) - `train_model.py` 최적 모델 저장 기준 `Val Loss → Val Rank IC` 전환 (`XGBoost-OOF IC +0.0948 / Top20 +1.57%`) & `TCN vs DLinear` 1:1 검증 🧠 🚀
+## 🚀 최신 업데이트 현황 (v56.5) - `BlackBox` (`my-dashboard`) 3축 가중치 동기화 & 더미/중단 수급 4종 전면 실데이터 교체 🛡️ 📊 💎
+
+### 1. [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py) 정합성 복구 4종
+- **`Q : AI : S(20%)` 3축 공식 동기화**: 기존 `Algo/AI` 2축 공식(`S` 누락)을 `NextLeaderEngine`과 100% 동일한 3축 공식(`NEUTRAL = 40/40/20`)으로 통일 + 로그 `P(25%)` 누락 복구.
+- **`Supply Momentum` (외인 순매수) 교체**: `2026-10-26`에 중단된 `stock_supply_demand` 대신 **`daily_stock_investor` 최신 확정 수급**으로 교체 (`차바이오텍 +24,403 → -34,952주` 등 정상화).
+- **`Whale Tracker` 실데이터화**: 기존 `price * 0.98` 더미 제거 → 최근 20거래일 외인+기관 순매수 양수(`>0`)일 **가중평균단가(VWAP)** 및 평단 대비 이격도 코멘트 산출.
+- **`Sector Intelligence` 실데이터화**: 기존 `"중립", 50점` 고정 더미 제거 → 동일 업종(또는 시장 전체) 최근 5거래일 평균 대비 **상대강도·상태 판정**(`강세 선도` / `동반 강세` / `상대 약세` 등) 산출.
+
+### 2. [MyPortfolioDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/MyPortfolioDashboard.jsx) UI 라벨 정리
+- 보유 종목 배지 `AI ...점` → **`TOTAL ...점`** 통일, `외인 순매수 (Live)` → **`외인 순매수 (최신 확정)`** 수정 및 프론트엔드 재빌드 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.4) - `train_model.py` 최적 모델 저장 기준 `Val Loss → Val Rank IC` 전환 (`XGBoost-OOF IC +0.0948 / Top20 +1.57%`) & `TCN vs DLinear` 1:1 검증 🧠 🚀
 
 ### 1. `TCN` vs `DLinear` 오프라인 1:1 벤치마크 (`Train <= 10/15`, `3d Purge`, `Val >= 10/20`)
 - **`TCN (5d, 16피처)`**: **`Rank IC +0.1044` / `Top20 +0.91%` / `Spread +1.22%`** (`ep07`) → **기존 `TCN` 유지 확정 (2.4배 압승)**

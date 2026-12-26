@@ -292,7 +292,7 @@ const MyPortfolioDashboard = () => {
                                     <div className="flex items-center gap-1 text-[10px] font-black font-mono transition-colors">
                                         {(stockInsight?.total_score || stock.aiScore) && (
                                             <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 border border-indigo-500/20 leading-none">
-                                                AI {stockInsight?.total_score || stock.aiScore}점
+                                                TOTAL {stockInsight?.total_score || stock.aiScore}점
                                             </span>
                                         )}
                                         {(stockInsight?.radar?.smart !== undefined || stock.smartMoneyScore !== undefined) && (
@@ -404,7 +404,7 @@ const MyPortfolioDashboard = () => {
                                 </div>
                                 <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 border border-indigo-500/20 rounded-[2rem] p-6 space-y-4 transition-colors shadow-inner">
                                     <div className="flex items-center gap-2 text-indigo-600 transition-colors"><TrendingUp size={20} /><h4 className="text-[11px] font-black uppercase tracking-widest transition-colors">Supply Momentum</h4></div>
-                                    <div className="text-center transition-colors"><span className={classNames("text-[22px] font-black font-mono block transition-colors", (selectedInsight.deep?.supply?.foreign || 0) >= 0 ? "text-emerald-600" : "text-rose-600")}>{(selectedInsight.deep?.supply?.foreign || 0).toLocaleString()}주</span><p className="text-[10px] text-slate-500 font-black mt-2 uppercase tracking-tight transition-colors">외인 순매수 (Live)</p></div>
+                                    <div className="text-center transition-colors"><span className={classNames("text-[22px] font-black font-mono block transition-colors", (selectedInsight.deep?.supply?.foreign || 0) >= 0 ? "text-emerald-600" : "text-rose-600")}>{(selectedInsight.deep?.supply?.foreign || 0).toLocaleString()}주</span><p className="text-[10px] text-slate-500 font-black mt-2 uppercase tracking-tight transition-colors">외인 순매수 (최신 확정)</p></div>
                                 </div>
                                 <div className="bg-[var(--theme-bg)] transition-colors duration-500/50 border border-emerald-500/20 rounded-[2rem] p-6 space-y-4 transition-colors shadow-inner">
                                     <div className="flex items-center gap-2 text-emerald-600 transition-colors"><Globe size={20} /><h4 className="text-[11px] font-black uppercase tracking-widest transition-colors">Sector Intelligence</h4></div>

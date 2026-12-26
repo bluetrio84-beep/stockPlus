@@ -27,7 +27,7 @@ class BlackBoxAnalyst:
         self.neg_words = ['유상증자', '배임', '횡령', '영업손실', '하락', '매도세', '공매도', '하향', '적자전환', '압수수색', '과징금', '불성실', '약세', '이탈']
         self.naver_id = os.getenv('NAVER_CLIENT_ID')
         self.naver_secret = os.getenv('NAVER_CLIENT_SECRET')
-        self.strategy_config = {'w_algo': 0.6, 'w_ai': 0.4, 'mode': 'BALANCED', 'w_l': 0.2, 'w_t': 0.2, 'w_x': 0.6}
+        self.strategy_config = {'w_q': 0.35, 'w_ai': 0.45, 'w_s': 0.20, 'mode': 'BALANCED', 'w_l': 0.15, 'w_t': 0.10, 'w_p': 0.25, 'w_x': 0.50}
 
     def connect(self):
         if not self.conn or not self.conn.open:
@@ -41,17 +41,18 @@ class BlackBoxAnalyst:
                 if cfg:
                     mode = cfg['ai_strategy_mode'] or 'BALANCED'
                     self.strategy_config['mode'] = mode
-                    if mode == 'STABLE': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.7, 0.3
-                    elif mode == 'NEUTRAL': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.5, 0.5
-                    elif mode == 'AGGRESSIVE': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.4, 0.6
-                    elif mode == 'DEEP_AI': self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.3, 0.7
-                    else: self.strategy_config['w_algo'], self.strategy_config['w_ai'] = 0.6, 0.4 # BALANCED 기본 황금비율
+                    # [v56.5] NextLeaderEngine과 100% 동일한 3축(Q:AI:S=20%) 가중치 동기화
+                    if mode == 'STABLE': self.strategy_config['w_q'], self.strategy_config['w_ai'], self.strategy_config['w_s'] = 0.50, 0.30, 0.20
+                    elif mode == 'NEUTRAL': self.strategy_config['w_q'], self.strategy_config['w_ai'], self.strategy_config['w_s'] = 0.40, 0.40, 0.20
+                    elif mode == 'AGGRESSIVE': self.strategy_config['w_q'], self.strategy_config['w_ai'], self.strategy_config['w_s'] = 0.30, 0.50, 0.20
+                    elif mode == 'DEEP_AI': self.strategy_config['w_q'], self.strategy_config['w_ai'], self.strategy_config['w_s'] = 0.25, 0.55, 0.20
+                    else: self.strategy_config['w_q'], self.strategy_config['w_ai'], self.strategy_config['w_s'] = 0.35, 0.45, 0.20 # BALANCED
                     
                     if cfg['weight_lstm'] is not None: self.strategy_config['w_l'] = float(cfg['weight_lstm'])
                     if cfg['weight_tcn'] is not None: self.strategy_config['w_t'] = float(cfg['weight_tcn'])
-                    self.strategy_config['w_p'] = float(cfg['weight_patchtst']) if cfg.get('weight_patchtst') is not None else 0.35
+                    self.strategy_config['w_p'] = float(cfg['weight_patchtst']) if cfg.get('weight_patchtst') is not None else 0.25
                     if cfg['weight_xgb'] is not None: self.strategy_config['w_x'] = float(cfg['weight_xgb'])
-            print(f">>> [BlackBox] Mode: {self.strategy_config['mode']} | Weights: Algo({int(self.strategy_config['w_algo']*100)}%) AI({int(self.strategy_config['w_ai']*100)}%) | L({int(self.strategy_config['w_l']*100)}%) T({int(self.strategy_config['w_t']*100)}%) X({int(self.strategy_config['w_x']*100)}%)")
+            print(f">>> [BlackBox] Mode: {self.strategy_config['mode']} | Weights: Q({int(self.strategy_config['w_q']*100)}%) AI({int(self.strategy_config['w_ai']*100)}%) S({int(self.strategy_config['w_s']*100)}%) | L({int(self.strategy_config['w_l']*100)}%) T({int(self.strategy_config['w_t']*100)}%) P({int(self.strategy_config['w_p']*100)}%) X({int(self.strategy_config['w_x']*100)}%)")
         except Exception as e:
             print(f">>> [BlackBox] Warning: Failed to load dynamic config: {e}")
 
@@ -108,7 +109,8 @@ class BlackBoxAnalyst:
                     vol = float(curr['volume'] or 0)
                     curr_obv = float(curr.get('obv') or 0)
                     curr_rsi = float(curr.get('rsi') or 50)
-                    cursor.execute("SELECT foreign_net_buy FROM stock_supply_demand WHERE stock_code = %s ORDER BY id DESC LIMIT 1", (clean_code,))
+                    # [v56.5] stock_supply_demand(2026-10-26 중단) 대신 최신 확정 수급(daily_stock_investor) 사용
+                    cursor.execute("SELECT foreign_net_buy FROM daily_stock_investor WHERE stock_code = %s ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
                     ssd = cursor.fetchone()
                     f_buy = float(ssd['foreign_net_buy'] or 0) if ssd else 0.0
 
@@ -158,11 +160,11 @@ class BlackBoxAnalyst:
                 data["patchtst"] = round(max(0.0, min(100.0, float(scores.get("patchtst", 50.0)) + f_boost)), 1)
                 data["xgb"] = round(max(0.0, min(100.0, float(scores["xgb"]) + f_boost)), 1)
 
-                # 9. 동적 가중치 가중합 산출
-                w_algo, w_ai = self.strategy_config["w_algo"], self.strategy_config["w_ai"]
-                w_l, w_t, w_p, w_x = self.strategy_config["w_l"], self.strategy_config["w_t"], self.strategy_config.get("w_p", 0.35), self.strategy_config["w_x"]
+                # 9. 동적 3축 가중합 산출 (Q + AI + S=20%)
+                w_q, w_ai, w_s = self.strategy_config["w_q"], self.strategy_config["w_ai"], self.strategy_config["w_s"]
+                w_l, w_t, w_p, w_x = self.strategy_config["w_l"], self.strategy_config["w_t"], self.strategy_config.get("w_p", 0.25), self.strategy_config["w_x"]
                 e_score = (data["lstm"] * w_l) + (data["tcn"] * w_t) + (data["patchtst"] * w_p) + (data["xgb"] * w_x)
-                final_score = (data["quant"] * w_algo) + (e_score * w_ai)
+                final_score = (data["quant"] * w_q) + (e_score * w_ai) + (data["smart_money"] * w_s)
 
                 # 10. 52주 고점 기준 과열 필터링 (눌림목 구제)
                 cursor.execute("SELECT h52_price FROM stock_master WHERE stock_code=%s", (clean_code,))
@@ -200,8 +202,118 @@ class BlackBoxAnalyst:
                     "xgb": data["xgb"],
                     "smart": data["smart_money"]
                 }
-                data["whale"] = {"cost": price * 0.98}
-                data["sector"] = {"status": "중립", "score": 50}
+                # [v56.5] Whale Tracker: 최근 20거래일 외인+기관 순매수 양수(>0)일 가중평균단가(VWAP)
+                whale_cost = 0
+                whale_advice = "최근 20일 메이저 매집 기록 부족"
+                try:
+                    cursor.execute(
+                        "SELECT close_price, (foreign_net_buy + institution_net_buy) AS smart_buy "
+                        "FROM daily_stock_investor WHERE stock_code=%s ORDER BY bsop_date DESC LIMIT 20",
+                        (clean_code,)
+                    )
+                    w_rows = cursor.fetchall()
+                    buy_sum = 0.0
+                    val_sum = 0.0
+                    for wr in w_rows:
+                        sb = float(wr.get('smart_buy') or 0)
+                        cp = float(wr.get('close_price') or 0)
+                        if sb > 0 and cp > 0:
+                            buy_sum += sb
+                            val_sum += sb * cp
+                    if buy_sum > 0:
+                        whale_cost = int(round(val_sum / buy_sum))
+                        gap_pct = ((price - whale_cost) / whale_cost) * 100.0 if whale_cost > 0 else 0.0
+                        if gap_pct >= 5.0:
+                            whale_advice = f"20일 세력 평단 대비 +{gap_pct:.1f}% (단기 차익 주의)"
+                        elif gap_pct >= 0.0:
+                            whale_advice = f"20일 세력 평단 대비 +{gap_pct:.1f}% (평단 상단 지지)"
+                        elif gap_pct >= -5.0:
+                            whale_advice = f"20일 세력 평단 대비 {gap_pct:.1f}% (매집권 눌림)"
+                        else:
+                            whale_advice = f"20일 세력 평단 대비 {gap_pct:.1f}% (평단 이탈·주의)"
+                except Exception:
+                    pass
+                data["whale"] = {"cost": whale_cost, "advice": whale_advice}
+
+                # [v56.5] Sector Intelligence: 동일 업종(또는 시장 전체) 최근 5거래일 평균 수익률 vs 종목 5일 수익률
+                sector_status = "중립"
+                sector_score = 50
+                sector_advice = "데이터 수집 중"
+                try:
+                    cursor.execute(
+                        "SELECT close_price FROM daily_stock_investor WHERE stock_code=%s AND close_price > 0 ORDER BY bsop_date DESC LIMIT 6",
+                        (clean_code,)
+                    )
+                    s_rows = cursor.fetchall()
+                    stock_ret5 = 0.0
+                    if len(s_rows) >= 2 and float(s_rows[-1]['close_price']) > 0:
+                        stock_ret5 = ((float(s_rows[0]['close_price']) - float(s_rows[-1]['close_price'])) / float(s_rows[-1]['close_price'])) * 100.0
+
+                    peer_label = "시장 평균"
+                    peer_ret5 = 0.0
+                    ind_name = (industry or "").strip()
+                    if ind_name:
+                        cursor.execute("""
+                            SELECT AVG(ret5) AS avg_ret5, COUNT(*) AS cnt FROM (
+                                SELECT d.stock_code,
+                                       (MAX(CASE WHEN rn=1 THEN close_price END) - MAX(CASE WHEN rn=6 THEN close_price END))
+                                       / NULLIF(MAX(CASE WHEN rn=6 THEN close_price END), 0) * 100 AS ret5
+                                FROM (
+                                    SELECT stock_code, close_price,
+                                           ROW_NUMBER() OVER (PARTITION BY stock_code ORDER BY bsop_date DESC) AS rn
+                                    FROM daily_stock_investor
+                                    WHERE stock_code COLLATE utf8mb4_unicode_ci IN (
+                                        SELECT stock_code COLLATE utf8mb4_unicode_ci FROM stock_master WHERE industry_name = %s
+                                    ) AND close_price > 0 AND bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 20 DAY), '%%Y%%m%%d')
+                                ) d
+                                WHERE rn IN (1, 6)
+                                GROUP BY d.stock_code
+                                HAVING COUNT(*) >= 2
+                            ) t
+                        """, (ind_name,))
+                        pr = cursor.fetchone()
+                        if pr and pr.get('cnt') and int(pr['cnt']) >= 3 and pr.get('avg_ret5') is not None:
+                            peer_ret5 = float(pr['avg_ret5'])
+                            peer_label = f"{ind_name}({int(pr['cnt'])}종목)"
+                    if peer_label == "시장 평균":
+                        cursor.execute("""
+                            SELECT AVG(ret5) AS avg_ret5 FROM (
+                                SELECT stock_code,
+                                       (MAX(CASE WHEN rn=1 THEN close_price END) - MAX(CASE WHEN rn=6 THEN close_price END))
+                                       / NULLIF(MAX(CASE WHEN rn=6 THEN close_price END), 0) * 100 AS ret5
+                                FROM (
+                                    SELECT stock_code, close_price,
+                                           ROW_NUMBER() OVER (PARTITION BY stock_code ORDER BY bsop_date DESC) AS rn
+                                    FROM daily_stock_investor
+                                    WHERE close_price > 0 AND bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 20 DAY), '%%Y%%m%%d')
+                                ) d
+                                WHERE rn IN (1, 6)
+                                GROUP BY stock_code
+                                HAVING COUNT(*) >= 2
+                            ) t
+                        """)
+                        mr = cursor.fetchone()
+                        if mr and mr.get('avg_ret5') is not None:
+                            peer_ret5 = float(mr['avg_ret5'])
+
+                    rel5 = stock_ret5 - peer_ret5
+                    sector_score = int(round(max(10, min(95, 50 + rel5 * 4))))
+                    if rel5 >= 2.0 and peer_ret5 >= 0:
+                        sector_status = "강세 선도"
+                    elif rel5 >= 1.5:
+                        sector_status = "상대 강세"
+                    elif rel5 <= -2.0 and peer_ret5 < 0:
+                        sector_status = "동반 약세"
+                    elif rel5 <= -1.5:
+                        sector_status = "상대 약세"
+                    elif peer_ret5 >= 1.0:
+                        sector_status = "동반 강세"
+                    else:
+                        sector_status = "동조·중립"
+                    sector_advice = f"5일 {stock_ret5:+.1f}% vs {peer_label} {peer_ret5:+.1f}% (상대 {rel5:+.1f}%p)"
+                except Exception:
+                    pass
+                data["sector"] = {"status": sector_status, "score": sector_score, "advice": sector_advice}
                 data["multiWhale"] = self.get_multi_whale_accumulation(clean_code)
 
                 # 공매도 평균단가
