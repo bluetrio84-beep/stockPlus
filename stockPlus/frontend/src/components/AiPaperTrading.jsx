@@ -341,7 +341,7 @@ const AiPaperTrading = () => {
                                 KIS AI 모의투자 실계좌
                             </h1>
                             <p className="text-xs text-slate-400">
-                                한국투자증권 모의투자 계좌 연동 · 30분 주기 AI 자동매매 + 1분 실시간 손절(-3%)·목표익절 감시 (한도 8,000만원)
+                                한국투자증권 모의투자 계좌 연동 · 30분 주기 AI 자동매매 + 1분 실시간 전략별 손절(단타·스윙 -3% / 중기 -5% / 장기 -8%)·목표익절 감시 (한도 8,000만원)
                             </p>
                         </div>
 
@@ -389,7 +389,7 @@ const AiPaperTrading = () => {
                                         )}
                                     </div>
                                     <div className="text-[11px] text-slate-400">
-                                        운영시간: <span className="text-[var(--theme-text)] font-semibold">평일 09:00~15:30 (정규장 전용 · 장후매매 미지원)</span> · 30분 AI 매수 + 1분 손절(-3%)·익절·상한가(+25%↑, 장기 제외) · 매입금{' '}
+                                        운영시간: <span className="text-[var(--theme-text)] font-semibold">평일 09:00~15:30 (정규장 전용 · 장후매매 미지원)</span> · 30분 AI 매수 + 1분 손절(단타·스윙 -3% / 중기 -5% / 장기 -8%)·익절·상한가(+25%↑, 장기 제외) · 매입금{' '}
                                         <span className="text-[var(--theme-text)] font-bold">
                                             {fmtWon(kisData?.summary?.purchaseTotal)}
                                         </span>{' '}
