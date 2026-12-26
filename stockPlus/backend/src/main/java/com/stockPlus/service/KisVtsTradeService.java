@@ -437,6 +437,17 @@ public class KisVtsTradeService {
         };
     }
 
+    /**
+     * [v55.6] 전략별 손절선 분리 (SCALP/SWING -3.0% 유지, MID -5.0%, LONG -8.0%)
+     */
+    private double getStopLossPct(String style) {
+        return switch (normalizeStyle(style)) {
+            case "MID" -> -5.0;
+            case "LONG" -> -8.0;
+            default -> AUTO_STOP_LOSS_PCT; // SCALP, SWING: -3.0%
+        };
+    }
+
     private double getSellScoreThreshold(String style) {
         return switch (normalizeStyle(style)) {
             case "SCALP" -> 55.0;
@@ -649,6 +660,7 @@ public class KisVtsTradeService {
                     h.put("stockName", item.path("prdt_name").asText(""));
                     h.put("tradeStyle", style);
                     h.put("takeProfitPct", getTakeProfitPct(style));
+                    h.put("stopLossPct", getStopLossPct(style));
                     h.put("quantity", qty);
                     h.put("orderableQty", (int) parseDouble(item.path("ord_psbl_qty").asText("0")));
                     h.put("avgPrice", parseDouble(item.path("pchs_avg_pric").asText("0")));
@@ -935,15 +947,17 @@ public class KisVtsTradeService {
             String name = String.valueOf(h.get("stockName"));
             String style = getStyleForStock(code);
             double tpPct = getTakeProfitPct(style);
+            double slPct = getStopLossPct(style);
             int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
             double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
             double evalAmt = parseDouble(String.valueOf(h.getOrDefault("evalAmount", 0)));
+            double avgPrice = parseDouble(String.valueOf(h.getOrDefault("avgPrice", 0)));
             heldCodes.add(code);
 
             if (ordQty <= 0) continue;
 
             double peakRet = peakReturnRates.merge(code, ret, Math::max);
-            boolean stopLoss = ret <= AUTO_STOP_LOSS_PCT;
+            boolean stopLoss = ret <= slPct;
             boolean trailingStop = (peakRet >= 5.0) && ((peakRet - ret) >= 2.5) && (ret > 0.0);
             boolean limitUpTake = !"LONG".equals(style) && ret >= 25.0;
             boolean takeProfit = ret >= tpPct || limitUpTake || trailingStop;
@@ -954,26 +968,39 @@ public class KisVtsTradeService {
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
                     peakReturnRates.remove(code);
                     if (stopLoss) recordDailyStopLoss();
-                    String tag = stopLoss ? "손절(-3%)"
+                    double estPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
+                    String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
+                    Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, ordQty, estPrice);
+                    boolean filled = Boolean.TRUE.equals(exec.get("filled"));
+                    int recQty = ((Number) exec.get("execQty")).intValue();
+                    double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
+                    long recAmt = Math.round(recPrice * recQty);
+                    long pnl = filled ? Math.round((recPrice - avgPrice) * recQty) : Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
+                    String fillTag = filled ? "실체결" : "접수대기·체결확인중";
+                    String tag = stopLoss ? String.format("손절(%.1f%%)", slPct)
                             : (trailingStop ? String.format("트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
                             : (limitUpTake ? "상한가권익절(+25%↑)"
                             : (takeProfit ? String.format("익절(%+.1f%%)", tpPct) : "추세이탈")));
-                    String actionStr = String.format("[%s/%s] %s %d주 (수익률 %+.2f%%)", style, tag, name, ordQty, ret);
+                    String actionStr = String.format("[%s/%s/%s] %s %d주 @%,.0f원 (수익률 %+.2f%%%s)",
+                            style, tag, fillTag, name, recQty, recPrice, ret, odno.isEmpty() ? "" : ", #" + odno);
                     actions.add(actionStr);
-                    double curPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
-                    long pnl = Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
                     try {
-                        paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", ordQty, curPrice, Math.round(evalAmt), 0L, pnl, actionStr);
+                        paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", recQty, recPrice, recAmt, 0L, pnl, actionStr);
                     } catch (Exception ignored) {}
-                    purchaseTotal = Math.max(0L, purchaseTotal - Math.round(evalAmt));
-                    cashBalance += Math.round(evalAmt);
+                    if (filled) {
+                        purchaseTotal = Math.max(0L, purchaseTotal - Math.round(avgPrice * recQty));
+                        cashBalance += recAmt;
+                    }
                 }
             }
         }
 
         // 2. 코스피/코스닥 -2.0% 이하 하락장 관망 + 허수 반등 방어(연속 3회 -1.3%↑ 유지 시 해제) + 시초가 회피 + 당일 손절 2회↑ 중단 체크
-        double kospiRate = fetchIndexChangeRate("0001");
-        double kosdaqRate = fetchIndexChangeRate("1001");
+        Double kospiRateObj = fetchIndexChangeRate("0001");
+        Double kosdaqRateObj = fetchIndexChangeRate("1001");
+        boolean indexFetchFailed = (kospiRateObj == null || kosdaqRateObj == null);
+        double kospiRate = kospiRateObj != null ? kospiRateObj : 0.0;
+        double kosdaqRate = kosdaqRateObj != null ? kosdaqRateObj : 0.0;
         LocalDate todayKst = LocalDate.now(ZoneId.of("Asia/Seoul"));
         boolean isCrashMarket;
         String crashStatusNote = "";
@@ -1020,6 +1047,8 @@ public class KisVtsTradeService {
         boolean isManualBuyHold = isBuyHoldEnabled();
         if (isManualBuyHold) {
             actions.add("[수동관망중·신규매수중단] 사용자 관망 설정 적용중 (보유종목 손절·익절 감시는 정상 유지)");
+        } else if (indexFetchFailed) {
+            actions.add("[지수조회실패·매수보류] 코스피/코스닥 등락률 조회 실패로 안전 관망 (보유종목 감시는 유지)");
         } else if (isCrashMarket) {
             actions.add(String.format("[하락장관망·매수중단] %s (%s)", marketToneDesc, crashStatusNote));
         } else if (isOpeningVolatility) {
@@ -1074,19 +1103,26 @@ public class KisVtsTradeService {
             if (Boolean.TRUE.equals(ordRes.get("success"))) {
                 stockStyles.put(code, assignedStyle);
                 saveStyleToDb(code, assignedStyle);
-                long estAmt = Math.round(qty * livePrice);
-                remainingLimit = Math.max(0L, remainingLimit - estAmt);
-                cashBalance = Math.max(0L, cashBalance - estAmt);
+                String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
+                Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, qty, livePrice);
+                boolean filled = Boolean.TRUE.equals(exec.get("filled"));
+                int recQty = ((Number) exec.get("execQty")).intValue();
+                double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
+                long recAmt = Math.round(recPrice * recQty);
+                String fillTag = filled ? "실체결" : "접수대기·체결확인중";
+                remainingLimit = Math.max(0L, remainingLimit - recAmt);
+                cashBalance = Math.max(0L, cashBalance - recAmt);
                 heldCodes.add(code);
                 currentHoldingsCount++;
                 buyCount++;
                 double ptScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 0)));
                 double smScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
-                String buyReason = String.format("[AI매수·%s] %s %d주 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f | %s | Gemini: %s)",
-                        assignedStyle, name, qty, score, ptScore, smScore, chartNote, newsCheckNote);
+                String buyReason = String.format("[AI매수·%s/%s] %s %d주 @%,.0f원 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f | %s | Gemini: %s%s)",
+                        assignedStyle, fillTag, name, recQty, recPrice, score, ptScore, smScore, chartNote, newsCheckNote,
+                        odno.isEmpty() ? "" : " | #" + odno);
                 actions.add(buyReason);
                 try {
-                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "BUY", qty, livePrice, estAmt, 0L, 0L, buyReason);
+                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "BUY", recQty, recPrice, recAmt, 0L, 0L, buyReason);
                 } catch (Exception ignored) {}
             }
         }
@@ -1128,12 +1164,14 @@ public class KisVtsTradeService {
                 String name = String.valueOf(h.get("stockName"));
                 String style = getStyleForStock(code);
                 double tpPct = getTakeProfitPct(style);
+                double slPct = getStopLossPct(style);
                 int ordQty = ((Number) h.getOrDefault("orderableQty", 0)).intValue();
                 double ret = parseDouble(String.valueOf(h.getOrDefault("returnRate", 0)));
+                double avgPrice = parseDouble(String.valueOf(h.getOrDefault("avgPrice", 0)));
                 if (ordQty <= 0) continue;
 
                 double peakRet = peakReturnRates.merge(code, ret, Math::max);
-                boolean isStop = ret <= AUTO_STOP_LOSS_PCT;
+                boolean isStop = ret <= slPct;
                 boolean isTrailing = (peakRet >= 5.0) && ((peakRet - ret) >= 2.5) && (ret > 0.0);
                 boolean isLimitUpTake = !"LONG".equals(style) && ret >= 25.0;
                 boolean isTake = ret >= tpPct || isLimitUpTake || isTrailing;
@@ -1142,18 +1180,25 @@ public class KisVtsTradeService {
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
                         peakReturnRates.remove(code);
                         if (isStop) recordDailyStopLoss();
-                        String tag = isStop ? "1분 자동손절(-3%)"
+                        double estPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
+                        String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
+                        Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, ordQty, estPrice);
+                        boolean filled = Boolean.TRUE.equals(exec.get("filled"));
+                        int recQty = ((Number) exec.get("execQty")).intValue();
+                        double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
+                        long recAmt = Math.round(recPrice * recQty);
+                        long pnl = filled ? Math.round((recPrice - avgPrice) * recQty) : Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
+                        String fillTag = filled ? "실체결" : "접수대기·체결확인중";
+                        String tag = isStop ? String.format("1분 자동손절(%.1f%%)", slPct)
                                 : (isTrailing ? String.format("1분 트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
                                 : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct)));
-                        String actionStr = String.format("[%s/%s] %s %d주 (%.2f%%)", style, tag, name, ordQty, ret);
+                        String actionStr = String.format("[%s/%s/%s] %s %d주 @%,.0f원 (%.2f%%%s)",
+                                style, tag, fillTag, name, recQty, recPrice, ret, odno.isEmpty() ? "" : ", #" + odno);
                         lastAutoAction = String.format("%s · %s",
                                 LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
                                 actionStr);
                         try {
-                            double curPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
-                            long evalAmt = Math.round(parseDouble(String.valueOf(h.getOrDefault("evalAmount", 0))));
-                            long pnl = Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
-                            paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", ordQty, curPrice, evalAmt, 0L, pnl, actionStr);
+                            paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", recQty, recPrice, recAmt, 0L, pnl, actionStr);
                             paperMapper.insertLog(KIS_LOG_USR_ID,
                                     String.format("1분 실시간 감시 트리거 · %s 현재 수익률 %+.2f%%", name, ret),
                                     actionStr);
@@ -1166,26 +1211,83 @@ public class KisVtsTradeService {
         }
     }
 
-    private double fetchIndexChangeRate(String indexCode) {
+    /**
+     * [v55.6] 주문번호(ODNO) 기준 KIS 당일 실체결가/실체결수량 단건 확인 (VTTC8001R, 최대 2회 조회)
+     */
+    private Map<String, Object> fetchExecutionByOrderNo(String orderNo, String stockCode, int ordQty, double fallbackPrice) {
+        Map<String, Object> res = new HashMap<>();
+        res.put("filled", false);
+        res.put("execQty", ordQty);
+        res.put("execPrice", fallbackPrice);
+        if (!isConfigured() || orderNo == null || orderNo.isBlank()) return res;
+
+        String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                Thread.sleep(attempt == 0 ? 450 : 750);
+                String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
+                        .queryParam("CANO", cano)
+                        .queryParam("ACNT_PRDT_CD", acntPrdtCd)
+                        .queryParam("INQR_STRT_DT", today)
+                        .queryParam("INQR_END_DT", today)
+                        .queryParam("SLL_BUY_DVSN_CD", "00")
+                        .queryParam("INQR_DVSN", "00")
+                        .queryParam("PDNO", stockCode == null ? "" : stockCode)
+                        .queryParam("CCLD_DVSN", "00")
+                        .queryParam("ORD_GNO_BRNO", "")
+                        .queryParam("ODNO", orderNo)
+                        .queryParam("INQR_DVSN_3", "00")
+                        .queryParam("INQR_DVSN_1", "")
+                        .queryParam("CTX_AREA_FK100", "")
+                        .queryParam("CTX_AREA_NK100", "")
+                        .toUriString();
+                ResponseEntity<String> ordRes = callVtsWithRetry(
+                        ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")));
+                JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
+                if ("0".equals(ordRoot.path("rt_cd").asText(""))) {
+                    JsonNode arr = ordRoot.path("output1");
+                    if (arr.isArray()) {
+                        for (JsonNode o : arr) {
+                            if (orderNo.equals(o.path("odno").asText(""))) {
+                                int execQty = (int) parseDouble(o.path("tot_ccld_qty").asText("0"));
+                                double execPrice = parseDouble(o.path("avg_prvs").asText("0"));
+                                if (execQty > 0 && execPrice > 0) {
+                                    res.put("filled", true);
+                                    res.put("execQty", execQty);
+                                    res.put("execPrice", execPrice);
+                                    return res;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn(">>> [KIS VTS] Exec confirm warning (odno={}): {}", orderNo, e.getMessage());
+            }
+        }
+        return res;
+    }
+
+    private Double fetchIndexChangeRate(String indexCode) {
         try {
             StockPriceDto dto = kisStockService.fetchUnifiedCurrentPrice(indexCode, "IDX").block();
-            if (dto != null && dto.getChangeRate() != null) {
+            if (dto != null && dto.getChangeRate() != null && !dto.getChangeRate().isBlank()) {
                 return parseDouble(dto.getChangeRate());
             }
         } catch (Exception e) {
             log.warn(">>> [KIS VTS] Index rate fetch warning ({}): {}", indexCode, e.getMessage());
         }
-        return 0.0;
+        return null;
     }
 
     /**
-     * [v17.34] 매수 직전 실시간 캔들·이평선(MA5/MA20)·거래량·윗꼬리 매매 기법 검증
+     * [v17.34 / v55.6] 매수 직전 실시간 캔들·이평선(MA5/MA20)·거래량·윗꼬리 매매 기법 검증 (시세 실패 시 차단)
      */
     private Map<String, Object> evaluateLiveCandleEntry(String code, String name, double fallbackPrice) {
         Map<String, Object> res = new HashMap<>();
-        res.put("blocked", false);
-        res.put("livePrice", fallbackPrice);
-        res.put("reason", "실시간 시세 확인");
+        res.put("blocked", true);
+        res.put("livePrice", 0.0);
+        res.put("reason", "실시간 시세 조회 실패 · 안전 보류");
         try {
             StockPriceDto p = kisStockService.fetchCurrentPrice(code).block();
             if (p == null) return res;
@@ -1196,7 +1298,9 @@ public class KisVtsTradeService {
             double chgRate = parseDouble(p.getChangeRate());
             double vol = parseDouble(p.getVolume());
             if (cur <= 0) return res;
+            res.put("blocked", false);
             res.put("livePrice", cur);
+            res.put("reason", "실시간 시세 확인");
 
             // 1. 위험/경고/정지/관리 종목 차단
             String warn = (p.getMarketWarning() != null ? p.getMarketWarning() : "") + " " + (p.getStockStatus() != null ? p.getStockStatus() : "");

@@ -117,6 +117,11 @@
 - **`v55.5` 총점 해석 기준 카드 & `75+ LONG` 예외 슬롯** ([NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java)):
   - `AI Breakdown Guide` 모달에 4칸 총점 해석 기준(`60~64 관심 후보` · `65~69 실전 매수 후보` · `70~74 S급 강력 시그널` · `75↑ 초희귀 대장주`) 추가.
   - `KisVtsTradeService`: 총점 **`75점↑`** + `LONG` 조건(`PatchTST ≥ 63` & `SmartMoney ≥ 45`) 동시 충족 시 기존 `LONG` 슬롯(`1개`)이 차 있어도 **예외 1슬롯 추가 허용(최대 2슬롯)** — 신규 매수·자동 승격 모두 적용.
+- **`v55.6` Codex Sol 리뷰 3건 반영 & `ai-remote` Codex stderr 분리** ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [bridge.py](file:///Projects/ai-remote/bridge.py)):
+  - **실체결가·수량 정합성**: `fetchExecutionByOrderNo`(`VTTC8001R`, 최대 2회 조회) 신설 → `BUY/SELL` 매매일지에 실제 `tot_ccld_qty`/`avg_prvs` 기록(미체결 시 `[접수대기·체결확인중]` 표기, 미체결 매도 예상금을 현금에 선반영 금지).
+  - **시세·지수 조회 실패 차단**: `fetchIndexChangeRate` 실패 시 `null` 반환 → 신규 매수 안전 보류(`[지수조회실패·매수보류]`); `evaluateLiveCandleEntry` 실패 시 `blocked=true` 차단(`fallbackPrice` 통과 금지).
+  - **전략별 손절선 분리**: `SCALP/SWING -3.0%` 유지, **`MID -5.0%`**, **`LONG -8.0%`** (`getStopLossPct`).
+  - **`ai-remote/bridge.py`**: `codex exec`의 `stderr`(배너·`bubblewrap` 경고·중복 로그)와 `stdout`(순수 최종 답변) 분리 → 앱 재설치/APK 재빌드 없이 서버 브리지 재시작만으로 깔끔하게 출력.
 
 ### 16. `Next-Leaders` `LIVE INTRADAY` → **`매수 후보 모니터`** 전면 교체 ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
 - `GET /api/admin/intelligence/next-leaders/candidates` 신설 (KIS API 호출 0회): `KisVtsTradeService` 실전 규칙(65점↑, 보유 여부, `MAX_HOLDINGS=7`, `kis_buy_hold_yn`, `determineStyle` `MID/SWING/SCALP`) 1:1 매칭 판정.
