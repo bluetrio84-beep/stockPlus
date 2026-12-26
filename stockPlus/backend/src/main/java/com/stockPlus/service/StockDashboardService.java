@@ -34,6 +34,7 @@ public class StockDashboardService {
     private final HoldingsMapper holdingsMapper; // 사용자 보유 현황 DB 매퍼
     private final AdminMapper adminMapper; // 시장 히트맵 및 업종 데이터 매퍼
     private final MacroCalendarService macroCalendarService; // 외부 경제캘린더 자동 수집 서비스
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate; // [v56.6] 확정 수급/BlackBox 조회용
 
     // [v36.50] 현재 로그인한 사용자 ID 조회 (v36.76 알림 보안 유연화 대응)
     private String getCurrentUsrId() {
@@ -484,6 +485,9 @@ public class StockDashboardService {
         List<String> targetStockDescriptions = new ArrayList<>();
         Set<String> processedCodes = new HashSet<>();
 
+        // [v56.6] 사용자의 최신 BlackBox 6축 AI 리포트 맵 미리 로드
+        Map<String, Map<String, Object>> blackboxMap = loadLatestBlackboxMap(usrId);
+
         // 1. 보유 종목 (Holdings) 우선 수집 (사용자의 실제 포트폴리오)
         try {
             List<Holdings> holdingsList = holdingsMapper.findByUsrId(usrId);
@@ -504,8 +508,9 @@ public class StockDashboardService {
                             : (h.getAvgPrice() != null ? String.format("%,.0f원", h.getAvgPrice().doubleValue()) : "시세확인중");
                         String avgStr = h.getAvgPrice() != null ? String.format("%,.0f원", h.getAvgPrice().doubleValue()) : "-";
                         
-                        targetStockDescriptions.add(String.format("[보유 종목] %s (종목코드: %s, 보유수량: %d주, 매수평단가: %s, 실시간현재가: %s)",
-                                name, code, h.getQuantity(), avgStr, priceStr));
+                        String extra = buildStockQuantSummary(code, blackboxMap);
+                        targetStockDescriptions.add(String.format("[보유 종목] %s (종목코드: %s, 보유수량: %d주, 매수평단가: %s, 실시간현재가: %s%s)",
+                                name, code, h.getQuantity(), avgStr, priceStr, extra));
                         processedCodes.add(code);
 
                         // 보유 종목 뉴스 검색 (상위 3개만)
@@ -540,8 +545,9 @@ public class StockDashboardService {
                                 ? String.format("%,.0f원", currentPrice)
                                 : "실시간 시세 확인중";
                         
-                        targetStockDescriptions.add(String.format("[관심 종목] %s (종목코드: %s, 실시간현재가: %s)",
-                                name, code, priceStr));
+                        String extra = buildStockQuantSummary(code, blackboxMap);
+                        targetStockDescriptions.add(String.format("[관심 종목] %s (종목코드: %s, 실시간현재가: %s%s)",
+                                name, code, priceStr, extra));
                         processedCodes.add(code);
 
                         if (targetStockDescriptions.size() <= 5) {
@@ -573,6 +579,81 @@ public class StockDashboardService {
             return insight;
         }
         return getSpecializedReport();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Map<String, Object>> loadLatestBlackboxMap(String usrId) {
+        Map<String, Map<String, Object>> result = new HashMap<>();
+        try {
+            List<String> rows = jdbcTemplate.queryForList(
+                "SELECT insight_text FROM user_market_insight WHERE USRID = ? AND insight_type = 'BLACKBOX' ORDER BY id DESC LIMIT 1",
+                String.class, usrId
+            );
+            if (!rows.isEmpty() && rows.get(0) != null && rows.get(0).trim().startsWith("[")) {
+                com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                List<Map<String, Object>> list = mapper.readValue(rows.get(0), List.class);
+                for (Map<String, Object> item : list) {
+                    Object sc = item.get("stockCode");
+                    if (sc != null) result.put(String.valueOf(sc).trim(), item);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[AI Report] Failed to load BlackBox map for {}: {}", usrId, e.getMessage());
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private String buildStockQuantSummary(String code, Map<String, Map<String, Object>> blackboxMap) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            // 1) daily_stock_investor 최근 5거래일 확정 수급 합계
+            List<Map<String, Object>> invRows = jdbcTemplate.queryForList(
+                "SELECT bsop_date, individual_net_buy, foreign_net_buy, institution_net_buy " +
+                "FROM daily_stock_investor WHERE stock_code = ? ORDER BY bsop_date DESC LIMIT 5",
+                code
+            );
+            if (!invRows.isEmpty()) {
+                long f5 = 0, i5 = 0, p5 = 0;
+                for (Map<String, Object> r : invRows) {
+                    f5 += r.get("foreign_net_buy") != null ? ((Number) r.get("foreign_net_buy")).longValue() : 0L;
+                    i5 += r.get("institution_net_buy") != null ? ((Number) r.get("institution_net_buy")).longValue() : 0L;
+                    p5 += r.get("individual_net_buy") != null ? ((Number) r.get("individual_net_buy")).longValue() : 0L;
+                }
+                String lastDt = String.valueOf(invRows.get(0).get("bsop_date"));
+                sb.append(String.format(", 최근5일확정수급(기준:%s): 외인 %+,d주 / 기관 %+,d주 / 개인 %+,d주", lastDt, f5, i5, p5));
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            // 2) 자체 BlackBox 6축 AI 점수 + 20일 세력 평단(VWAP) + 업종 상대강도
+            Map<String, Object> bb = blackboxMap.get(String.valueOf(code).trim());
+            if (bb != null) {
+                Object total = bb.get("total_score");
+                Object label = bb.get("signalLabel");
+                Map<String, Object> radar = (Map<String, Object>) bb.get("radar");
+                Map<String, Object> deep = (Map<String, Object>) bb.get("deep");
+                sb.append(String.format(", 자체AI총점: %s점[%s]", total != null ? total : "-", label != null ? label : "-"));
+                if (radar != null) {
+                    sb.append(String.format("(Q:%s L:%s T:%s P:%s X:%s S:%s)",
+                        radar.get("quant"), radar.get("lstm"), radar.get("tcn"),
+                        radar.get("patchtst"), radar.get("xgb"), radar.get("smart")));
+                }
+                if (deep != null) {
+                    Map<String, Object> whale = (Map<String, Object>) deep.get("whale");
+                    if (whale != null && whale.get("cost") != null && ((Number) whale.get("cost")).doubleValue() > 0) {
+                        sb.append(String.format(", 20일세력평단: %,.0f원(%s)",
+                            ((Number) whale.get("cost")).doubleValue(),
+                            whale.get("advice") != null ? whale.get("advice") : ""));
+                    }
+                    Map<String, Object> sector = (Map<String, Object>) deep.get("sector");
+                    if (sector != null && sector.get("advice") != null) {
+                        sb.append(String.format(", 업종상대강도: %s(%s)", sector.get("status"), sector.get("advice")));
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return sb.toString();
     }
 
     /**

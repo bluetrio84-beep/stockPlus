@@ -1,6 +1,16 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.5) - `BlackBox` (`my-dashboard`) 3축 가중치 동기화 & 더미/중단 수급 4종 전면 실데이터 교체 🛡️ 📊 💎
+## 🚀 최신 업데이트 현황 (v56.6) - `전담 AI 분석가`에 확정 5일 수급 + `BlackBox` 6축 + 20일 세력 평단(VWAP) + 업종 상대강도 결합 🤖 📊
+
+### 1. [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java)
+- `generateSpecialReportForUser()`에서 보유/관심 종목 프롬프트 조립 시 기존(수량·평단·현재가·뉴스)에 더해 아래 실측 데이터를 자동 합체:
+  - `loadLatestBlackboxMap()`: 최신 `BLACKBOX` 6축 AI 점수(`Q/L/T/P/X/S`), 총점·판정, **`20일 세력 평단(VWAP)`** 및 평단 이격도 코멘트, **업종/시장 5일 상대강도** 로드.
+  - `buildStockQuantSummary()`: `daily_stock_investor` 최근 5거래일 확정 수급 합계(외인/기관/개인) 및 BlackBox 요약을 종목 설명 문자열에 결합해 무료 Gemini가 뉴스+수급+자체 AI 점수를 통합 해석.
+- `stockplus-backend-1` 재빌드 및 배포 완료 (`31s`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.5) - `BlackBox` (`my-dashboard`) 3축 가중치 동기화 & 더미/중단 수급 4종 전면 실데이터 교체 🛡️ 📊 💎
 
 ### 1. [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py) 정합성 복구 4종
 - **`Q : AI : S(20%)` 3축 공식 동기화**: 기존 `Algo/AI` 2축 공식(`S` 누락)을 `NextLeaderEngine`과 100% 동일한 3축 공식(`NEUTRAL = 40/40/20`)으로 통일 + 로그 `P(25%)` 누락 복구.
