@@ -1,6 +1,24 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.3) - QLTX 16피처 재학습(`XGBoost-OOF Rank IC +0.0706`), `AI REVIEW` 개편 & `KB-REB` 괴리율 실측 반영 🧠 📊 💎
+## 🚀 최신 업데이트 현황 (v56.4) - `train_model.py` 최적 모델 저장 기준 `Val Loss → Val Rank IC` 전환 (`XGBoost-OOF IC +0.0948 / Top20 +1.57%`) & `TCN vs DLinear` 1:1 검증 🧠 🚀
+
+### 1. `TCN` vs `DLinear` 오프라인 1:1 벤치마크 (`Train <= 10/15`, `3d Purge`, `Val >= 10/20`)
+- **`TCN (5d, 16피처)`**: **`Rank IC +0.1044` / `Top20 +0.91%` / `Spread +1.22%`** (`ep07`) → **기존 `TCN` 유지 확정 (2.4배 압승)**
+- `DLinear (5d, 16피처)`: `Rank IC +0.0439` / `Top20 +0.55%` / `Spread +0.69%` (교체 불필요)
+- 원인 규명: 기존 `train_model.py`가 `Val Loss` 최소점(`ep01`)에서 조기 종료해 딥러닝 3인방이 워밍업 상태로만 저장되던 문제 확인.
+
+### 2. `v56.4` `Val Rank IC` 기반 조기 종료 적용 및 재학습 ([train_model.py](file:///Projects/stockPlus/collector/train_model.py))
+- `train_torch_model()`의 최적 에폭 선택 기준을 `Val Loss` → **`Spearman Val Rank IC`**로 전환.
+- 재학습 결과 (`2,022종목 / 245,403개 일봉`, `16m 47s`, `Val >= 20261120`, `43,553` 시퀀스):
+  - **`XGBoost-OOF` (`best_iter=118`)**: **`Rank IC +0.0948`** *(기존 `+0.0333`, 2.85배↑)* / **`Dir 53.16%`** / **`Top20 +1.57%`** / **`Spread +1.37%`**
+  - `PatchTST`: `Top20 +0.10% → +0.56%`, `IC -0.0143 → -0.0077` (`ep02`)
+  - `TCN`: `Top20 +0.05% → +0.29%`, `Dir 49.88% → 50.16%` (`ep15`)
+  - `4-Model Ens`: `IC -0.0171 → +0.0000`, `Top20 +0.08% → +0.36%`
+- `stockplus-collector-1` 재시작 및 `Next-Leaders` 리스코어 완료 (`saved=20 / candidates=22`, `65점↑` 정예 2종목: `네오위즈 68.0`, `유성기업 66.2`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.3) - QLTX 16피처 재학습(`XGBoost-OOF Rank IC +0.0706`), `AI REVIEW` 개편 & `KB-REB` 괴리율 실측 반영 🧠 📊 💎
 
 ### 1. 부동산 `KB vs REB` 시차(Lag) 실측 검증 및 괴리율 탭 고도화 ([RealEstateGapTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateGapTab.jsx))
 - `real_estate_weekly_trend` (`2026.05.08 ~ 2026.12.21`, 35주 × 201지역, 3,771쌍) 실측 결과: 평상시는 **동행(`lag=0 corr=0.9437`, 평균 `|괴리| 0.0277%p`)**, **`|KB-REB| ≥ 0.10%p` 이상 벌어질 때 4주 후 REB가 KB 방향으로 수렴한 비율 `65.0%` (`n=227`)**.

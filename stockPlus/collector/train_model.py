@@ -217,6 +217,7 @@ def train_torch_model(model, X_tr_t, y_tr_t, w_tr_t, X_va_t, y_va_t, epochs, bat
         shuffle=True,
     )
 
+    best_ic = -9.0
     best_loss = float('inf')
     best_state = None
     best_epoch = 0
@@ -246,7 +247,14 @@ def train_torch_model(model, X_tr_t, y_tr_t, w_tr_t, X_va_t, y_va_t, epochs, bat
                     v_preds.append(model(X_va_t[i:i + 4096]))
                 v_pred = torch.cat(v_preds, dim=0)
                 val_loss = criterion_raw(v_pred, y_va_t).mean().item()
-            if val_loss < best_loss - 1e-4:
+                vp_np = v_pred.squeeze(1).cpu().numpy()
+                vy_np = y_va_t.squeeze(1).cpu().numpy()
+                val_ic, _ = spearmanr(vp_np, vy_np)
+                if np.isnan(val_ic):
+                    val_ic = 0.0
+            # [v56.4] Val Loss 대신 실전 순위 일치도(Val Rank IC) 기준으로 최적 에폭 저장
+            if val_ic > best_ic + 1e-4:
+                best_ic = float(val_ic)
                 best_loss = val_loss
                 best_epoch = epoch + 1
                 best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
@@ -254,9 +262,9 @@ def train_torch_model(model, X_tr_t, y_tr_t, w_tr_t, X_va_t, y_va_t, epochs, bat
             else:
                 no_improve += 1
             if (epoch + 1) % 5 == 0 or epoch == epochs - 1:
-                print(f"{label} Epoch [{epoch+1:02d}/{epochs}] Train: {ep_loss/len(X_tr_t):.4f} | Val: {val_loss:.4f} (best={best_loss:.4f} @{best_epoch})")
+                print(f"{label} Epoch [{epoch+1:02d}/{epochs}] Train: {ep_loss/len(X_tr_t):.4f} | ValLoss: {val_loss:.4f} | ValIC: {val_ic:+.4f} (best={best_ic:+.4f} @{best_epoch})")
             if no_improve >= patience:
-                print(f"{label} Early stopping at epoch {epoch+1} (best Val={best_loss:.4f} @{best_epoch})")
+                print(f"{label} Early stopping at epoch {epoch+1} (best ValIC={best_ic:+.4f} @{best_epoch}, ValLoss={best_loss:.4f})")
                 break
         else:
             if (epoch + 1) == epochs:
