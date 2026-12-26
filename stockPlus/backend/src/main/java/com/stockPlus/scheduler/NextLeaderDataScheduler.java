@@ -53,11 +53,11 @@ public class NextLeaderDataScheduler {
     }
 
     private void executeFullSnapshot() {
-        log.info(">>> [NextLeaders] Starting 1,800 Stocks Analysis Snapshot...");
+        log.info(">>> [NextLeaders] Starting 2,050 Stocks Analysis Snapshot...");
         List<String> kospi800 = getTopStocks("KOSPI", 800);
-        List<String> kosdaq1000 = getTopStocks("KOSDAQ", 1000);
+        List<String> kosdaq1250 = getTopStocks("KOSDAQ", 1250);
         processStockBatch(kospi800, "J");
-        processStockBatch(kosdaq1000, "W");
+        processStockBatch(kosdaq1250, "W");
     }
 
     private List<String> getTopStocks(String marketType, int limit) {

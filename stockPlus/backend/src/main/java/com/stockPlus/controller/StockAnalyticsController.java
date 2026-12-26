@@ -199,7 +199,7 @@ public class StockAnalyticsController {
             Authentication authentication,
             @RequestParam(defaultValue = "30") int days) {
         validateAdmin(authentication);
-        int limitDays = Math.max(10, Math.min(90, days));
+        int limitDays = Math.max(5, Math.min(90, days));
 
         List<Map<String, Object>> raw = jdbcTemplate.queryForList(
                 "SELECT bsop_date, " +

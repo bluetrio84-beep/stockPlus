@@ -51,7 +51,7 @@ export default function MarketBreadthPanel() {
           </p>
         </div>
         <div className="flex items-center gap-1.5">
-          {[15, 30, 60].map((d) => (
+          {[5, 15, 30, 60].map((d) => (
             <button
               key={d}
               onClick={() => setDays(d)}
@@ -106,7 +106,7 @@ export default function MarketBreadthPanel() {
           {/* 히트맵 타일 캘린더 */}
           <div>
             <div className="text-[10px] font-black text-slate-500 uppercase mb-2">일자별 상승 체온 히트맵</div>
-            <div className="grid grid-cols-5 sm:grid-cols-10 lg:grid-cols-15 gap-1.5">
+            <div className={classNames('grid gap-1.5', days === 5 ? 'grid-cols-5' : 'grid-cols-5 sm:grid-cols-10 lg:grid-cols-15')}>
               {rows.map((r) => (
                 <div
                   key={r.bsopDate}

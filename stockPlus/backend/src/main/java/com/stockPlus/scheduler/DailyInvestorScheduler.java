@@ -121,7 +121,10 @@ public class DailyInvestorScheduler {
                 "  SELECT DISTINCT stock_code COLLATE utf8mb4_unicode_ci AS stock_code FROM stock_intraday_history " +
                 "  WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) " +
                 "  UNION " +
-                "  SELECT DISTINCT stock_code COLLATE utf8mb4_unicode_ci AS stock_code FROM watchlist" +
+                "  SELECT DISTINCT stock_code COLLATE utf8mb4_unicode_ci AS stock_code FROM watchlist " +
+                "  UNION " +
+                "  SELECT DISTINCT stock_code COLLATE utf8mb4_unicode_ci AS stock_code FROM daily_stock_investor " +
+                "  WHERE bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 30 DAY), '%Y%m%d')" +
                 ") u ORDER BY stock_code",
                 String.class
             );
