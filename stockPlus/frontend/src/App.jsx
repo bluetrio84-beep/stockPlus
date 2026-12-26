@@ -10,6 +10,7 @@ import AdminIntelligenceDashboard from "./components/AdminIntelligenceDashboard"
 import NextLeaderDashboard from "./components/NextLeaderDashboard";
 import AdminChartDashboard from "./components/AdminChartDashboard";
 import SmartMoneyDashboard from "./components/SmartMoneyDashboard";
+import StockScreener from "./components/StockScreener";
 import AdminAiPerformanceReport from "./components/AdminAiPerformanceReport";
 import DailyReportMagazine from "./components/DailyReportMagazine";
 import AdminFailureManagement from "./components/AdminFailureManagement";
@@ -66,6 +67,7 @@ function App() {
         <Route path="/admin/next-leaders" element={<AdminRoute><NextLeaderDashboard /></AdminRoute>} />
         <Route path="/admin/chart" element={<AdminRoute><AdminChartDashboard /></AdminRoute>} />
         <Route path="/admin/smart-money" element={<AdminRoute><SmartMoneyDashboard /></AdminRoute>} />
+        <Route path="/admin/screener" element={<AdminRoute><StockScreener /></AdminRoute>} />
         <Route path="/admin/system" element={<AdminRoute><AdminSystemManagement /></AdminRoute>} />
         <Route path="/admin/failure" element={<AdminRoute><AdminFailureManagement /></AdminRoute>} />
         <Route path="/admin/ai-usage" element={<AdminRoute><AdminAiUsageManagement /></AdminRoute>} />

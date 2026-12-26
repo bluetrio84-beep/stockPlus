@@ -1,6 +1,6 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
-import { Bell, BarChart2, Home, Sparkles, Tag, LogOut, Menu, X, Settings, LayoutDashboard, Brain, PieChart, Award, Activity, Newspaper, Book, ShieldAlert, Palette, ChevronRight, ChevronDown, TrendingUp, Building2, Bot } from 'lucide-react';
+import { Bell, BarChart2, Home, Sparkles, Tag, LogOut, Menu, X, Settings, LayoutDashboard, Brain, PieChart, Award, Activity, Newspaper, Book, ShieldAlert, Palette, ChevronRight, ChevronDown, TrendingUp, Building2, Bot, Filter } from 'lucide-react';
 import classNames from 'classnames';
 import { isAdmin } from '../api/authApi';
 
@@ -28,6 +28,7 @@ const LayoutDesktop = ({ logic }) => {
         navItems.push({ name: 'NEXT LEADERS', path: '/admin/next-leaders', icon: Award });
         navItems.push({ name: 'SECTOR TREEMAP', path: '/admin/chart', icon: BarChart2 });
         navItems.push({ name: 'SMART MONEY', path: '/admin/smart-money', icon: Sparkles });
+        navItems.push({ name: '조건검색 스크리너', path: '/admin/screener', icon: Filter });
         navItems.push({ name: 'AI 모의투자', path: '/paper-trading', icon: Bot });
         navItems.push({ name: '데이터 수집 관리', path: '/admin', icon: Activity });
         navItems.push({ name: '장애 관리', path: '/admin/failure', icon: ShieldAlert });

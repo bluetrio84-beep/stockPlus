@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import MarketBreadthPanel from './MarketBreadthPanel';
 import { LayoutDashboard, TrendingUp, Zap, PieChart, Activity, Sparkles, Target, ChevronLeft, ChevronRight, X, Brain, Gauge, ArrowUpRight, Anchor, ArrowUpCircle, ArrowDownCircle, HelpCircle, Info, Loader2, Compass, Navigation, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { getAuthHeader, fetchStockChart } from '../api/stockApi';
 import classNames from 'classnames';
@@ -681,6 +682,7 @@ const AdminIntelligenceDashboard = () => {
                         </table>
                     </div>
                 </div>
+                <MarketBreadthPanel />
             </div>
         );
     };

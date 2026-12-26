@@ -122,6 +122,10 @@
   - **시세·지수 조회 실패 차단**: `fetchIndexChangeRate` 실패 시 `null` 반환 → 신규 매수 안전 보류(`[지수조회실패·매수보류]`); `evaluateLiveCandleEntry` 실패 시 `blocked=true` 차단(`fallbackPrice` 통과 금지).
   - **전략별 손절선 분리**: `SCALP/SWING -3.0%` 유지, **`MID -5.0%`**, **`LONG -8.0%`** (`getStopLossPct`).
   - **`ai-remote/bridge.py`**: `codex exec`의 `stderr`(배너·`bubblewrap` 경고·중복 로그)와 `stdout`(순수 최종 답변) 분리 → 앱 재설치/APK 재빌드 없이 서버 브리지 재시작만으로 깔끔하게 출력.
+- **`v56.0` 전 종목(1,759개) 활용 신규 분석 화면 3종 구축** ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java), [InvestorTimelinePanel.jsx](file:///Projects/stockPlus/frontend/src/components/InvestorTimelinePanel.jsx), [MarketBreadthPanel.jsx](file:///Projects/stockPlus/frontend/src/components/MarketBreadthPanel.jsx), [StockScreener.jsx](file:///Projects/stockPlus/frontend/src/components/StockScreener.jsx)):
+  - **1) `SMART MONEY` → `수급 타임라인` 탭 추가**: `GET /api/admin/intelligence/investor-timeline` — `30/60/120거래일` 종가 + 외인/기관/개인 누적 순매수 + 공매도 비중/평단가 통합 차트 및 일자별 확정 수급 테이블.
+  - **2) `마켓 인텔리전스` → `30일 시장 체온계 · 수급 캘린더` 추가**: `GET /api/admin/intelligence/market-breadth` — 최근 `15/30/60거래일` 상승비율(%) 히트맵 타일 + 외인/기관 순매수 금액(`억원`) 복합 차트 + 거래대금(`조원`).
+  - **3) `조건검색 스크리너` (`/admin/screener`, PC·모바일 사이드바 추가)**: `GET /api/admin/intelligence/screener` (5분 캐시) — 1,759종목 확정 일봉 기준 `완전정배열 · 중기골크 · 단기골크 · 외인·기관 쌍끌이 · 외인/기관 순매수 · 거래량 2배↑ · 60일 신고가 근접(-5%) · 낙폭 반등 초입` 조합 필터 + 거래대금 하한 + 차트/수급 타임라인 즉시 연동.
 
 ### 16. `Next-Leaders` `LIVE INTRADAY` → **`매수 후보 모니터`** 전면 교체 ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
 - `GET /api/admin/intelligence/next-leaders/candidates` 신설 (KIS API 호출 0회): `KisVtsTradeService` 실전 규칙(65점↑, 보유 여부, `MAX_HOLDINGS=7`, `kis_buy_hold_yn`, `determineStyle` `MID/SWING/SCALP`) 1:1 매칭 판정.

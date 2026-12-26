@@ -2,17 +2,31 @@ import React, { useState, useEffect } from 'react';
 import { getAuthHeader, fetchStockPrice } from '../api/stockApi';
 import { Sparkles, Loader2, Calendar, TrendingUp, AlertCircle, Info, ArrowUpRight, BarChart3, Clock, LayoutDashboard, Search, ShieldAlert, Target, Users, Zap, CheckCircle2 } from 'lucide-react';
 import classNames from 'classnames';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { getStockStatusBadge } from '../utils/stockUtils';
+import InvestorTimelinePanel from './InvestorTimelinePanel';
 
 const SmartMoneyDashboard = () => {
     const navigate = useNavigate();
-    const [activeTab, setActiveTab] = useState('stealth'); // 'stealth' (세력 잠행 매집) | 'hallOfFame' (85%+ 명예의 전당)
+    const location = useLocation();
+    const params = new URLSearchParams(location.search);
+    const initialTab = params.get('tab') === 'timeline' ? 'timeline' : 'stealth';
+    const initialCode = params.get('code') || '005930';
+    const [activeTab, setActiveTab] = useState(initialTab); // 'stealth' | 'hallOfFame' | 'timeline'
+    const [timelineCode, setTimelineCode] = useState(initialCode);
     const [stocks, setStocks] = useState([]);
     const [stealthStocks, setStealthStocks] = useState([]);
     const [stockBadges, setStockBadges] = useState({});
     const [isLoading, setIsLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
+
+    useEffect(() => {
+        const sp = new URLSearchParams(location.search);
+        if (sp.get('tab') === 'timeline') {
+            setActiveTab('timeline');
+            if (sp.get('code')) setTimelineCode(sp.get('code'));
+        }
+    }, [location.search]);
 
     useEffect(() => {
         const userRole = localStorage.getItem('role');
@@ -149,6 +163,17 @@ const SmartMoneyDashboard = () => {
                         >
                             <Sparkles size={14} /> 85%+ 명예의 전당 ({stocks.length})
                         </button>
+                        <button
+                            onClick={() => setActiveTab('timeline')}
+                            className={classNames(
+                                "flex-1 sm:flex-none flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-black transition-all",
+                                activeTab === 'timeline'
+                                    ? "bg-cyan-600 text-white shadow-md shadow-cyan-600/30"
+                                    : "text-slate-400 hover:text-[var(--theme-text)]"
+                            )}
+                        >
+                            <BarChart3 size={14} /> 수급 타임라인
+                        </button>
                     </div>
 
                     <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -173,7 +198,11 @@ const SmartMoneyDashboard = () => {
                 </div>
             </header>
 
-            {/* 안내 배너 */}
+            {/* 안내 배너 / 타임라인 */}
+            {activeTab === 'timeline' ? (
+                <InvestorTimelinePanel initialCode={timelineCode} />
+            ) : (
+            <>
             {activeTab === 'stealth' ? (
                 <div className="bg-gradient-to-r from-indigo-950/40 via-indigo-900/20 to-transparent border border-indigo-500/30 rounded-2xl lg:rounded-3xl p-5 flex items-start gap-4 shadow-inner relative overflow-hidden shrink-0">
                     <div className="absolute top-[-20px] right-[-20px] opacity-10 rotate-12"><Target size={120} className="text-indigo-400" /></div>
@@ -392,6 +421,8 @@ const SmartMoneyDashboard = () => {
                     </div>
                 )}
             </div>
+            </>
+            )}
         </div>
     );
 };
