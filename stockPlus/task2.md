@@ -1,6 +1,31 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v17.43) - `DAILY REPORT MAGAZINE` 부활(5장 카드뉴스·블로그 자동화) & AI 모의투자 전략 슬롯/속도 고도화 📰 🤖 ⚡
+## 🚀 최신 업데이트 현황 (v56.3) - QLTX 16피처 재학습(`XGBoost-OOF Rank IC +0.0706`), `AI REVIEW` 개편 & `KB-REB` 괴리율 실측 반영 🧠 📊 💎
+
+### 1. 부동산 `KB vs REB` 시차(Lag) 실측 검증 및 괴리율 탭 고도화 ([RealEstateGapTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateGapTab.jsx))
+- `real_estate_weekly_trend` (`2026.05.08 ~ 2026.12.21`, 35주 × 201지역, 3,771쌍) 실측 결과: 평상시는 **동행(`lag=0 corr=0.9437`, 평균 `|괴리| 0.0277%p`)**, **`|KB-REB| ≥ 0.10%p` 이상 벌어질 때 4주 후 REB가 KB 방향으로 수렴한 비율 `65.0%` (`n=227`)**.
+- 차트 `±0.10%p` 점선 기준선, 노이즈 막대 회색 구분, `유의미한 괴리 · KB↑/REB↑ (수렴65%)` 배지 및 안내 문구 반영.
+
+### 2. `Next-Leaders AI REVIEW` 탭 전면 개편 ([AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
+- `getPastRecommendations`: `LIMIT 10`·`TOP10` 고정 해제 → **최근 검증 완료 100건** (전체 점수대, `is_top10`, `return_pct` 포함).
+- `getAiPerformanceSummary`: `avg_win_rate`, `avg_loss_rate` 추가 및 상단 KPI **5열** (`최근 30일 적중률`, `평균 수익률`, `손익비`, `이달의 최고 픽`, `전체 검증 완료`).
+- **점수대별 실측 성과 카드** (`70점↑ / 65~69 / 60~64 / 60점 미만`), **필터/정렬** (`전체/65↑/70↑`, `SUCCESS/FAIL`, `최신순/수익률순/손실순`), 30건씩 더 보기 추가.
+- `getAiModelPerformance`: 분별력 없던 `≥50점` → **`≥58점`** 기준 상향 및 모델 카드에 **`성공/모수`**(`wins/picked`) 표기.
+
+### 3. `v56.3` QLTX 신규 4피처 추가(12→16) · 재학습 및 가중치 분산 ([ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [train_model.py](file:///Projects/stockPlus/collector/train_model.py))
+- 오프라인 A/B 테스트(`Train <= 10/15`, `3d Purge`, `Val >= 10/20`, `89,073건`):
+  - `[A] 기존 회귀(12f)`: `RankIC +0.0589`, `Top20 +0.460%`, `Spread +0.658%`
+  - **`[B] 회귀 + 신규 4피처(16f)`**: **`RankIC +0.0612`, `Top20 +0.595% (+29%)`, `Spread +0.688%` (채택)**
+  - `[C] LambdaRank(rank:ndcg)+4f`: `RankIC -0.0401`, `Spread -0.241%` (탈락)
+- 추가 4피처 (2,000종목 100% 커버리지): `mkt_rel_ret_5d`, `smart_persist_5d`, `amt_surge_5d`, `pos_20d_high`.
+- **`2,022종목 / 245,403개 일봉` 재학습 완료** (`14m 59s`, `Val >= 20261120`, `43,553` 시퀀스):
+  - **`XGBoost-OOF`**: `Rank IC +0.0333 →` **`+0.0706`**, `Top20 +0.79% →` **`+1.26%`**, `Spread +0.49% →` **`+1.14%`**, `Dir 51.86%`
+  - `LSTM -0.0392`, `TCN -0.0093`, `PatchTST -0.0143` (16피처 `best @1` 과적합 → 다음 주 성적 확인 후 필요 시 `L/T/P 12피처` 분리 또는 학습률 조정 검토)
+- DB `collector_config` 가중치 **`L:15% / T:10% / P:25% / X:50%`** 분산 적용 및 `Next-Leaders` 리스코어 완료 (`saved=20 / candidates=32`, 65점↑ 6종목).
+
+---
+
+## 🚀 이전 업데이트 현황 (v17.43) - `DAILY REPORT MAGAZINE` 부활(5장 카드뉴스·블로그 자동화) & AI 모의투자 전략 슬롯/속도 고도화 📰 🤖 ⚡
 
 ### 1. `DAILY REPORT MAGAZINE` 부활 및 5장 인포그래픽 카드뉴스 · 네이버 블로그 임시저장 파이프라인
 - [DailyReportMagazineController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/DailyReportMagazineController.java), [DailyReportMagazineService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/DailyReportMagazineService.java), [DailyReportMagazine.jsx](file:///Projects/stockPlus/frontend/src/components/DailyReportMagazine.jsx), [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx):

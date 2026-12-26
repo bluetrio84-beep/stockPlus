@@ -16,7 +16,7 @@ DB_CONFIG = {
     'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'
 }
 
-# [v55.0] QLTX 공용 피처 정의 (학습/추론 100% 동일, program_ratio 분리 및 시장 레짐 추가)
+# [v56.3] QLTX 공용 피처 정의 (12 -> 16피처: 오프라인 A/B 검증 Top20% +29% 개선 4개 피처 추가)
 FEATURE_COLS = [
     'ret_1d',            # 1일 수익률 (%)
     'ma5_ratio',         # 5일 이평 괴리율 (%)
@@ -30,6 +30,10 @@ FEATURE_COLS = [
     'program_ratio',     # 프로그램 순매수 비중 (%, stock_intraday_history 분리)
     'mkt_ret_1d',        # 당일 유니버스 중앙값 수익률 (%)
     'rs_1d',             # 상대강도 = ret_1d - mkt_ret_1d (%)
+    'mkt_rel_ret_5d',    # [v56.3] 5일 시장 대비 초과 모멘텀 (%)
+    'smart_persist_5d',  # [v56.3] 최근 5거래일 외인+기관 순매수 양수 지속 비율 (0~1)
+    'amt_surge_5d',      # [v56.3] 5일 평균 대비 거래대금 급증률 (log1p)
+    'pos_20d_high',      # [v56.3] 20일 고점 대비 이격도 (%)
 ]
 MODEL_FILES = [
     'stock_scaler.gz',
@@ -40,8 +44,8 @@ MODEL_FILES = [
 ]
 
 
-def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0):
-    """단일 종목 시계열(과거 -> 최근 정렬)에 대해 12개 정상 시계열 피처 산출"""
+def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0, mkt_ret_5d_map=None, default_mkt_ret_5d=0.0):
+    """단일 종목 시계열(과거 -> 최근 정렬)에 대해 16개 정상 시계열 피처 산출"""
     g = df.copy()
     for col in ['close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']:
         if col not in g.columns:
@@ -82,6 +86,24 @@ def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0):
             g['mkt_ret_1d'] = float(default_mkt_ret)
     g['mkt_ret_1d'] = g['mkt_ret_1d'].clip(-10.0, 10.0)
     g['rs_1d'] = (g['ret_1d'] - g['mkt_ret_1d']).clip(-15.0, 15.0)
+
+    # [v56.3] 100% 커버리지 신규 4피처 (A/B 검증 Top20% +29% 개선)
+    ret_5d = (g['close_price'].pct_change(5) * 100.0).replace([np.inf, -np.inf], 0.0).fillna(0.0).clip(-30.0, 30.0)
+    if mkt_ret_5d_map is not None and 'bsop_date' in g.columns:
+        mkt_5d = g['bsop_date'].astype(str).map(mkt_ret_5d_map).fillna(default_mkt_ret_5d).astype(float)
+    else:
+        mkt_5d = float(default_mkt_ret_5d)
+    g['mkt_rel_ret_5d'] = (ret_5d - mkt_5d).clip(-30.0, 30.0)
+
+    smart_flow = g['foreign_net_buy'] + g['institution_net_buy']
+    g['smart_persist_5d'] = (smart_flow > 0).astype(float).rolling(5, min_periods=1).mean()
+
+    amt = g['close_price'] * g['volume']
+    amt5 = amt.rolling(5, min_periods=1).mean().replace(0, np.nan)
+    g['amt_surge_5d'] = np.log1p((amt / amt5).fillna(1.0).clip(0.05, 10.0))
+
+    high20 = g['close_price'].rolling(20, min_periods=1).max().replace(0, np.nan)
+    g['pos_20d_high'] = ((g['close_price'] / high20 - 1.0) * 100.0).fillna(0.0).clip(-40.0, 0.0)
     return g
 
 
@@ -379,8 +401,10 @@ class AIEngine:
                 past_df.loc[past_df.index[-1], 'mkt_ret_1d'] = float(np.clip(mkt_ret_1d, -10.0, 10.0))
                 past_df.loc[past_df.index[-1], 'rs_1d'] = float(np.clip(past_df.iloc[-1]['ret_1d'] - past_df.iloc[-1]['mkt_ret_1d'], -15.0, 15.0))
 
-            if self.input_size == 12:
+            if self.input_size == len(FEATURE_COLS):
                 feat_cols = FEATURE_COLS
+            elif self.input_size == 12:
+                feat_cols = FEATURE_COLS[:12]
             else:
                 # 구버전 6피처 스케일러 호환 안전장치
                 past_df['retail_ratio'] = 0.0
@@ -417,8 +441,11 @@ class AIEngine:
             if self.xgb_model is not None:
                 try:
                     n_meta = int(getattr(self.xgb_model, 'n_features_in_', 0))
-                    if n_meta == 15:
+                    if n_meta == 3 + len(seq_df.columns):
                         meta_features = [lstm_pred, tcn_pred, patchtst_pred] + list(scaled_seq[-1, :])
+                        xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
+                    elif n_meta == 15 and len(seq_df.columns) >= 12:
+                        meta_features = [lstm_pred, tcn_pred, patchtst_pred] + list(scaled_seq[-1, :12])
                         xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
                     elif n_meta == 8:
                         meta_features = [lstm_pred, tcn_pred] + list(scaled_seq[-1, :])

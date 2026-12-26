@@ -209,34 +209,45 @@
 
     <select id="getAiModelPerformance" resultType="map">
         SELECT 'LSTM' as model_name,
-        COALESCE(ROUND(COUNT(CASE WHEN lstm_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN lstm_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as hit_rate,
+        COUNT(CASE WHEN lstm_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
+        COUNT(CASE WHEN lstm_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END) as picked,
+        COALESCE(ROUND(COUNT(CASE WHEN lstm_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN lstm_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(weight_lstm * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
         FROM ai_next_leaders
         UNION ALL
         SELECT 'TCN' as model_name,
-        COALESCE(ROUND(COUNT(CASE WHEN tcn_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN tcn_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as hit_rate,
+        COUNT(CASE WHEN tcn_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
+        COUNT(CASE WHEN tcn_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END) as picked,
+        COALESCE(ROUND(COUNT(CASE WHEN tcn_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN tcn_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(weight_tcn * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
         FROM ai_next_leaders
         UNION ALL
         SELECT 'XGB' as model_name,
-        COALESCE(ROUND(COUNT(CASE WHEN xgb_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN xgb_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as hit_rate,
+        COUNT(CASE WHEN xgb_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
+        COUNT(CASE WHEN xgb_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END) as picked,
+        COALESCE(ROUND(COUNT(CASE WHEN xgb_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN xgb_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(weight_xgb * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
         FROM ai_next_leaders
         UNION ALL
         SELECT 'PatchTST' as model_name,
-        COALESCE(ROUND(COUNT(CASE WHEN patchtst_score >= 50 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN patchtst_score >= 50 AND hit_result != 'PENDING' THEN 1 END), 0) * 100, 1), 0) as hit_rate,
+        COUNT(CASE WHEN patchtst_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
+        COUNT(CASE WHEN patchtst_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END) as picked,
+        COALESCE(ROUND(COUNT(CASE WHEN patchtst_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN patchtst_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(COALESCE(weight_patchtst, 0.25) * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
         FROM ai_next_leaders
     </select>
     <select id="getPastRecommendations" resultType="map">
-        SELECT stock_code, stock_name, total_score, price_at_recom, price_after_3d, hit_result, DATE_FORMAT(captured_at, '%m.%d') as date
+        SELECT stock_code, stock_name, total_score, price_at_recom, price_after_3d, hit_result,
+               COALESCE(is_top10, 'N') as is_top10,
+               ROUND(CASE WHEN price_at_recom > 0 THEN ((price_after_3d - price_at_recom) / price_at_recom) * 100 ELSE 0 END, 2) as return_pct,
+               DATE_FORMAT(captured_at, '%m.%d') as date
         FROM ai_next_leaders
-        WHERE hit_result != 'PENDING' AND is_top10 = 'Y'
-        ORDER BY captured_at DESC, total_score DESC LIMIT 10
+        WHERE hit_result IN ('SUCCESS', 'FAIL') AND price_at_recom > 0
+        ORDER BY captured_at DESC, total_score DESC LIMIT 100
     </select>
     <select id="getHolidaysByYear" resultType="map">
         SELECT * FROM market_holidays WHERE holiday_year = #{year} ORDER BY holiday_date ASC
@@ -374,6 +385,8 @@
             COUNT(CASE WHEN hit_result = 'SUCCESS' THEN 1 END) as success_cnt,
             ROUND(COUNT(CASE WHEN hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(*), 0) * 100, 1) as overall_hit_rate,
             ROUND(AVG(CASE WHEN hit_result != 'PENDING' AND price_at_recom > 0 THEN (price_after_3d - price_at_recom) / price_at_recom * 100 END), 2) as avg_return_rate,
+            ROUND(AVG(CASE WHEN hit_result = 'SUCCESS' AND price_at_recom > 0 THEN (price_after_3d - price_at_recom) / price_at_recom * 100 END), 2) as avg_win_rate,
+            ROUND(AVG(CASE WHEN hit_result = 'FAIL' AND price_at_recom > 0 THEN (price_after_3d - price_at_recom) / price_at_recom * 100 END), 2) as avg_loss_rate,
             COALESCE((
                 SELECT ROUND(COUNT(CASE WHEN hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(*), 0) * 100, 1)
                 FROM ai_next_leaders

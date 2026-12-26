@@ -106,17 +106,21 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
 
     print(f">>> [Merged Data] Investor: {len(df_inv):,} | Intraday bars: {len(df_intra):,} | Unique bars: {len(df):,} | Stocks: {df['stock_code'].nunique()}")
 
-    # 1) 일별 유니버스 중앙값 1일 수익률(시장 레짐) 산출
+    # 1) 일별 유니버스 중앙값 1일/5일 수익률(시장 레짐) 산출
     df['raw_ret_1d'] = df.groupby('stock_code')['close_price'].pct_change() * 100.0
     df['raw_ret_1d'] = df['raw_ret_1d'].replace([np.inf, -np.inf], np.nan).clip(-15.0, 15.0)
     mkt_ret_map = df.groupby('bsop_date')['raw_ret_1d'].median().fillna(0.0).to_dict()
 
-    # 2) 종목별 12개 피처 + 원시 3거래일 미래 수익률 생성
+    df['raw_ret_5d'] = df.groupby('stock_code')['close_price'].pct_change(5) * 100.0
+    df['raw_ret_5d'] = df['raw_ret_5d'].replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
+    mkt_ret_5d_map = df.groupby('bsop_date')['raw_ret_5d'].median().fillna(0.0).to_dict()
+
+    # 2) 종목별 16개 피처 + 원시 3거래일 미래 수익률 생성
     feat_dfs = []
     for code, grp in df.groupby('stock_code', sort=False):
         if len(grp) < seq_len + horizon + 2:
             continue
-        g = compute_stock_features(grp, mkt_ret_map=mkt_ret_map)
+        g = compute_stock_features(grp, mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map)
         g['raw_target_3d'] = ((g['close_price'].shift(-horizon) - g['close_price']) / g['close_price'] * 100.0).clip(-20.0, 20.0)
         feat_dfs.append(g)
 

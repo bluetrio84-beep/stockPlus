@@ -31,6 +31,10 @@ const NextLeaderDashboard = () => {
 
     const [reviewData, setReviewData] = useState({ modelPerformance: [], pastRecommendations: [], summary: {} });
     const [aiStrategyMode, setAiStrategyMode] = useState('BALANCED');
+    const [reviewMinScore, setReviewMinScore] = useState(0); // 0 | 65 | 70
+    const [reviewResultFilter, setReviewResultFilter] = useState('ALL'); // 'ALL' | 'SUCCESS' | 'FAIL'
+    const [reviewSort, setReviewSort] = useState('date'); // 'date' | 'ret_desc' | 'ret_asc'
+    const [reviewLimit, setReviewLimit] = useState(30);
 
     useEffect(() => {
         fetch('/api/admin/collector/config', { headers: getAuthHeader() })
@@ -453,10 +457,45 @@ const NextLeaderDashboard = () => {
 
     const renderReviewTab = () => {
         const s = reviewData.summary || {};
+        const allPast = (reviewData.pastRecommendations || []).map(item => {
+            const ret = item.return_pct !== undefined && item.return_pct !== null
+                ? Number(item.return_pct)
+                : (item.price_at_recom > 0 ? ((item.price_after_3d - item.price_at_recom) / item.price_at_recom) * 100 : 0);
+            return { ...item, _ret: ret, _score: Number(item.total_score || 0) };
+        });
+
+        // 점수 구간별 실제 성과 비교 (최근 검증 100건 기준)
+        const bands = [
+            { label: '70점↑ (S급)', test: x => x._score >= 70, cls: 'text-rose-400 border-rose-500/30 bg-rose-500/10' },
+            { label: '65~69점 (매수후보)', test: x => x._score >= 65 && x._score < 70, cls: 'text-amber-400 border-amber-500/30 bg-amber-500/10' },
+            { label: '60~64점 (관심)', test: x => x._score >= 60 && x._score < 65, cls: 'text-indigo-400 border-indigo-500/30 bg-indigo-500/10' },
+            { label: '60점 미만', test: x => x._score < 60, cls: 'text-slate-400 border-slate-600/40 bg-slate-700/20' },
+        ].map(b => {
+            const rows = allPast.filter(b.test);
+            const wins = rows.filter(r => r.hit_result === 'SUCCESS').length;
+            const avgRet = rows.length ? (rows.reduce((a, r) => a + r._ret, 0) / rows.length) : 0;
+            return { ...b, cnt: rows.length, hitRate: rows.length ? (wins / rows.length * 100).toFixed(1) : '-', avgRet: rows.length ? avgRet.toFixed(2) : '-' };
+        });
+
+        // 필터 + 정렬 적용
+        const filteredPast = allPast
+            .filter(x => x._score >= reviewMinScore)
+            .filter(x => reviewResultFilter === 'ALL' ? true : x.hit_result === reviewResultFilter)
+            .sort((a, b) => {
+                if (reviewSort === 'ret_desc') return b._ret - a._ret;
+                if (reviewSort === 'ret_asc') return a._ret - b._ret;
+                return 0; // 기본: 서버 정렬(최신순)
+            });
+
+        const avgRetVal = Number(s.avg_return_rate || 0);
+        const avgWin = Number(s.avg_win_rate || 0);
+        const avgLoss = Number(s.avg_loss_rate || 0);
+        const payoffRatio = avgLoss < 0 ? (avgWin / Math.abs(avgLoss)).toFixed(2) : '-';
+
         return (
         <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-4 lg:gap-6 animate-in slide-in-from-bottom-4 duration-500 pb-10 px-1">
-            {/* [v16.50] 사후 검증 종합 성적 카드 */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
+            {/* 사후 검증 종합 성적 카드 (5열) */}
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1">
                     <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1">
                         <Target size={12} className="text-emerald-400" /> 최근 30일 적중률
@@ -464,7 +503,27 @@ const NextLeaderDashboard = () => {
                     <span className="text-xl lg:text-2xl font-black font-mono text-emerald-400 tracking-tight">
                         {s.recent_30d_hit_rate || 0}%
                     </span>
-                    <span className="text-[9px] text-slate-500 font-bold">검증 기준: T+2일 이내 수익권</span>
+                    <span className="text-[9px] text-slate-500 font-bold">누적 평균 승률 {s.overall_hit_rate || 0}%</span>
+                </div>
+
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1">
+                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1">
+                        <TrendingUp size={12} className="text-rose-400" /> 평균 수익률 (T+2)
+                    </span>
+                    <span className={classNames("text-xl lg:text-2xl font-black font-mono tracking-tight", avgRetVal >= 0 ? "text-rose-400" : "text-blue-400")}>
+                        {avgRetVal >= 0 ? '+' : ''}{avgRetVal.toFixed(2)}%
+                    </span>
+                    <span className="text-[9px] text-slate-500 font-bold">전체 검증 건 평균</span>
+                </div>
+
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1">
+                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1">
+                        <Activity size={12} className="text-amber-400" /> 손익비 (승 / 패)
+                    </span>
+                    <span className="text-xl lg:text-2xl font-black font-mono text-amber-400 tracking-tight">
+                        {payoffRatio === '-' ? '-' : `${payoffRatio} : 1`}
+                    </span>
+                    <span className="text-[9px] text-slate-500 font-bold">승 {avgWin > 0 ? `+${avgWin}%` : '-'} / 패 {avgLoss < 0 ? `${avgLoss}%` : '-'}</span>
                 </div>
 
                 <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1">
@@ -479,26 +538,42 @@ const NextLeaderDashboard = () => {
                     </span>
                 </div>
 
-                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1">
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1 col-span-2 lg:col-span-1">
                     <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1">
-                        <CheckCircle2 size={12} className="text-indigo-400" /> 전체 검증 완료 종목
+                        <CheckCircle2 size={12} className="text-indigo-400" /> 전체 검증 완료
                     </span>
                     <span className="text-xl lg:text-2xl font-black font-mono text-indigo-400 tracking-tight">
-                        {s.total_evaluated ? Number(s.total_evaluated).toLocaleString() : 0}개
+                        {s.total_evaluated ? Number(s.total_evaluated).toLocaleString() : 0}건
                     </span>
-                    <span className="text-[9px] text-slate-500 font-bold">성공 {s.success_cnt || 0}회 확정</span>
-                </div>
-
-                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 shadow-xl flex flex-col gap-1">
-                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1">
-                        <TrendingUp size={12} className="text-cyan-400" /> 누적 평균 승률
-                    </span>
-                    <span className="text-xl lg:text-2xl font-black font-mono text-cyan-400 tracking-tight">
-                        {s.overall_hit_rate || 0}%
-                    </span>
-                    <span className="text-[9px] text-slate-500 font-bold">T+2 사후 누적 통계</span>
+                    <span className="text-[9px] text-slate-500 font-bold">성공 {s.success_cnt || 0}건 확정</span>
                 </div>
             </div>
+
+            {/* 점수 구간별 실제 성과 비교 */}
+            {allPast.length > 0 && (
+                <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 lg:p-5 shadow-xl">
+                    <div className="flex items-center justify-between mb-3">
+                        <h4 className="text-xs font-black text-[var(--theme-text)] uppercase tracking-wider flex items-center gap-2">
+                            <Target size={14} className="text-indigo-400" /> 점수대별 실측 성과 (최근 검증 {allPast.length}건)
+                        </h4>
+                        <span className="text-[10px] text-slate-500 font-bold">기준: 65점↑ 실전 매수 후보</span>
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        {bands.map((b) => (
+                            <div key={b.label} className={classNames("rounded-xl border p-3 flex flex-col gap-1", b.cls)}>
+                                <div className="text-[11px] font-black">{b.label}</div>
+                                <div className="flex items-baseline justify-between mt-1">
+                                    <span className="text-lg font-black font-mono">{b.hitRate === '-' ? '-' : `${b.hitRate}%`}</span>
+                                    <span className={classNames("text-xs font-black font-mono", Number(b.avgRet) > 0 ? "text-rose-400" : Number(b.avgRet) < 0 ? "text-blue-400" : "text-slate-400")}>
+                                        {b.avgRet === '-' ? '-' : `${Number(b.avgRet) >= 0 ? '+' : ''}${b.avgRet}%`}
+                                    </span>
+                                </div>
+                                <div className="text-[10px] opacity-75 font-bold">표본 {b.cnt}건</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                 {reviewData.modelPerformance.map((m, i) => {
@@ -508,11 +583,9 @@ const NextLeaderDashboard = () => {
                     const textColor = m.model_name === 'LSTM' ? 'text-indigo-600'
                         : (m.model_name === 'TCN' ? 'text-rose-600'
                         : (m.model_name === 'PatchTST' ? 'text-violet-500' : 'text-cyan-600'));
-                    const radius = 32;
-                    const circumference = 2 * Math.PI * radius;
 
                     return (
-                        <div key={i} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-3xl p-5 shadow-xl flex flex-col items-center gap-4 group hover:border-indigo-500/30 transition-all overflow-hidden">
+                        <div key={i} className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-5 shadow-xl flex flex-col items-center gap-4 group hover:border-indigo-500/30 transition-all overflow-hidden">
                             <div className="flex justify-center w-full items-center">
                                 <h4 className="text-[var(--theme-text)] font-black text-xs lg:text-sm uppercase tracking-[0.15em] flex items-center gap-2 transition-colors">
                                     <Brain size={16} style={{ color }} /> {m.model_name} Engine
@@ -543,11 +616,13 @@ const NextLeaderDashboard = () => {
                                 </div>
                             </div>
 
-                            <div className="w-full pt-4 border-t border-[var(--theme-border)] transition-colors duration-500/50 flex flex-col items-center gap-1">
+                            <div className="w-full pt-4 border-t border-[var(--theme-border)]/50 flex flex-col items-center gap-1">
                                 <p className={classNames("text-[10px] font-black uppercase tracking-widest text-center transition-colors", m.hit_rate >= 70 ? "text-emerald-600" : (m.hit_rate >= 50 ? "text-indigo-600" : "text-amber-600"))}>
                                     {m.hit_rate >= 70 ? "High Reliability" : (m.hit_rate >= 50 ? "Stable Performance" : "Calibration Required")}
                                 </p>
-                                <span className="text-[10px] text-slate-500 font-mono italic text-center transition-colors">Real-time Influence Monitor</span>
+                                <span className="text-[10px] text-slate-400 font-mono font-bold text-center transition-colors">
+                                    ≥58점 기준 · 성공 {m.wins ?? 0}/{m.picked ?? 0}건
+                                </span>
                             </div>
                         </div>
                     );
@@ -555,96 +630,154 @@ const NextLeaderDashboard = () => {
             </div>
 
             {reviewData.modelPerformance?.length > 0 && reviewData.modelPerformance[0].tuning_reason && (
-                <div className="bg-indigo-600/10 border border-indigo-500/20 rounded-2xl lg:rounded-3xl p-6 lg:p-8 flex items-start gap-5 shadow-inner animate-in fade-in slide-in-from-top-4 duration-700 transition-colors">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 flex items-center justify-center shrink-0 border border-indigo-500/30 transition-colors">
-                        <Sparkles className="text-indigo-600" size={28} />
+                <div className="bg-indigo-600/10 border border-indigo-500/20 rounded-2xl lg:rounded-3xl p-5 lg:p-6 flex items-start gap-4 shadow-inner">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-500/20 flex items-center justify-center shrink-0 border border-indigo-500/30">
+                        <Sparkles className="text-indigo-600" size={22} />
                     </div>
                     <div>
-                        <h4 className="text-indigo-600 font-black text-xs lg:text-sm uppercase tracking-widest mb-2 flex items-center gap-2 transition-colors">
-                            AI Model Tuning Strategy <span className="text-[11px] text-slate-500 font-normal normal-case italic transition-colors">(Sunday 21:00 Updated)</span>
+                        <h4 className="text-indigo-600 font-black text-xs uppercase tracking-widest mb-1 flex items-center gap-2">
+                            AI Model Tuning Strategy <span className="text-[10px] text-slate-500 font-normal normal-case italic">(Sunday 21:00 Updated)</span>
                         </h4>
-                        <p className="text-[var(--theme-text)] text-sm lg:text-base leading-relaxed font-black transition-colors">
+                        <p className="text-[var(--theme-text)] text-xs lg:text-sm leading-relaxed font-black">
                             {reviewData.modelPerformance[0].tuning_reason}
                         </p>
                     </div>
                 </div>
             )}
 
-            <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-2xl lg:rounded-3xl p-5 lg:p-8 shadow-2xl flex flex-col gap-6">
-                <div className="flex items-center justify-between border-b border-[var(--theme-border)] transition-colors duration-500 pb-4">
+            <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-2xl lg:rounded-3xl p-5 lg:p-8 shadow-2xl flex flex-col gap-5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[var(--theme-border)] pb-4">
                     <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20">
                             <CheckCircle2 className="text-emerald-500" size={22} />
                         </div>
                         <div>
-                            <h3 className="text-[var(--theme-text)] font-black text-lg uppercase tracking-tighter transition-colors">AI 사후 복기 리포트</h3>
-                            <p className="text-[10px] text-slate-500 font-mono italic transition-colors">Past 10 Validated Results</p>
+                            <h3 className="text-[var(--theme-text)] font-black text-lg uppercase tracking-tighter">AI 사후 복기 리포트</h3>
+                            <p className="text-[10px] text-slate-500 font-mono italic">
+                                Showing {Math.min(reviewLimit, filteredPast.length)} / {filteredPast.length} validated picks (T+2)
+                            </p>
                         </div>
                     </div>
-                    <div className="text-right hidden sm:block">
-                        <span className="text-[10px] font-black text-slate-500 uppercase block">Verification Window</span>
-                        <span className="text-xs text-indigo-400 font-bold">T+2 Trading Days</span>
+
+                    {/* 필터 바 */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {[{ v: 0, l: '전체점수' }, { v: 65, l: '65점↑' }, { v: 70, l: '70점↑' }].map(f => (
+                            <button
+                                key={f.v}
+                                onClick={() => setReviewMinScore(f.v)}
+                                className={classNames(
+                                    'px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all',
+                                    reviewMinScore === f.v ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-[var(--theme-bg)] border-[var(--theme-border)] text-slate-400'
+                                )}
+                            >
+                                {f.l}
+                            </button>
+                        ))}
+                        <span className="w-px h-4 bg-slate-700 mx-0.5 hidden sm:inline-block" />
+                        {[{ v: 'ALL', l: '전체' }, { v: 'SUCCESS', l: 'SUCCESS' }, { v: 'FAIL', l: 'FAIL' }].map(f => (
+                            <button
+                                key={f.v}
+                                onClick={() => setReviewResultFilter(f.v)}
+                                className={classNames(
+                                    'px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all',
+                                    reviewResultFilter === f.v
+                                        ? (f.v === 'SUCCESS' ? 'bg-rose-600 border-rose-600 text-white' : f.v === 'FAIL' ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-600 border-slate-500 text-white')
+                                        : 'bg-[var(--theme-bg)] border-[var(--theme-border)] text-slate-400'
+                                )}
+                            >
+                                {f.l}
+                            </button>
+                        ))}
+                        <span className="w-px h-4 bg-slate-700 mx-0.5 hidden sm:inline-block" />
+                        <select
+                            value={reviewSort}
+                            onChange={e => setReviewSort(e.target.value)}
+                            className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-lg px-2 py-1 text-[10px] font-black text-[var(--theme-text)] focus:outline-none"
+                        >
+                            <option value="date">최신순</option>
+                            <option value="ret_desc">수익률 높은순</option>
+                            <option value="ret_asc">수익률 낮은순</option>
+                        </select>
                     </div>
                 </div>
                 
-                <div className="space-y-3">
-                    {reviewData.pastRecommendations.length > 0 ? reviewData.pastRecommendations.map((item, idx) => (
-                        <div key={idx} className="flex items-center justify-between p-4 bg-[var(--theme-bg)] transition-colors duration-500/50 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 hover:border-indigo-500/30 transition-all group shadow-inner">
-                            <div className="flex items-center gap-4">
-                                <div className="text-[10px] font-black text-slate-500 bg-[var(--theme-header)] transition-colors duration-500 px-3 py-1.5 rounded-lg border border-[var(--theme-border)] transition-colors duration-500 shadow-sm group-hover:text-indigo-400 transition-colors">{item.date}</div>
-                                <div className="cursor-pointer group/stockname" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}>
-                                    <div className="text-sm lg:text-base font-black text-[var(--theme-text)] mb-0.5 group-hover/stockname:text-indigo-400 transition-colors flex items-center gap-1.5">
+                <div className="space-y-2.5">
+                    {filteredPast.length > 0 ? filteredPast.slice(0, reviewLimit).map((item, idx) => (
+                        <div key={idx} className="flex items-center justify-between p-3.5 bg-[var(--theme-bg)]/50 rounded-xl border border-[var(--theme-border)] hover:border-indigo-500/30 transition-all group shadow-inner">
+                            <div className="flex items-center gap-3 min-w-0">
+                                <div className="text-[10px] font-black text-slate-500 bg-[var(--theme-header)] px-2.5 py-1 rounded-lg border border-[var(--theme-border)] shadow-sm group-hover:text-indigo-400 shrink-0">{item.date}</div>
+                                <div className="cursor-pointer group/stockname min-w-0" onClick={() => navigate(`/stock/${item.stock_code}`, { state: { stockName: item.stock_name, fromLabel: '넥스트리더스' } })}>
+                                    <div className="text-sm lg:text-base font-black text-[var(--theme-text)] mb-0.5 group-hover/stockname:text-indigo-400 transition-colors flex items-center gap-1.5 truncate">
                                         {item.stock_name}
-                                        <ArrowUpRight size={14} className="opacity-0 group-hover/stockname:opacity-100 transition-opacity" />
+                                        {item.is_top10 === 'Y' && (
+                                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">TOP10</span>
+                                        )}
+                                        <ArrowUpRight size={14} className="opacity-0 group-hover/stockname:opacity-100 transition-opacity shrink-0" />
                                     </div>
-                                    <div className="flex items-center gap-2 transition-colors">
-                                        <span className="text-[9px] text-[var(--theme-point)] font-black font-mono px-1.5 py-0.5 bg-[var(--theme-point)]/10 rounded border border-[var(--theme-point)]/20 uppercase transition-colors">Final Score: {item.total_score.toFixed(1)}</span>
+                                    <div className="flex items-center gap-2">
+                                        <span className={classNames(
+                                            "text-[9px] font-black font-mono px-1.5 py-0.5 rounded border uppercase",
+                                            item._score >= 70 ? "text-rose-400 bg-rose-500/10 border-rose-500/20"
+                                            : item._score >= 65 ? "text-amber-400 bg-amber-500/10 border-amber-500/20"
+                                            : "text-[var(--theme-point)] bg-[var(--theme-point)]/10 border-[var(--theme-point)]/20"
+                                        )}>
+                                            Score {item._score.toFixed(1)}
+                                        </span>
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex items-center gap-4 lg:gap-10">
-                                <div className="text-right hidden md:block transition-colors">
-                                    <div className="text-[9px] text-slate-500 uppercase font-black mb-1 transition-colors">Price Trajectory</div>
-                                    <div className="text-xs text-[var(--theme-text)] font-black flex items-center gap-2 bg-[var(--theme-header)] transition-colors duration-500 px-2 py-1 rounded-lg border border-[var(--theme-border)] transition-colors duration-500 shadow-sm">
-                                        <span>{item.price_at_recom.toLocaleString()}</span>
+                            <div className="flex items-center gap-3 lg:gap-8 shrink-0">
+                                <div className="text-right hidden md:block">
+                                    <div className="text-[9px] text-slate-500 uppercase font-black mb-0.5">Price Trajectory</div>
+                                    <div className="text-xs text-[var(--theme-text)] font-black flex items-center gap-1.5 bg-[var(--theme-header)] px-2 py-1 rounded-lg border border-[var(--theme-border)] shadow-sm">
+                                        <span>{Number(item.price_at_recom || 0).toLocaleString()}</span>
                                         <ArrowUpRight size={12} className="text-slate-400" />
-                                        <span>{item.price_after_3d.toLocaleString()}</span>
+                                        <span>{Number(item.price_after_3d || 0).toLocaleString()}</span>
                                     </div>
                                 </div>
                                 <div className="text-right w-24">
-                                    <div className={classNames("text-base lg:text-xl font-black flex items-center justify-end gap-1 tracking-tighter", 
-                                        item.hit_result === 'SUCCESS' ? 'text-rose-400' : 'text-blue-400'
+                                    <div className={classNames("text-base lg:text-lg font-black flex items-center justify-end gap-0.5 tracking-tighter font-mono", 
+                                        item._ret >= 0 ? 'text-rose-400' : 'text-blue-400'
                                     )}>
-                                        {item.hit_result === 'SUCCESS' ? <ArrowUpRight size={18} /> : <ArrowDownRight size={18} />}
-                                        {item.price_at_recom > 0 ? (((item.price_after_3d - item.price_at_recom) / item.price_at_recom) * 100).toFixed(1) : '0.0'}%
+                                        {item._ret >= 0 ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}
+                                        {item._ret >= 0 ? '+' : ''}{item._ret.toFixed(2)}%
                                     </div>
-                                    <div className={classNames("text-[10px] font-black uppercase px-2 py-0.5 rounded inline-block mt-1", 
+                                    <div className={classNames("text-[10px] font-black uppercase px-2 py-0.5 rounded inline-block mt-0.5", 
                                         item.hit_result === 'SUCCESS' ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
                                     )}>{item.hit_result}</div>
                                 </div>
                             </div>
                         </div>
                     )) : (
-                        <div className="py-20 flex flex-col items-center text-center gap-4">
-                            <Activity className="text-slate-700 animate-pulse" size={48} />
-                            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest">Collecting Validation Data...</p>
+                        <div className="py-16 flex flex-col items-center text-center gap-3">
+                            <Activity className="text-slate-700 animate-pulse" size={40} />
+                            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest">조건에 해당하는 검증 데이터가 없습니다.</p>
                         </div>
                     )}
                 </div>
+
+                {filteredPast.length > reviewLimit && (
+                    <button
+                        onClick={() => setReviewLimit(l => l + 30)}
+                        className="w-full py-2.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] text-xs font-black text-slate-400 hover:text-[var(--theme-text)] hover:border-indigo-500/40 transition-all"
+                    >
+                        더 보기 ({filteredPast.length - reviewLimit}건 남음)
+                    </button>
+                )}
             </div>
 
-            <div className="bg-indigo-600/10 border border-indigo-500/20 rounded-2xl lg:rounded-3xl p-6 lg:p-8 flex items-start gap-5 shadow-inner">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 flex items-center justify-center shrink-0 border border-indigo-500/30">
-                    <Brain className="text-indigo-400" size={28} />
+            <div className="bg-indigo-600/10 border border-indigo-500/20 rounded-2xl lg:rounded-3xl p-5 lg:p-6 flex items-start gap-4 shadow-inner">
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/20 flex items-center justify-center shrink-0 border border-indigo-500/30">
+                    <Brain className="text-indigo-400" size={22} />
                 </div>
                 <div>
-                    <h4 className="text-indigo-600 font-black text-xs lg:text-sm uppercase tracking-widest mb-2 flex items-center gap-2 transition-colors">
+                    <h4 className="text-indigo-600 font-black text-xs uppercase tracking-widest mb-1 flex items-center gap-2">
                         AI Performance Insight <Sparkles size={14} className="animate-pulse" />
                     </h4>
-                    <p className="text-[var(--theme-text)] text-[13px] lg:text-sm leading-relaxed font-bold transition-colors">
-                        {reviewData.modelPerformance.length > 0 
-                            ? `현재 ${reviewData.modelPerformance.reduce((prev, curr) => prev.hit_rate > curr.hit_rate ? prev : curr).model_name} 모델이 가장 높은 적중률을 보이고 있습니다. 시장의 흐름에 따라 매주 주말 가중치(Weight)가 자동 최적화되어 다음 주 분석에 반영됩니다.`
-                            : "시계열 데이터가 축적됨에 따라 AI 모델별 강점과 약점을 스스로 분석하여 인사이트를 제공합니다. 현재는 초기 학습 데이터를 수집하는 단계입니다."}
+                    <p className="text-[var(--theme-text)] text-xs lg:text-sm leading-relaxed font-bold">
+                        {reviewData.modelPerformance.length > 0 && reviewData.modelPerformance.some(m => m.hit_rate > 0)
+                            ? `현재 ${reviewData.modelPerformance.reduce((prev, curr) => prev.hit_rate > curr.hit_rate ? prev : curr).model_name} 모델이 가장 높은 적중률을 보이고 있습니다. 매주 일요일 21:00 Rank IC 기반으로 가중치가 자동 최적화됩니다.`
+                            : "시계열 데이터가 축적됨에 따라 AI 모델별 강점과 약점을 스스로 분석하여 인사이트를 제공합니다."}
                     </p>
                 </div>
             </div>
