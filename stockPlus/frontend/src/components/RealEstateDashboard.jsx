@@ -13,6 +13,7 @@ import {
 import RealEstateMapGrid from './RealEstateMapGrid';
 import RealEstateTrendTab from './RealEstateTrendTab';
 import RealEstateJeonseTab from './RealEstateJeonseTab';
+import RealEstateGapTab from './RealEstateGapTab';
 
 const RealEstateDashboard = () => {
     // 탭: 'rankings' | 'map' | 'trend' (20주 추이·토허제) | 'jeonse' (매매·전세 수급)
@@ -246,6 +247,17 @@ const RealEstateDashboard = () => {
                         >
                             <Flame size={12} className="shrink-0" />
                             <span>🔥 매매·전세 심리</span>
+                        </button>
+                        <button
+                            onClick={() => { setActiveTab('gap'); setSearchKeyword(''); }}
+                            className={classNames(
+                                "flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[10.5px] sm:text-xs font-black whitespace-nowrap transition-all",
+                                activeTab === 'gap'
+                                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
+                                    : "text-slate-400 hover:text-[var(--theme-text)]"
+                            )}
+                        >
+                            <span>⚖️ 기관 괴리율</span>
                         </button>
                     </div>
                 </div>
@@ -560,6 +572,8 @@ const RealEstateDashboard = () => {
                     )
                 ) : activeTab === 'trend' ? (
                     <RealEstateTrendTab sourceType={sourceType} />
+                ) : activeTab === 'gap' ? (
+                    <RealEstateGapTab />
                 ) : (
                     <RealEstateJeonseTab />
                 )}

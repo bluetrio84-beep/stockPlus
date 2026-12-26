@@ -79,6 +79,15 @@ export default function RealEstateJeonseTab() {
                 const scoreB = Number(b.latest_rate ?? 0) + Number(b.latest_jeonse_rate ?? 0);
                 return scoreB - scoreA;
             });
+        } else if (viewMode === 'gap_close') {
+            // [v56.1] 갭 축소 후보: 전세는 상승(>0)인데 매매는 아직 덜 오른(전세 > 매매) 지역
+            list = list
+                .filter((a) => Number(a.latest_jeonse_rate ?? 0) > 0 && Number(a.latest_jeonse_rate ?? 0) > Number(a.latest_rate ?? 0))
+                .sort((a, b) => {
+                    const gapA = Number(a.latest_jeonse_rate ?? 0) - Number(a.latest_rate ?? 0);
+                    const gapB = Number(b.latest_jeonse_rate ?? 0) - Number(b.latest_rate ?? 0);
+                    return gapB - gapA;
+                });
         } else if (viewMode === 'jeonse_lead') {
             // 전세 우위 (전세변동률 - 매매변동률 큰 순)
             list = [...list].sort((a, b) => {
@@ -175,8 +184,8 @@ export default function RealEstateJeonseTab() {
                     </div>
                 </div>
 
-                {/* 뷰 모드 3칩 */}
-                <div className="grid grid-cols-3 sm:inline-flex gap-1 bg-[var(--theme-bg)] p-1 rounded-xl border border-[var(--theme-border)] mb-3 w-full sm:w-auto">
+                {/* 뷰 모드 4칩 */}
+                <div className="grid grid-cols-2 sm:inline-flex gap-1 bg-[var(--theme-bg)] p-1 rounded-xl border border-[var(--theme-border)] mb-3 w-full sm:w-auto">
                     <button
                         onClick={() => setViewMode('both')}
                         className={classNames(
@@ -185,6 +194,15 @@ export default function RealEstateJeonseTab() {
                         )}
                     >
                         🔥 동반 강세
+                    </button>
+                    <button
+                        onClick={() => setViewMode('gap_close')}
+                        className={classNames(
+                            "px-2 sm:px-3 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-black transition-all text-center",
+                            viewMode === 'gap_close' ? "bg-emerald-600 text-white shadow" : "text-slate-400 hover:text-[var(--theme-text)]"
+                        )}
+                    >
+                        💎 갭축소(전세↑매매↓)
                     </button>
                     <button
                         onClick={() => setViewMode('jeonse_lead')}

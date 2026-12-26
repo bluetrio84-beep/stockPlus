@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { TrendingUp, ShieldAlert, MapPin, Maximize2, X, Search, Flame, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { fetchRealEstateHistory, fetchRealEstateMomentum } from '../api/stockApi';
+import RealEstateComparePanel from './RealEstateComparePanel';
 
 const classNames = (...classes) => classes.filter(Boolean).join(' ');
 
@@ -666,6 +667,9 @@ export default function RealEstateTrendTab({ sourceType = 'KB' }) {
             </div>
 
             {/* 토허제 인포그래픽 지도 확대 모달 */}
+            {/* [v56.1] 지역 간 동시 비교 분석기 (최대 3개) */}
+            <RealEstateComparePanel sourceType={sourceType} />
+
             {mapModalMode && (
                 <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={() => setMapModalMode(null)}>
                     <div className="relative bg-[var(--theme-card)] border border-[var(--theme-border)] rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>

@@ -126,6 +126,10 @@
   - **1) `SMART MONEY` → `수급 타임라인` 탭 추가**: `GET /api/admin/intelligence/investor-timeline` — `30/60/120거래일` 종가 + 외인/기관/개인 누적 순매수 + 공매도 비중/평단가 통합 차트 및 일자별 확정 수급 테이블.
   - **2) `마켓 인텔리전스` → `30일 시장 체온계 · 수급 캘린더` 추가**: `GET /api/admin/intelligence/market-breadth` — 최근 `15/30/60거래일` 상승비율(%) 히트맵 타일 + 외인/기관 순매수 금액(`억원`) 복합 차트 + 거래대금(`조원`).
   - **3) `조건검색 스크리너` (`/admin/screener`, PC·모바일 사이드바 추가)**: `GET /api/admin/intelligence/screener` (5분 캐시) — 1,759종목 확정 일봉 기준 `완전정배열 · 중기골크 · 단기골크 · 외인·기관 쌍끌이 · 외인/기관 순매수 · 거래량 2배↑ · 60일 신고가 근접(-5%) · 낙폭 반등 초입` 조합 필터 + 거래대금 하한 + 차트/수급 타임라인 즉시 연동.
+- **`v56.1` 부동산 고도화 3종 추가 (기존 KB·REB API 100% 재활용, 백엔드 변경 0건)** ([RealEstateComparePanel.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateComparePanel.jsx), [RealEstateGapTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateGapTab.jsx), [RealEstateTrendTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateTrendTab.jsx), [RealEstateJeonseTab.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateJeonseTab.jsx), [RealEstateDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/RealEstateDashboard.jsx)):
+  - **4) `추이·토허제` 탭 → `지역 간 동시 비교 분석기` (최대 3개 지역)**: `서울 · 성남시 분당구 · 화성시 동탄구` 기본 3선 20주 `주간/누적 변동률` 겹쳐 비교 + 4주/누적 요약 카드.
+  - **5) `매매·전세 심리` 탭 → `💎 갭축소(전세↑매매↓)` 필터 칩 추가**: 전세 상승(`> 0`) 중 매매가 아직 덜 오른 지역(`전세 > 매매`) 우선 정렬.
+  - **6) `⚖️ 기관 괴리율` 5번째 탭 신설**: KB(호가 선행) vs REB(실거래 중심) 주간 변동률 괴리(`KB - REB`, %p) TOP 15 차트 · KPI · 판정 테이블.
 
 ### 16. `Next-Leaders` `LIVE INTRADAY` → **`매수 후보 모니터`** 전면 교체 ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [NextLeaderDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/NextLeaderDashboard.jsx))
 - `GET /api/admin/intelligence/next-leaders/candidates` 신설 (KIS API 호출 0회): `KisVtsTradeService` 실전 규칙(65점↑, 보유 여부, `MAX_HOLDINGS=7`, `kis_buy_hold_yn`, `determineStyle` `MID/SWING/SCALP`) 1:1 매칭 판정.
