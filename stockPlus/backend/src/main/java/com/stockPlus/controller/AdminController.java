@@ -241,6 +241,31 @@ public class AdminController {
         adminMapper.updateAiStrategy(payload.get("mode"));
     }
 
+    @PostMapping("/collector/ai-weights")
+    public org.springframework.http.ResponseEntity<?> updateAiWeights(
+            org.springframework.security.core.Authentication authentication,
+            @RequestBody Map<String, Object> payload) {
+        validateAdmin(authentication);
+        try {
+            double l = Double.parseDouble(String.valueOf(payload.getOrDefault("lstm", 0)));
+            double t = Double.parseDouble(String.valueOf(payload.getOrDefault("tcn", 0)));
+            double p = Double.parseDouble(String.valueOf(payload.getOrDefault("patchtst", 0)));
+            double x = Double.parseDouble(String.valueOf(payload.getOrDefault("xgb", 0)));
+            double sum = Math.round((l + t + p + x) * 100.0) / 100.0;
+            if (l < 0 || t < 0 || p < 0 || x < 0 || Math.abs(sum - 100.0) > 0.1) {
+                return org.springframework.http.ResponseEntity.badRequest().body(Map.of("message", "4개 모델 비중 합계가 정확히 100%여야 합니다."));
+            }
+            String reason = String.format("수동 설정 반영: L(%.0f%%) T(%.0f%%) P(%.0f%%) X(%.0f%%)", l, t, p, x);
+            jdbcTemplate.update(
+                "UPDATE collector_config SET weight_lstm=?, weight_tcn=?, weight_patchtst=?, weight_xgb=?, tuning_reason=? WHERE id=1",
+                l / 100.0, t / 100.0, p / 100.0, x / 100.0, reason
+            );
+            return org.springframework.http.ResponseEntity.ok(Map.of("status", "OK", "reason", reason));
+        } catch (Exception e) {
+            return org.springframework.http.ResponseEntity.badRequest().body(Map.of("message", "가중치 저장 오류: " + e.getMessage()));
+        }
+    }
+
     @PostMapping("/collector/policy")
     public void updatePolicy(@RequestBody Map<String, String> payload) {
         String weekend = payload.get("collectOnWeekend");

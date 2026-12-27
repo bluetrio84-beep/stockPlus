@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.8) - `stock_supply_demand` 레거시 전면 박멸, 자동 보관 스케줄러, 보유 종목 점수 강제 기록 & 스크리너 프리셋 🧹 🛡️
+## 🚀 최신 업데이트 현황 (v56.9) - `AI 4대 모델 내부 비중` UI 직접 설정/프리셋 5종 신설 & `STABLE` 커트라인 현실화 🎛️ 🧠
+
+### 1. `AI 4대 모델 내부 비중 (합계 100%)` 제어 UI ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [AdminDataCollection.jsx](file:///Projects/stockPlus/frontend/src/components/AdminDataCollection.jsx))
+- `POST /api/admin/collector/ai-weights` 신설: 합계 100% 검증 후 `collector_config`의 `weight_lstm`, `weight_tcn`, `weight_patchtst`, `weight_xgb`, `tuning_reason` 즉시 반영 (`NextLeaderEngine` · `BlackBox` 재시작 없이 다음 사이클 자동 적용).
+- `데이터 수집 관리 → AI 전략` 탭에 숫자 직접 입력 카드 + **빠른 프리셋 5종** 추가:
+  - `균형 (15/10/25/50)`, `분산형 (15/15/25/45)`, `시계열 균형 (15/15/30/40)`, `XGB 집중 (10/10/15/65)`, `균등 (25/25/25/25)`.
+- 혼동을 주던 카드별 `최소점수` 5줄 제거 및 하단 Notice에 **"실제 KIS 자동매매 신규 매수 기준은 모드와 무관하게 65점↑ 고정"** 명시.
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) `STABLE` 커트라인 현실화 & 보유 종목 검증
+- `STABLE` `min_threshold`: `80.0 → 65.0` 하향 (현재 3축 가중합·과열 감점 구조에서 80점은 사실상 미출현).
+- `v56.8` 보유 종목 강제 기록 실측 검증 완료 (`saved=23 / candidates=22`): `HD현대중공업(49.0)`, `RFHIC(43.3)`, `파크시스템스(43.1)` 모두 `[보유]` 태그로 최신 점수 저장 확인 (`is_top10='N'`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.8) - `stock_supply_demand` 레거시 전면 박멸, 자동 보관 스케줄러, 보유 종목 점수 강제 기록 & 스크리너 프리셋 🧹 🛡️
 
 ### 1. `stock_supply_demand` (`2026-10-26` 중단) 참조 5곳 전면 교체 → `daily_stock_investor` (`2026-12-24` 확정)
 - [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml): `getMarketLeaders`, `getLatestStockSupplyDemand`, `getStocksByNames` 교체 (빈 배열·2개월 전 수치 박멸)

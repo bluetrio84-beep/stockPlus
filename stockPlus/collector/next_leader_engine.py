@@ -532,7 +532,7 @@ class NextLeaderEngine(AIEngine):
                 print(f">>> [Warning] Failed to load dynamic weights: {e}")
 
             # [v55.3] 전략 모드별 Q / LTXP 실연동 (SmartMoney 20% 고정)
-            if strategy_mode == 'STABLE':       weight_algo, weight_ai, min_threshold = 0.50, 0.30, 80.0
+            if strategy_mode == 'STABLE':       weight_algo, weight_ai, min_threshold = 0.50, 0.30, 65.0
             elif strategy_mode == 'NEUTRAL':    weight_algo, weight_ai, min_threshold = 0.40, 0.40, 60.0
             elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, min_threshold = 0.30, 0.50, 55.0
             elif strategy_mode == 'DEEP_AI':    weight_algo, weight_ai, min_threshold = 0.25, 0.55, 55.0

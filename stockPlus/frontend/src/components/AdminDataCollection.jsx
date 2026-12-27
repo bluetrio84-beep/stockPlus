@@ -8,6 +8,9 @@ const AdminDataCollection = () => {
     const [activeTab, setActiveTab] = useState('overview');
     const [aiMode, setAiMode] = useState('BALANCED');
     const [config, setConfig] = useState({ collect_interval: 180, ai_strategy_mode: 'BALANCED', collect_on_weekend: 'N', collect_on_holiday: 'Y' });
+    const [aiWeights, setAiWeights] = useState({ lstm: 15, tcn: 10, patchtst: 25, xgb: 50 });
+    const [weightsDirty, setWeightsDirty] = useState(false);
+    const [weightMsg, setWeightMsg] = useState('');
     const [logs, setLogs] = useState([]);
     const [stats, setStats] = useState([]);
     const [selectedLog, setSelectedLog] = useState(null);
@@ -44,6 +47,14 @@ const AdminDataCollection = () => {
                     collect_on_holiday: conf.collect_on_holiday || 'Y'
                 });
                 setAiMode(conf.ai_strategy_mode || 'BALANCED');
+                if (!weightsDirty && conf.weight_lstm !== undefined) {
+                    setAiWeights({
+                        lstm: Math.round(Number(conf.weight_lstm ?? 0.15) * 100),
+                        tcn: Math.round(Number(conf.weight_tcn ?? 0.10) * 100),
+                        patchtst: Math.round(Number(conf.weight_patchtst ?? 0.25) * 100),
+                        xgb: Math.round(Number(conf.weight_xgb ?? 0.50) * 100),
+                    });
+                }
             }
             if (logsRes.ok) setLogs(await logsRes.json());
             if (statsRes.ok) setStats(await statsRes.json());
@@ -77,6 +88,31 @@ const AdminDataCollection = () => {
             });
             fetchData();
         } catch (e) {}
+    };
+
+    const handleSaveWeights = async () => {
+        const sum = Number(aiWeights.lstm) + Number(aiWeights.tcn) + Number(aiWeights.patchtst) + Number(aiWeights.xgb);
+        if (Math.abs(sum - 100) > 0.1) {
+            setWeightMsg(`합계가 ${sum}%입니다. 100%로 맞춰주세요.`);
+            return;
+        }
+        try {
+            const res = await fetch('/api/admin/collector/ai-weights', {
+                method: 'POST',
+                headers: { ...getAuthHeader(), 'Content-Type': 'application/json' },
+                body: JSON.stringify(aiWeights)
+            });
+            if (res.ok) {
+                setWeightsDirty(false);
+                setWeightMsg('저장 완료! 다음 분석 사이클부터 즉시 반영됩니다.');
+                fetchData();
+            } else {
+                const err = await res.json().catch(() => ({}));
+                setWeightMsg(err.message || '저장에 실패했습니다.');
+            }
+        } catch (e) {
+            setWeightMsg('통신 오류가 발생했습니다.');
+        }
     };
 
     const handlePolicyChange = async (weekend, holiday) => {
@@ -198,7 +234,6 @@ const AdminDataCollection = () => {
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-indigo-500/20 rounded-lg transition-colors"><Shield className="text-indigo-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">보수적 분석 (Stable)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
                                     <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.50) : AI(0.30) : S(0.20)</span></li>
-                                    <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-indigo-600 transition-colors">80점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"확실한 패턴이 완성된 우량주 위주의 선별"</li>
                                 </ul>
                             </div>
@@ -206,7 +241,6 @@ const AdminDataCollection = () => {
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-emerald-500/20 rounded-lg transition-colors"><Zap className="text-emerald-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">균형 분석 (Balanced)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
                                     <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.35) : AI(0.45) : S(0.20)</span></li>
-                                    <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-emerald-600 transition-colors">65점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"알고리즘과 AI의 조화로운 중단기 분석"</li>
                                 </ul>
                             </div>
@@ -214,7 +248,6 @@ const AdminDataCollection = () => {
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-cyan-500/20 rounded-lg transition-colors"><Scale className="text-cyan-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">중립형 (Neutral)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
                                     <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.40) : AI(0.40) : S(0.20)</span></li>
-                                    <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-cyan-600 transition-colors">60점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"데이터의 완벽한 수평 균형"</li>
                                 </ul>
                             </div>
@@ -222,7 +255,6 @@ const AdminDataCollection = () => {
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-rose-500/20 rounded-lg transition-colors"><TrendingUp className="text-rose-600" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">기회 포착 (Aggressive)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
                                     <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.30) : AI(0.50) : S(0.20)</span></li>
-                                    <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-rose-600 transition-colors">55점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"미세한 수급 변화까지 감지하여 기회 극대화"</li>
                                 </ul>
                             </div>
@@ -230,12 +262,81 @@ const AdminDataCollection = () => {
                                 <div className="flex items-center gap-3 mb-4 transition-colors"><div className="p-2 bg-violet-500/20 rounded-lg transition-colors"><Brain className="text-violet-500" size={18} /></div><h3 className="text-[var(--theme-text)] font-black text-sm transition-colors">AI 주도형 (Deep AI)</h3></div>
                                 <ul className="space-y-2.5 text-[11px] font-black text-slate-500 transition-colors">
                                     <li className="flex justify-between transition-colors"><span>가중치</span><span className="text-[var(--theme-text)] transition-colors">Q(0.25) : AI(0.55) : S(0.20)</span></li>
-                                    <li className="flex justify-between transition-colors"><span>최소점수</span><span className="text-violet-500 transition-colors">55점 이상</span></li>
                                     <li className="pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 text-[10px] text-slate-500 italic font-bold leading-relaxed transition-colors">"PatchTST·XGB·LSTM 딥러닝 예측력 중심 선별"</li>
                                 </ul>
                             </div>
                         </div>
-                        <div className="mt-10 p-6 bg-[var(--theme-bg)] transition-colors duration-500 rounded-2xl border border-[var(--theme-border)] transition-colors duration-500 flex items-start gap-4 transition-colors shadow-inner"><AlertCircle className="text-amber-600 shrink-0 mt-1" size={20} /><div><h4 className="text-amber-600 font-black text-xs uppercase tracking-widest mb-1 transition-colors">Notice</h4><p className="text-[var(--theme-text)] opacity-70 text-[11px] font-black leading-relaxed transition-colors">전략 변경 시 다음 분석 사이클부터 즉시 반영됩니다.</p></div></div>
+                        {/* AI 4대 모델 내부 가중치 직접 설정 */}
+                        <div className="mt-8 p-6 bg-[var(--theme-bg)] rounded-2xl border border-[var(--theme-border)] shadow-inner space-y-4">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2">
+                                        <Brain className="text-indigo-500" size={16} /> AI 4대 모델 내부 비중 (합계 100%)
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500 font-bold mt-0.5">
+                                        현재 합계: <span className={classNames((Number(aiWeights.lstm)+Number(aiWeights.tcn)+Number(aiWeights.patchtst)+Number(aiWeights.xgb)) === 100 ? "text-emerald-500" : "text-rose-500")}>
+                                            {Number(aiWeights.lstm)+Number(aiWeights.tcn)+Number(aiWeights.patchtst)+Number(aiWeights.xgb)}%
+                                        </span>
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {[
+                                        { l: '균형 (15/10/25/50)', w: { lstm: 15, tcn: 10, patchtst: 25, xgb: 50 } },
+                                        { l: '분산형 (15/15/25/45)', w: { lstm: 15, tcn: 15, patchtst: 25, xgb: 45 } },
+                                        { l: '시계열 균형 (15/15/30/40)', w: { lstm: 15, tcn: 15, patchtst: 30, xgb: 40 } },
+                                        { l: 'XGB 집중 (10/10/15/65)', w: { lstm: 10, tcn: 10, patchtst: 15, xgb: 65 } },
+                                        { l: '균등 (25/25/25/25)', w: { lstm: 25, tcn: 25, patchtst: 25, xgb: 25 } },
+                                    ].map(p => (
+                                        <button
+                                            key={p.l}
+                                            onClick={() => { setAiWeights(p.w); setWeightsDirty(true); setWeightMsg(''); }}
+                                            className="px-2.5 py-1 rounded-lg bg-[var(--theme-header)] border border-[var(--theme-border)] text-[10px] font-black text-slate-400 hover:text-[var(--theme-text)]"
+                                        >
+                                            {p.l}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                {[
+                                    { k: 'lstm', l: 'LSTM (L)', c: 'text-indigo-400' },
+                                    { k: 'tcn', l: 'TCN (T)', c: 'text-rose-400' },
+                                    { k: 'patchtst', l: 'PatchTST (P)', c: 'text-violet-400' },
+                                    { k: 'xgb', l: 'XGBoost (X)', c: 'text-cyan-400' },
+                                ].map(m => (
+                                    <div key={m.k} className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-3 flex flex-col gap-1.5">
+                                        <div className="flex justify-between items-center text-[11px] font-black">
+                                            <span className={m.c}>{m.l}</span>
+                                            <span className="font-mono text-[var(--theme-text)]">{aiWeights[m.k]}%</span>
+                                        </div>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max="100"
+                                            value={aiWeights[m.k]}
+                                            onChange={(e) => {
+                                                const v = Math.max(0, Math.min(100, Number(e.target.value || 0)));
+                                                setAiWeights(prev => ({ ...prev, [m.k]: v }));
+                                                setWeightsDirty(true);
+                                                setWeightMsg('');
+                                            }}
+                                            className="w-full bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-lg px-2.5 py-1.5 text-xs font-mono font-black text-[var(--theme-text)] outline-none focus:border-indigo-500"
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                                <span className="text-[11px] font-bold text-indigo-400">{weightMsg}</span>
+                                <button
+                                    onClick={handleSaveWeights}
+                                    disabled={(Number(aiWeights.lstm)+Number(aiWeights.tcn)+Number(aiWeights.patchtst)+Number(aiWeights.xgb)) !== 100}
+                                    className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-black transition-all"
+                                >
+                                    4대 모델 비중 저장
+                                </button>
+                            </div>
+                        </div>
+                        <div className="mt-6 p-6 bg-[var(--theme-bg)] transition-colors duration-500 rounded-2xl border border-[var(--theme-border)] transition-colors duration-500 flex items-start gap-4 transition-colors shadow-inner"><AlertCircle className="text-amber-600 shrink-0 mt-1" size={20} /><div><h4 className="text-amber-600 font-black text-xs uppercase tracking-widest mb-1 transition-colors">Notice</h4><p className="text-[var(--theme-text)] opacity-70 text-[11px] font-black leading-relaxed transition-colors">전략 변경 시 다음 분석 사이클부터 즉시 반영됩니다. (실제 KIS 자동매매 신규 매수 기준은 모드와 무관하게 65점↑ 고정)</p></div></div>
                     </div>
                 </div>
             )}
