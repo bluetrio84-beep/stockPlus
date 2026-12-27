@@ -11,10 +11,12 @@ const InvestmentJournalMobile = ({
     isEditing, setIsEditing, handleSaveNote, confirmDelete, 
     searchTerm, setSearchTerm, filterCategory, setCategory,
     currentPage, setCurrentPage, totalPages, paginatedNotes,
-    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, 
+    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, applyFontSizePx, 
     notification, notifType, isLoading,
     searchStocks, stockSearchResults, showStockSearch, selectStock,
     isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
+    handleEditorPaste, handleEditorDrop, handleEditorDragOver, scheduleDraftSave, draftSavedAt,
+    insertTemplate, insertStockSnapshot, isInsertingSnapshot,
     handleCopyForNaverBlog, isPublishingBlog,
     isBlogModalOpen, setIsBlogModalOpen, nidAut, setNidAut, nidSes, setNidSes, handleSaveNaverCookies
 }) => {
@@ -268,13 +270,14 @@ const InvestmentJournalMobile = ({
                             
                             <div className="flex items-center gap-1 shrink-0">
                                 <select 
-                                    onChange={(e) => execCommand('fontSize', e.target.value)} 
+                                    defaultValue="14"
+                                    onChange={(e) => applyFontSizePx(e.target.value)} 
                                     className="bg-[var(--theme-bg)] text-[10px] text-[var(--theme-text)] font-black outline-none px-2 h-8 border border-[var(--theme-border)] rounded-lg transition-colors cursor-pointer"
+                                    title="글자 크기 (px)"
                                 >
-                                    <option value="1">Small</option>
-                                    <option value="3" selected>Normal</option>
-                                    <option value="5">Large</option>
-                                    <option value="7">Huge</option>
+                                    {[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 32, 36, 40].map((px) => (
+                                        <option key={px} value={px}>{px}px</option>
+                                    ))}
                                 </select>
                             </div>
 
@@ -297,11 +300,19 @@ const InvestmentJournalMobile = ({
                             <div className="w-px h-4 bg-[var(--theme-border)] mx-1 shrink-0" />
 
                             <button onClick={() => fileInputRef.current.click()} className="p-2 text-indigo-600 font-black text-[10px] flex items-center gap-1 shrink-0 active:scale-90 transition-all" title="Image"><ImageIcon size={16} /> IMG</button>
+                            <button onMouseDown={(e) => e.preventDefault()} onClick={() => insertTemplate('trade')} className="px-2 py-1 rounded bg-indigo-500/15 text-indigo-400 text-[10px] font-black shrink-0">매매일지</button>
+                            <button onMouseDown={(e) => e.preventDefault()} onClick={() => insertTemplate('analysis')} className="px-2 py-1 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-black shrink-0">종목분석</button>
+                            <button onMouseDown={(e) => e.preventDefault()} onClick={insertStockSnapshot} disabled={isInsertingSnapshot} className="px-2 py-1 rounded bg-amber-500/15 text-amber-400 text-[10px] font-black shrink-0 disabled:opacity-50">{isInsertingSnapshot ? '조회중' : '📊스냅샷'}</button>
+                            {draftSavedAt && <span className="ml-auto text-[9px] font-bold text-slate-500 shrink-0">저장 {draftSavedAt}</span>}
                         </div>
                         <div 
                             ref={editorRef} 
                             contentEditable 
                             suppressContentEditableWarning={true}
+                            onInput={scheduleDraftSave}
+                            onPaste={handleEditorPaste}
+                            onDrop={handleEditorDrop}
+                            onDragOver={handleEditorDragOver}
                             placeholder="여기에 통찰을 기록하세요..." 
                             className="w-full min-h-[400px] bg-[var(--theme-bg)] transition-colors duration-500/50 border-x border-b border-[var(--theme-border)] transition-colors duration-500 rounded-b-xl p-4 outline-none text-[var(--theme-text)] text-sm leading-relaxed ql-editor transition-colors" 
                             dangerouslySetInnerHTML={{ __html: selectedNote.content }} 

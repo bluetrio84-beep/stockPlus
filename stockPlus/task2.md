@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.6) - `전담 AI 분석가`에 확정 5일 수급 + `BlackBox` 6축 + 20일 세력 평단(VWAP) + 업종 상대강도 결합 🤖 📊
+## 🚀 최신 업데이트 현황 (v56.7) - 전 화면 드래그 복사(`Ctrl+C`) 개방 & 투자일지 에디터 대규모 고도화 (이미지 붙여넣기·5일 SVG 스냅샷·임시저장·px 폰트) 📝 📊
+
+### 1. 전 화면 텍스트 드래그 복사(`Ctrl+C`) 개방 ([Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx))
+- 최상위 레이아웃 래퍼 `<div>`의 `select-none` 제거 → 메인 시황 홈(`/`)을 포함한 전 화면에서 드래그 선택 및 `Ctrl+C` 복사 정상 허용.
+
+### 2. 투자일지 에디터 고도화 ([InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx), [Desktop](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Desktop.jsx), [Mobile](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Mobile.jsx))
+- **이미지 `Ctrl+V` 붙여넣기 & 드래그 앤 드롭 업로드**: `onPaste`/`onDrop` 이미지 자동 업로드 및 `insertHTML` 커서 위치 삽입.
+- **1초 자동 임시저장 + 이탈 경고**: `localStorage` 자동 백업, `beforeunload` 경고, 재진입 시 복구 확인 및 저장 시각 표시.
+- **폰트 크기 숫자(`px`) 설정**: `Small/Normal/Large/Huge` → **`10px ~ 28px` (1px 단위) + `32/36/40px`** 드롭다운 교체.
+- **원클릭 템플릿 & `📊 스냅샷` 카드**: `매매일지` / `종목분석` 템플릿 및 선택 종목 **5거래일 종가 인라인 SVG 미니 차트 + 일자별 외인/기관/개인 수급 표 + 5일 합계** 카드 자동 삽입.
+- **중복/부활 버그 수정**: `data-stockplus-snapshot` 마커로 항상 최신 1개만 교체 유지, 클릭 시 실제 DOM 선제 동기화로 리렌더링 시 삭제된 글이 되살아나는 현상 제거 및 `종목분석`/`스냅샷` 역할 분리.
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.6) - `전담 AI 분석가`에 확정 5일 수급 + `BlackBox` 6축 + 20일 세력 평단(VWAP) + 업종 상대강도 결합 🤖 📊
 
 ### 1. [StockDashboardService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/StockDashboardService.java)
 - `generateSpecialReportForUser()`에서 보유/관심 종목 프롬프트 조립 시 기존(수량·평단·현재가·뉴스)에 더해 아래 실측 데이터를 자동 합체:

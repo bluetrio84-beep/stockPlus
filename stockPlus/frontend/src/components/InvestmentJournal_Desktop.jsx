@@ -12,10 +12,12 @@ const InvestmentJournalDesktop = ({
     isEditing, setIsEditing, handleSaveNote, confirmDelete, 
     searchTerm, setSearchTerm, filterCategory, setCategory,
     currentPage, setCurrentPage, totalPages, paginatedNotes,
-    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, 
+    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, applyFontSizePx, 
     notification, notifType,
     searchStocks, stockSearchResults, showStockSearch, setShowStockSearch, selectStock,
     isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
+    handleEditorPaste, handleEditorDrop, handleEditorDragOver, scheduleDraftSave, draftSavedAt,
+    insertTemplate, insertStockSnapshot, isInsertingSnapshot,
     handleCopyForNaverBlog, isPublishingBlog,
     isBlogModalOpen, setIsBlogModalOpen, nidAut, setNidAut, nidSes, setNidSes, handleSaveNaverCookies
     }) => {
@@ -220,14 +222,14 @@ const InvestmentJournalDesktop = ({
                                                     <button onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand('underline')} className="p-2 hover:bg-[var(--theme-point)]/10 rounded-lg text-slate-500 hover:text-[var(--theme-text)] transition-colors" title="밑줄 (Underline)"><Underline size={16} /></button>
                                                     <div className="w-px h-4 bg-[var(--theme-border)] mx-1" />
                                                     <select 
-                                                        onChange={(e) => execCommand('fontSize', e.target.value)} 
+                                                        defaultValue="18"
+                                                        onChange={(e) => applyFontSizePx(e.target.value)} 
                                                         className="bg-[var(--theme-bg)] text-[10px] text-[var(--theme-text)] font-black outline-none px-2 h-8 border border-[var(--theme-border)] rounded-lg hover:border-[var(--theme-point)] transition-colors cursor-pointer" 
-                                                        title="글자 크기"
+                                                        title="글자 크기 (px)"
                                                     >
-                                                        <option value="1" className="bg-[var(--theme-header)] text-[var(--theme-text)]">Small</option>
-                                                        <option value="3" selected className="bg-[var(--theme-header)] text-[var(--theme-text)]">Normal</option>
-                                                        <option value="5" className="bg-[var(--theme-header)] text-[var(--theme-text)]">Large</option>
-                                                        <option value="7" className="bg-[var(--theme-header)] text-[var(--theme-text)]">Huge</option>
+                                                        {[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 32, 36, 40].map((px) => (
+                                                            <option key={px} value={px} className="bg-[var(--theme-header)] text-[var(--theme-text)]">{px}px</option>
+                                                        ))}
                                                     </select>
                                                     <div className="w-px h-4 bg-[var(--theme-border)] mx-1" />
                                                     <button onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand('foreColor', '#fbbf24')} className="p-2 hover:bg-white/10 rounded-lg text-amber-500 transition-colors" title="노란색 강조"><Palette size={16} /></button>
@@ -238,14 +240,25 @@ const InvestmentJournalDesktop = ({
                                                     <button onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand('insertOrderedList')} className="p-2 hover:bg-white/10 rounded-lg text-slate-500 hover:text-[var(--theme-text)] transition-colors" title="번호 매기기"><ListOrdered size={16} /></button>
                                                     <button onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand('insertHorizontalRule')} className="p-2 hover:bg-white/10 rounded-lg text-slate-500 hover:text-[var(--theme-text)] transition-colors" title="구분선"><Minus size={16} /></button>
                                                     <div className="w-px h-4 bg-[var(--theme-border)] mx-1" />
-                                                    <button onClick={() => fileInputRef.current.click()} className="p-2 hover:bg-[var(--theme-point)]/20 rounded-lg text-[var(--theme-point)] hover:text-[var(--theme-point)]/80 transition-all flex items-center gap-1 font-black text-[10px]" title="이미지 업로드"><ImageIcon size={16} /> IMG</button>
+                                                    <button onClick={() => fileInputRef.current.click()} className="p-2 hover:bg-[var(--theme-point)]/20 rounded-lg text-[var(--theme-point)] hover:text-[var(--theme-point)]/80 transition-all flex items-center gap-1 font-black text-[10px]" title="이미지 업로드 (Ctrl+V / 드래그 지원)"><ImageIcon size={16} /> IMG</button>
+                                                    <div className="w-px h-4 bg-[var(--theme-border)] mx-1" />
+                                                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => insertTemplate('trade')} className="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-400 text-[10px] font-black transition-all" title="매매일지 템플릿 삽입">매매일지</button>
+                                                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => insertTemplate('analysis')} className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-[10px] font-black transition-all" title="종목분석 템플릿 삽입">종목분석</button>
+                                                    <button onMouseDown={(e) => e.preventDefault()} onClick={insertStockSnapshot} disabled={isInsertingSnapshot} className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 text-amber-400 text-[10px] font-black transition-all" title="선택 종목 최신 시세·5일 확정 수급 삽입">{isInsertingSnapshot ? '조회중...' : '📊 스냅샷'}</button>
+                                                    {draftSavedAt && (
+                                                        <span className="ml-auto text-[10px] font-bold text-slate-500 pr-1">임시저장 {draftSavedAt}</span>
+                                                    )}
                                                 </div>
                                                 <div 
                                                     id="note-editor"
                                                     ref={editorRef} 
                                                     contentEditable 
                                                     suppressContentEditableWarning={true}
-                                                    placeholder="여기에 통찰을 기록하세요..." 
+                                                    onInput={scheduleDraftSave}
+                                                    onPaste={handleEditorPaste}
+                                                    onDrop={handleEditorDrop}
+                                                    onDragOver={handleEditorDragOver}
+                                                    placeholder="여기에 통찰을 기록하세요... (캡처 이미지 Ctrl+V / 드래그 업로드 지원)" 
                                                     className="w-full min-h-[600px] bg-[var(--theme-bg)] border-x border-b border-[var(--theme-border)] rounded-b-2xl p-8 outline-none text-[var(--theme-text)] leading-relaxed font-medium text-lg shadow-inner custom-scrollbar overflow-y-auto transition-colors duration-500" 
                                                     dangerouslySetInnerHTML={{ __html: selectedNote.content }} 
                                                 />

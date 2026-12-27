@@ -110,7 +110,7 @@ const LayoutMobile = ({ logic }) => {
     ];
 
     return (
-        <div className="flex flex-col h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] font-sans overflow-hidden select-none transition-colors duration-500">
+        <div className="flex flex-col h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] font-sans overflow-hidden transition-colors duration-500">
             <header className="h-14 bg-[var(--theme-header)] border-b border-[var(--theme-border)] flex items-center justify-between px-4 sticky top-0 z-40 shadow-lg transition-colors duration-500">
                 <div className="flex items-center gap-3">
                     <button onClick={() => setIsMenuOpen(!isMenuOpen)} className="p-2 -ml-2 text-slate-500 active:bg-[var(--theme-bg)] rounded-full transition-colors">
