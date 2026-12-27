@@ -1,6 +1,25 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.7) - 전 화면 드래그 복사(`Ctrl+C`) 개방 & 투자일지 에디터 대규모 고도화 (이미지 붙여넣기·5일 SVG 스냅샷·임시저장·px 폰트) 📝 📊
+## 🚀 최신 업데이트 현황 (v56.8) - `stock_supply_demand` 레거시 전면 박멸, 자동 보관 스케줄러, 보유 종목 점수 강제 기록 & 스크리너 프리셋 🧹 🛡️
+
+### 1. `stock_supply_demand` (`2026-10-26` 중단) 참조 5곳 전면 교체 → `daily_stock_investor` (`2026-12-24` 확정)
+- [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml): `getMarketLeaders`, `getLatestStockSupplyDemand`, `getStocksByNames` 교체 (빈 배열·2개월 전 수치 박멸)
+- [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml): `findCandidateStocks` 외인/기관 확정 수급 교체
+- [WatchlistMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/WatchlistMapper.xml): 관심종목 폴백 현재가를 `stock_intraday_history` 우선 + `daily_stock_investor` 최신 종가로 교체
+- [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py): 과거 시그널 검증/폴백 조회 전면 교체
+
+### 2. 운영 안정성 & 데이터 위생
+- [DataRetentionScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DataRetentionScheduler.java): 매주 일요일 **04:10 KST** `collector_logs`(30일 이전), `stock_intraday_history`(180일 이전) 5만 건 청크 삭제 + `ANALYZE TABLE` 자동 실행 신설.
+- **`stock_master.industry_name` 97.2% 복구**: 네이버 모바일 공식 API(`m.stock.naver.com/api/stocks/industry`, 79개 업종 / 4,453종목 매핑)로 `680 → 2,802 / 2,884개` (`2,706개` 업데이트) 완료 → `BlackBox` `Sector Intelligence` 진짜 동종업계 상대강도 즉시 가동.
+- 미사용 레거시/백업 스크립트 3개 제거 (`master_spec_generator_v32_backup.py`, `past_data_dump.py`, `test_ai.py`).
+
+### 3. 실전 기능 고도화
+- [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py): KIS 모의투자 현재 순보유 종목은 TOP 20 탈락 시에도 최신 점수를 `ai_next_leaders`에 `[보유]` 태그로 강제 기록 (`is_top10='N'` 유지).
+- [StockScreener.jsx](file:///Projects/stockPlus/frontend/src/components/StockScreener.jsx): 자주 쓰는 조건 조합을 `localStorage`로 저장/불러오기/삭제하는 **`내 프리셋`** 바 추가.
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.7) - 전 화면 드래그 복사(`Ctrl+C`) 개방 & 투자일지 에디터 대규모 고도화 (이미지 붙여넣기·5일 SVG 스냅샷·임시저장·px 폰트) 📝 📊
 
 ### 1. 전 화면 텍스트 드래그 복사(`Ctrl+C`) 개방 ([Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx))
 - 최상위 레이아웃 래퍼 `<div>`의 `select-none` 제거 → 메인 시황 홈(`/`)을 포함한 전 화면에서 드래그 선택 및 `Ctrl+C` 복사 정상 허용.

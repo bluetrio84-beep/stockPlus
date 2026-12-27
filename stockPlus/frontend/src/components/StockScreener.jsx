@@ -44,6 +44,32 @@ export default function StockScreener() {
   const [sortBy, setSortBy] = useState('tradeAmtBil');
   const [data, setData] = useState({ asOfDate: '', universeCount: 0, totalMatched: 0, items: [] });
   const [loading, setLoading] = useState(true);
+  const PRESET_KEY = 'stockplus_screener_presets_v1';
+  const [presets, setPresets] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('stockplus_screener_presets_v1') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
+  });
+
+  const saveCurrentPreset = () => {
+    const name = window.prompt('저장할 프리셋 이름을 입력하세요 (예: 중기골크 쌍끌이)');
+    if (!name || !name.trim()) return;
+    const next = [...presets.filter((p) => p.name !== name.trim()), { name: name.trim(), conds: selectedConds, minAmountBil }];
+    setPresets(next);
+    try { localStorage.setItem(PRESET_KEY, JSON.stringify(next)); } catch {}
+  };
+
+  const applyPreset = (p) => {
+    setSelectedConds(Array.isArray(p.conds) ? p.conds : []);
+    setMinAmountBil(Number(p.minAmountBil || 0));
+  };
+
+  const deletePreset = (name) => {
+    const next = presets.filter((p) => p.name !== name);
+    setPresets(next);
+    try { localStorage.setItem(PRESET_KEY, JSON.stringify(next)); } catch {}
+  };
 
   useEffect(() => {
     const role = localStorage.getItem('role');
@@ -139,6 +165,21 @@ export default function StockScreener() {
 
       {/* 조건 칩 & 거래대금 필터 */}
       <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 flex flex-col gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-[var(--theme-border)]/50">
+          <span className="text-[10px] font-black text-slate-500 uppercase mr-1">내 프리셋:</span>
+          {presets.map((p) => (
+            <span key={p.name} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-[10px] font-black text-indigo-300">
+              <button onClick={() => applyPreset(p)} className="hover:text-white">{p.name}</button>
+              <button onClick={() => deletePreset(p.name)} className="text-slate-400 hover:text-rose-400 ml-0.5" title="삭제">×</button>
+            </span>
+          ))}
+          <button
+            onClick={saveCurrentPreset}
+            className="px-2 py-0.5 rounded-lg bg-[var(--theme-bg)] border border-dashed border-[var(--theme-border)] text-[10px] font-black text-slate-400 hover:text-[var(--theme-text)] hover:border-indigo-500"
+          >
+            + 현재 조건 저장
+          </button>
+        </div>
         <div className="flex flex-wrap gap-2">
           {CONDITION_CHIPS.map((c) => {
             const active = selectedConds.includes(c.id);

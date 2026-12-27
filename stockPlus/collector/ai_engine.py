@@ -495,12 +495,12 @@ class AIEngine:
                 success_count = 0
                 for sig in signals:
                     code = sig['target_name'].replace("STOCK_", "")
-                    # 신호 발생 시점의 가격 조회 (가까운 시간대의 가격)
-                    cursor.execute("SELECT current_price FROM stock_supply_demand WHERE stock_code = %s AND captured_at <= %s ORDER BY captured_at DESC LIMIT 1", (code, sig['created_at']))
+                    # 신호 발생 시점의 가격 조회 (daily_stock_investor 최신 확정 종가)
+                    cursor.execute("SELECT close_price AS current_price FROM daily_stock_investor WHERE stock_code = %s AND bsop_date <= DATE_FORMAT(%s, '%%Y%%m%%d') ORDER BY bsop_date DESC LIMIT 1", (code, sig['created_at']))
                     start_res = cursor.fetchone()
                     
-                    # 현재 최신 가격 조회
-                    cursor.execute("SELECT current_price FROM stock_supply_demand WHERE stock_code = %s ORDER BY captured_at DESC LIMIT 1", (code,))
+                    # 현재 최신 확정 종가 조회
+                    cursor.execute("SELECT close_price AS current_price FROM daily_stock_investor WHERE stock_code = %s ORDER BY bsop_date DESC LIMIT 1", (code,))
                     curr_res = cursor.fetchone()
 
                     if start_res and curr_res:
@@ -574,11 +574,11 @@ class AIEngine:
                 hit_rate = self.calculate_ai_hit_rate()
                 predictions.append(('AI_HIT_RATE', hit_rate if hit_rate > 0 else 75.0, 'SYSTEM'))
 
-                # 3. 종목별 하이브리드 앙상블 분석 (Pandas 기반 정석 로직)
+                # 3. 종목별 하이브리드 앙상블 분석 (daily_stock_investor 최신 확정 수급 기준)
                 cursor.execute("""
-                    SELECT stock_code, current_price, volume, foreign_net_buy 
-                    FROM stock_supply_demand 
-                    WHERE id IN (SELECT MAX(id) FROM stock_supply_demand GROUP BY stock_code)
+                    SELECT stock_code, close_price AS current_price, volume, foreign_net_buy
+                    FROM daily_stock_investor
+                    WHERE bsop_date = (SELECT MAX(bsop_date) FROM daily_stock_investor)
                 """)
                 supply_rows = cursor.fetchall()
                 if supply_rows:

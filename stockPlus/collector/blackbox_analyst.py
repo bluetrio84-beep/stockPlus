@@ -94,7 +94,7 @@ class BlackBoxAnalyst:
                 cursor.execute("SELECT price, volume, rsi, ma5, ma20, program_net_buy, obv FROM stock_intraday_history WHERE stock_code = %s ORDER BY id DESC LIMIT 50", (clean_code,))
                 history = cursor.fetchall()
                 if not history:
-                    cursor.execute("SELECT current_price, volume, foreign_net_buy FROM stock_supply_demand WHERE stock_code = %s ORDER BY id DESC LIMIT 1", (clean_code,))
+                    cursor.execute("SELECT close_price AS current_price, volume, foreign_net_buy FROM daily_stock_investor WHERE stock_code = %s ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
                     info = cursor.fetchone()
                     if not info: return data
                     price, vol, f_buy = float(info["current_price"]), float(info["volume"]), float(info["foreign_net_buy"] or 0)

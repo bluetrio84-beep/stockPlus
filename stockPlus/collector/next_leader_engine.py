@@ -733,6 +733,22 @@ class NextLeaderEngine(AIEngine):
             cal_x = calibrate_series('pred_xgb')
 
             results = []
+            # [v56.8] KIS 모의투자 현재 순보유 종목은 TOP20 탈락 시에도 최신 점수를 강제 기록 (is_top10='N')
+            held_codes = set()
+            try:
+                with self.conn.cursor(pymysql.cursors.DictCursor) as hcur:
+                    hcur.execute("""
+                        SELECT stock_code, SUM(CASE WHEN side='BUY' THEN quantity ELSE -quantity END) AS net_qty
+                        FROM ai_paper_trades
+                        WHERE usr_id LIKE '%KIS%'
+                        GROUP BY stock_code
+                        HAVING net_qty > 0
+                    """)
+                    held_codes = {str(row['stock_code']).strip() for row in hcur.fetchall()}
+            except Exception as he:
+                print(f">>> [Warn] Failed to load held KIS stocks: {he}")
+
+            held_forced = []
             for i, cand in enumerate(raw_candidates):
                 code = cand['code']
                 algo_score = cand['algo_score']
@@ -765,27 +781,41 @@ class NextLeaderEngine(AIEngine):
                         reason = f"⚠️추세주의, {reason}"
 
                 is_dangerous = "⚠️심각과열" in reason
-                if (total_score >= min_threshold or s_score >= 85.0) and not is_dangerous:
+                if (total_score >= min_threshold or s_score >= 85.0 or code in held_codes) and not is_dangerous:
                     if s_score >= 85: reason = f"🔥스마트머니({int(s_score)}%), {reason}"
+                    if code in held_codes and "[보유]" not in reason: reason = f"[보유], {reason}"
                     reason_list = [r.strip() for r in reason.split(',') if r.strip()]
                     unique_reasons = []
                     for r in reason_list:
                         if r not in unique_reasons: unique_reasons.append(r)
                     final_reason = ", ".join(unique_reasons)
 
-                    results.append({
+                    item_obj = {
                         'code': code, 'name': cand['name'],
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
                         'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
                         'price_at': price, 'reason': final_reason,
                         'smart_score': s_score
+                    }
+                    if total_score >= min_threshold or s_score >= 85.0:
+                        results.append(item_obj)
+                    if code in held_codes:
+                        held_forced.append(item_obj)
+                elif code in held_codes:
+                    held_forced.append({
+                        'code': code, 'name': cand['name'],
+                        'total': round(total_score, 1), 'algo': round(algo_score, 1),
+                        'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
+                        'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
+                        'price_at': price, 'reason': f"[보유], {reason}",
+                        'smart_score': s_score
                     })
 
-            # [v55.0] 중복 제거 후 반드시 total 내림차순 재정렬하고 TOP 10 태깅
+            # [v55.0] 중복 제거 후 반드시 total 내림차순 재정렬하고 TOP 10 태깅 (+ 보유종목 강제 포함)
             top_by_total = sorted(results, key=lambda x: x['total'], reverse=True)[:20]
             high_smart_money = [r for r in results if r['smart_score'] >= 85.0]
-            merged_map = {item['code']: item for item in (top_by_total + high_smart_money)}
+            merged_map = {item['code']: item for item in (top_by_total + high_smart_money + held_forced)}
             final_list = sorted(merged_map.values(), key=lambda x: x['total'], reverse=True)
 
             with self.conn.cursor() as cursor:

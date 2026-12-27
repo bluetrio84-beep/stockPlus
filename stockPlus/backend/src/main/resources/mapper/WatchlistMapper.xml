@@ -52,7 +52,7 @@
     <select id="findFavorites" resultMap="WatchlistMap">
         SELECT w.USRID, w.stock_code, w.stock_name, w.exchange_code, w.group_id, w.is_favorite, w.created_at, 
                sm.market_type AS marketType, ap.prediction_score AS aiScore,
-               COALESCE(ssd.current_price, sih.price, 0) AS currentPrice
+               COALESCE(sih.price, dsi.close_price, 0) AS currentPrice
         FROM watchlist w
         LEFT JOIN stock_master sm ON w.stock_code = sm.stock_code
         LEFT JOIN ai_prediction ap ON ap.id = (
@@ -60,9 +60,9 @@
             WHERE target_name = CONCAT('STOCK_', w.stock_code)
         )
         LEFT JOIN (
-            SELECT stock_code, current_price FROM stock_supply_demand
-            WHERE id IN (SELECT MAX(id) FROM stock_supply_demand GROUP BY stock_code)
-        ) ssd ON w.stock_code COLLATE utf8mb4_unicode_ci = ssd.stock_code COLLATE utf8mb4_unicode_ci
+            SELECT stock_code, close_price FROM daily_stock_investor
+            WHERE bsop_date = (SELECT MAX(bsop_date) FROM daily_stock_investor)
+        ) dsi ON w.stock_code COLLATE utf8mb4_unicode_ci = dsi.stock_code COLLATE utf8mb4_unicode_ci
         LEFT JOIN (
             SELECT stock_code, price FROM stock_intraday_history
             WHERE id IN (SELECT MAX(id) FROM stock_intraday_history GROUP BY stock_code)
