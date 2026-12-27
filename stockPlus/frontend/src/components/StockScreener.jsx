@@ -1,19 +1,19 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { getAuthHeader } from '../api/stockApi';
 import { useNavigate } from 'react-router-dom';
-import { Filter, Search, Loader2, ArrowUpRight, RefreshCw, BarChart3, RotateCcw } from 'lucide-react';
+import { Filter, Search, Loader2, ArrowUpRight, RefreshCw, BarChart3, RotateCcw, Info, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
 import classNames from 'classnames';
 
 const CONDITION_CHIPS = [
-  { id: 'fullBull', label: '완전정배열 (5>20>60)', color: 'emerald' },
-  { id: 'midGolden', label: '중기골크 (20×60)', color: 'indigo' },
-  { id: 'shortGolden', label: '단기골크 (5×20)', color: 'cyan' },
-  { id: 'dualBuy', label: '외인·기관 쌍끌이', color: 'fuchsia' },
-  { id: 'foreignBuy', label: '외인 순매수', color: 'rose' },
-  { id: 'instBuy', label: '기관 순매수', color: 'amber' },
-  { id: 'volSurge', label: '거래량 2배↑', color: 'orange' },
-  { id: 'nearHigh', label: '60일 신고가 근접(-5%)', color: 'violet' },
-  { id: 'oversoldBounce', label: '낙폭 반등 초입', color: 'sky' },
+  { id: 'fullBull', label: '완전정배열 (5>20>60)', color: 'emerald', tip: '5일 > 20일 > 60일 이동평균선 정배열 (추세 상승 구간)' },
+  { id: 'midGolden', label: '중기골크 (20×60)', color: 'indigo', tip: '20일선이 60일선을 당일 상향 돌파 (중기 추세 전환)' },
+  { id: 'shortGolden', label: '단기골크 (5×20)', color: 'cyan', tip: '5일선이 20일선을 당일 상향 돌파 (단기 반등 신호)' },
+  { id: 'dualBuy', label: '외인·기관 쌍끌이', color: 'fuchsia', tip: '외국인과 기관이 당일 동시 순매수(+)' },
+  { id: 'foreignBuy', label: '외인 순매수', color: 'rose', tip: '외국인 당일 순매수(+)' },
+  { id: 'instBuy', label: '기관 순매수', color: 'amber', tip: '기관 당일 순매수(+)' },
+  { id: 'volSurge', label: '거래량 2배↑', color: 'orange', tip: '직전 5거래일 평균 거래량 대비 당일 거래량 2배 이상' },
+  { id: 'nearHigh', label: '60일 신고가 근접(-5%)', color: 'violet', tip: '최근 60거래일 최고 종가 대비 -5% 이내' },
+  { id: 'oversoldBounce', label: '낙폭 반등 초입', color: 'sky', tip: '최근 5거래일 -7% 이하 하락 후 당일 양봉 반등(+)' },
 ];
 
 const AMT_OPTIONS = [
@@ -42,6 +42,8 @@ export default function StockScreener() {
   const [minAmountBil, setMinAmountBil] = useState(100);
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState('tradeAmtBil');
+  const [sortDir, setSortDir] = useState('desc');
+  const [showHelp, setShowHelp] = useState(false);
   const [data, setData] = useState({ asOfDate: '', universeCount: 0, totalMatched: 0, items: [] });
   const [loading, setLoading] = useState(true);
   const PRESET_KEY = 'stockplus_screener_presets_v1';
@@ -113,11 +115,52 @@ export default function StockScreener() {
     setSearchTerm('');
   };
 
+  const toggleSort = (key, isText = false) => {
+    if (sortBy === key) {
+      setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(key);
+      setSortDir(isText ? 'asc' : 'desc');
+    }
+  };
+
   const sortedItems = useMemo(() => {
     const list = [...(data.items || [])];
-    list.sort((a, b) => Number(b[sortBy] || 0) - Number(a[sortBy] || 0));
+    const mul = sortDir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      const av = a[sortBy];
+      const bv = b[sortBy];
+      if (typeof av === 'number' || typeof bv === 'number') {
+        return (Number(av || 0) - Number(bv || 0)) * mul;
+      }
+      return String(av || '').localeCompare(String(bv || ''), 'ko') * mul;
+    });
     return list;
-  }, [data.items, sortBy]);
+  }, [data.items, sortBy, sortDir]);
+
+  const SortTh = ({ label, col, align = 'right', isText = false, className = '' }) => {
+    const active = sortBy === col;
+    return (
+      <th
+        onClick={() => toggleSort(col, isText)}
+        className={classNames(
+          'px-3 py-3 cursor-pointer select-none hover:text-indigo-300 transition-colors whitespace-nowrap',
+          align === 'left' ? 'text-left' : 'text-right',
+          active ? 'text-indigo-400' : '',
+          className
+        )}
+      >
+        <span className={classNames('inline-flex items-center gap-1', align === 'left' ? 'justify-start' : 'justify-end')}>
+          {label}
+          {active ? (
+            sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />
+          ) : (
+            <ArrowUpDown size={10} className="opacity-40" />
+          )}
+        </span>
+      </th>
+    );
+  };
 
   return (
     <div className="flex-1 bg-[var(--theme-bg)] transition-colors duration-500 pt-4 px-3 lg:pt-8 lg:px-10 h-[100dvh] lg:h-full flex flex-col gap-4 overflow-hidden pb-20 lg:pb-8">
@@ -155,6 +198,16 @@ export default function StockScreener() {
             <RotateCcw size={14} /> 초기화
           </button>
           <button
+            onClick={() => setShowHelp((v) => !v)}
+            className={classNames(
+              'p-2 rounded-xl bg-[var(--theme-header)] border text-xs font-black',
+              showHelp ? 'border-indigo-500 text-indigo-400' : 'border-[var(--theme-border)] text-slate-400 hover:text-[var(--theme-text)]'
+            )}
+            title="조건 및 컬럼 설명 보기/숨기기"
+          >
+            <Info size={16} />
+          </button>
+          <button
             onClick={() => fetchScreener()}
             className="p-2 rounded-xl bg-[var(--theme-header)] border border-[var(--theme-border)] text-slate-400 hover:text-[var(--theme-text)]"
           >
@@ -162,6 +215,25 @@ export default function StockScreener() {
           </button>
         </div>
       </header>
+
+      {showHelp && (
+        <div className="bg-indigo-500/10 border border-indigo-500/25 rounded-2xl px-4 py-3 text-[11px] shrink-0 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="font-black text-indigo-300 flex items-center gap-1.5"><Info size={13} /> 조건검색 스크리너 사용법</span>
+            <button onClick={() => setShowHelp(false)} className="text-[10px] font-black text-slate-400 hover:text-white px-2 py-0.5 rounded border border-slate-700">닫기</button>
+          </div>
+          <p className="font-bold text-slate-300">
+            선택한 조건 칩은 <b>AND(모두 충족)</b> 방식으로 필터링됩니다. 각 조건 칩에 마우스를 올리면 상세 기준이 표시되며, 표 헤더를 클릭해 모든 컬럼을 오름/내림차순(▲/▼)으로 정렬할 수 있습니다.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-0.5 text-slate-400 font-semibold pt-0.5">
+            {CONDITION_CHIPS.map((c) => (
+              <div key={c.id}><b className="text-slate-200">{c.label}</b>: {c.tip}</div>
+            ))}
+            <div><b className="text-slate-200">고점대비</b>: 60일 최고 종가 대비 현재가 이격(%)</div>
+            <div><b className="text-slate-200">거래량배수</b>: 직전 5일 평균 거래량 대비 배수</div>
+          </div>
+        </div>
+      )}
 
       {/* 조건 칩 & 거래대금 필터 */}
       <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-4 flex flex-col gap-3 shrink-0">
@@ -186,6 +258,7 @@ export default function StockScreener() {
             return (
               <button
                 key={c.id}
+                title={c.tip}
                 onClick={() => toggleCond(c.id)}
                 className={classNames(
                   'px-3 py-1.5 rounded-xl text-[11px] font-black border transition-all shadow-sm',
@@ -228,7 +301,7 @@ export default function StockScreener() {
             ].map((s) => (
               <button
                 key={s.k}
-                onClick={() => setSortBy(s.k)}
+                onClick={() => toggleSort(s.k)}
                 className={classNames(
                   'px-2.5 py-1 rounded-lg text-[10.5px] font-black border transition-all',
                   sortBy === s.k
@@ -258,14 +331,14 @@ export default function StockScreener() {
             <table className="w-full text-right text-xs font-bold border-collapse">
               <thead className="bg-[var(--theme-bg)] text-slate-500 text-[10px] uppercase sticky top-0 z-10">
                 <tr>
-                  <th className="px-3 py-3 text-left">종목</th>
-                  <th className="px-3 py-3">종가</th>
-                  <th className="px-3 py-3">등락률</th>
-                  <th className="px-3 py-3">거래대금(억)</th>
-                  <th className="px-3 py-3">거래량배수</th>
-                  <th className="px-3 py-3">외인(억)</th>
-                  <th className="px-3 py-3">기관(억)</th>
-                  <th className="px-3 py-3 hidden md:table-cell">고점대비</th>
+                  <SortTh label="종목" col="stockName" align="left" isText />
+                  <SortTh label="종가" col="closePrice" />
+                  <SortTh label="등락률" col="changeRate" />
+                  <SortTh label="거래대금(억)" col="tradeAmtBil" />
+                  <SortTh label="거래량배수" col="volSurge" />
+                  <SortTh label="외인(억)" col="foreignAmtBil" />
+                  <SortTh label="기관(억)" col="instAmtBil" />
+                  <SortTh label="고점대비" col="highGapPct" className="hidden md:table-cell" />
                   <th className="px-3 py-3 text-left hidden lg:table-cell">충족 태그</th>
                   <th className="px-3 py-3 text-center">수급</th>
                 </tr>

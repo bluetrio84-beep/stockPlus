@@ -14,6 +14,7 @@
 - [QuantLabDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/QuantLabDashboard.jsx) 신설 (5탭: `이상수급 레이더` | `세력평단 눌림목` | `쌍끌이 vs 개인` | `업종 로테이션` | `연속 순매수`, 탭 마우스오버 툴팁 + 상단 `i` 토글 설명 카드, `이상수급 레이더`·`세력평단 눌림목` 전 컬럼 헤더 정렬 토글(`▲`/`▼`), 종목 클릭 시 상세 차트 이동).
 - [RecoVsActualPanel.jsx](file:///Projects/stockPlus/frontend/src/components/RecoVsActualPanel.jsx) 신설 및 [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx) (`/admin/ai-report`) **2탭 분리** (`모델 · 모의투자 리포트` | `추천 vs 실체결 대조`).
 - [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 관리자 좌측 메뉴 **`퀀트 · 수급 LAB` (`/admin/quant-lab`)** 등록.
+- [StockScreener.jsx](file:///Projects/stockPlus/frontend/src/components/StockScreener.jsx): 조건 칩 9종 마우스오버 툴팁, 상단 `i` 토글 사용법 카드, 전 컬럼 헤더 정렬 토글(`▲`/`▼`, 기존 `정렬:` 버튼과 동기화) 추가.
 - `backend` / `frontend` 동시 재빌드 및 배포 완료.
 
 ---
