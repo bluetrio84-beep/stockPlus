@@ -2,11 +2,13 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Award, Bot, Brain, RefreshCw, TrendingUp, BarChart3, CheckCircle2, XCircle, Clock } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from 'recharts';
 import { fetchAiPerformanceReport, fetchKisDailyHistory } from '../api/stockApi';
+import RecoVsActualPanel from './RecoVsActualPanel';
 import classNames from 'classnames';
 
 const fmtWon = (v) => `${Math.round(Number(v) || 0).toLocaleString()}원`;
 
 const AdminAiPerformanceReport = () => {
+    const [activeTab, setActiveTab] = useState('report'); // 'report' | 'compare'
     const [report, setReport] = useState(null);
     const [loading, setLoading] = useState(true);
     const [kisDailyPage, setKisDailyPage] = useState(1);
@@ -108,6 +110,29 @@ const AdminAiPerformanceReport = () => {
                     </button>
                 </div>
 
+                {/* 탭 전환: 기본 리포트 / 추천 vs 실체결 대조 */}
+                <div className="flex bg-[var(--theme-header)] p-1 rounded-xl border border-[var(--theme-border)] shadow-sm w-fit">
+                    {[
+                        { id: 'report', label: '모델 · 모의투자 리포트' },
+                        { id: 'compare', label: '추천 vs 실체결 대조' },
+                    ].map((t) => (
+                        <button
+                            key={t.id}
+                            onClick={() => setActiveTab(t.id)}
+                            className={classNames(
+                                'px-4 py-2 rounded-lg text-xs font-black transition-all',
+                                activeTab === t.id ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-[var(--theme-text)]'
+                            )}
+                        >
+                            {t.label}
+                        </button>
+                    ))}
+                </div>
+
+                {activeTab === 'compare' ? (
+                    <RecoVsActualPanel />
+                ) : (
+                <>
                 {/* 상단 KPI 4종 */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
@@ -446,6 +471,8 @@ const AdminAiPerformanceReport = () => {
                         </table>
                     </div>
                 </div>
+                </>
+                )}
             </div>
         </div>
     );

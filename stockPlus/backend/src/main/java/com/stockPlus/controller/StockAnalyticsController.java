@@ -446,6 +446,609 @@ public class StockAnalyticsController {
         return result;
     }
 
+    /**
+     * [v57.0] 4) 업종(섹터) 수급 로테이션 레이더 (79개 업종 × 2,000종목 확정 수급)
+     */
+    @GetMapping("/sector-rotation")
+    public Map<String, Object> getSectorRotation(
+            Authentication authentication,
+            @RequestParam(defaultValue = "5") int days) {
+        validateAdmin(authentication);
+        int windowDays = Math.max(1, Math.min(60, days));
+
+        List<String> recentDates = jdbcTemplate.queryForList(
+                "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT ?",
+                String.class, windowDays);
+        if (recentDates.isEmpty()) {
+            return Map.of("days", windowDays, "startDate", "", "endDate", "", "items", Collections.emptyList());
+        }
+        String endDate = recentDates.get(0);
+        String startDate = recentDates.get(recentDates.size() - 1);
+
+        List<Map<String, Object>> raw = jdbcTemplate.queryForList(
+                "SELECT m.industry_name AS industryName, d.stock_code AS stockCode, m.stock_name AS stockName, " +
+                "  SUM(d.foreign_net_buy * d.close_price) / 100000000.0 AS fBil, " +
+                "  SUM(d.institution_net_buy * d.close_price) / 100000000.0 AS iBil, " +
+                "  SUM(d.volume * d.close_price) / 100000000.0 AS tradeBil, " +
+                "  SUBSTRING_INDEX(GROUP_CONCAT(d.close_price ORDER BY d.bsop_date ASC), ',', 1) AS firstClose, " +
+                "  SUBSTRING_INDEX(GROUP_CONCAT(d.close_price ORDER BY d.bsop_date DESC), ',', 1) AS lastClose " +
+                "FROM daily_stock_investor d " +
+                "JOIN stock_master m ON d.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci " +
+                "WHERE d.bsop_date >= ? AND d.bsop_date <= ? " +
+                "  AND d.close_price > 0 AND d.volume > 0 " +
+                "  AND m.industry_name IS NOT NULL AND m.industry_name <> '' " +
+                "GROUP BY m.industry_name, d.stock_code, m.stock_name",
+                startDate, endDate);
+
+        Map<String, List<Map<String, Object>>> byInd = new HashMap<>();
+        for (Map<String, Object> r : raw) {
+            String ind = String.valueOf(r.get("industryName"));
+            byInd.computeIfAbsent(ind, k -> new ArrayList<>()).add(r);
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : byInd.entrySet()) {
+            List<Map<String, Object>> stocks = e.getValue();
+            if (stocks.size() < 2) continue;
+            double fSum = 0, iSum = 0, tSum = 0, retSum = 0;
+            int upCnt = 0;
+            for (Map<String, Object> s : stocks) {
+                double f = toDouble(s.get("fBil"));
+                double i = toDouble(s.get("iBil"));
+                double t = toDouble(s.get("tradeBil"));
+                double fc = toDouble(s.get("firstClose"));
+                double lc = toDouble(s.get("lastClose"));
+                double ret = fc > 0 ? ((lc - fc) / fc) * 100.0 : 0.0;
+                s.put("_smartBil", f + i);
+                s.put("_ret", ret);
+                fSum += f; iSum += i; tSum += t; retSum += ret;
+                if (ret > 0) upCnt++;
+            }
+            stocks.sort((a, b) -> Double.compare(toDouble(b.get("_smartBil")), toDouble(a.get("_smartBil"))));
+            List<Map<String, Object>> leaders = new ArrayList<>();
+            for (int k = 0; k < Math.min(3, stocks.size()); k++) {
+                Map<String, Object> st = stocks.get(k);
+                Map<String, Object> ld = new LinkedHashMap<>();
+                ld.put("stockCode", st.get("stockCode"));
+                ld.put("stockName", st.get("stockName"));
+                ld.put("smartBil", round1(toDouble(st.get("_smartBil"))));
+                ld.put("retPct", round2(toDouble(st.get("_ret"))));
+                leaders.add(ld);
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("industryName", e.getKey());
+            row.put("stockCount", stocks.size());
+            row.put("foreignBil", round1(fSum));
+            row.put("instBil", round1(iSum));
+            row.put("smartBil", round1(fSum + iSum));
+            row.put("tradeBil", round1(tSum));
+            row.put("avgRetPct", round2(retSum / stocks.size()));
+            row.put("upRatioPct", round1((upCnt * 100.0) / stocks.size()));
+            row.put("leaders", leaders);
+            items.add(row);
+        }
+        items.sort((a, b) -> Double.compare(toDouble(b.get("smartBil")), toDouble(a.get("smartBil"))));
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("days", recentDates.size());
+        res.put("startDate", startDate);
+        res.put("endDate", endDate);
+        res.put("totalIndustries", items.size());
+        res.put("items", items);
+        return res;
+    }
+
+    /**
+     * [v57.0] 5) 외국인·기관 연속 순매수 랭킹 (2,000종목 확정 수급)
+     */
+    @GetMapping("/consecutive-buy")
+    public Map<String, Object> getConsecutiveBuy(
+            Authentication authentication,
+            @RequestParam(defaultValue = "foreign") String type,
+            @RequestParam(defaultValue = "3") int minDays,
+            @RequestParam(defaultValue = "amount") String sort,
+            @RequestParam(defaultValue = "50") int limit) {
+        validateAdmin(authentication);
+        int needDays = Math.max(2, Math.min(15, minDays));
+        int maxRows = Math.max(10, Math.min(150, limit));
+
+        List<String> recentDates = jdbcTemplate.queryForList(
+                "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 20",
+                String.class);
+        if (recentDates.isEmpty()) {
+            return Map.of("type", type, "minDays", needDays, "asOfDate", "", "items", Collections.emptyList());
+        }
+        String asOf = recentDates.get(0);
+        String startDate = recentDates.get(recentDates.size() - 1);
+
+        List<Map<String, Object>> raw = jdbcTemplate.queryForList(
+                "SELECT d.stock_code, m.stock_name, m.industry_name, d.bsop_date, d.close_price, d.volume, " +
+                "  d.foreign_net_buy, d.institution_net_buy " +
+                "FROM daily_stock_investor d " +
+                "LEFT JOIN stock_master m ON d.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci " +
+                "WHERE d.bsop_date >= ? AND d.close_price > 0 " +
+                "ORDER BY d.stock_code, d.bsop_date DESC",
+                startDate);
+
+        Map<String, List<Map<String, Object>>> byCode = new HashMap<>();
+        for (Map<String, Object> r : raw) {
+            byCode.computeIfAbsent(String.valueOf(r.get("stock_code")), k -> new ArrayList<>()).add(r);
+        }
+
+        List<Map<String, Object>> matched = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : byCode.entrySet()) {
+            List<Map<String, Object>> rows = e.getValue();
+            if (rows.isEmpty()) continue;
+            int streak = 0;
+            double streakAmtBil = 0.0;
+            long streakQty = 0L;
+            for (Map<String, Object> r : rows) {
+                long f = toLong(r.get("foreign_net_buy"));
+                long i = toLong(r.get("institution_net_buy"));
+                double close = toDouble(r.get("close_price"));
+                boolean ok;
+                long qty;
+                if ("inst".equalsIgnoreCase(type)) { ok = i > 0; qty = i; }
+                else if ("dual".equalsIgnoreCase(type)) { ok = f > 0 && i > 0; qty = f + i; }
+                else { ok = f > 0; qty = f; }
+                if (ok) {
+                    streak++;
+                    streakQty += qty;
+                    streakAmtBil += (qty * close) / 100_000_000.0;
+                } else {
+                    break;
+                }
+            }
+            if (streak >= needDays) {
+                Map<String, Object> last = rows.get(0);
+                double close = toDouble(last.get("close_price"));
+                double prevClose = rows.size() > 1 ? toDouble(rows.get(1).get("close_price")) : close;
+                double chg = prevClose > 0 ? round2(((close - prevClose) / prevClose) * 100.0) : 0.0;
+                double firstClose = toDouble(rows.get(Math.min(streak, rows.size() - 1)).get("close_price"));
+                double streakRet = firstClose > 0 ? round2(((close - firstClose) / firstClose) * 100.0) : 0.0;
+
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("stockCode", e.getKey());
+                item.put("stockName", last.get("stock_name") != null ? last.get("stock_name") : e.getKey());
+                item.put("industryName", last.get("industry_name") != null ? last.get("industry_name") : "-");
+                item.put("closePrice", close);
+                item.put("changeRate", chg);
+                item.put("streakDays", streak);
+                item.put("streakQty", streakQty);
+                item.put("streakAmtBil", round1(streakAmtBil));
+                item.put("streakRetPct", streakRet);
+                matched.add(item);
+            }
+        }
+        if ("streak".equalsIgnoreCase(sort)) {
+            matched.sort((a, b) -> {
+                int cmp = Integer.compare((int) toLong(b.get("streakDays")), (int) toLong(a.get("streakDays")));
+                if (cmp != 0) return cmp;
+                return Double.compare(toDouble(b.get("streakAmtBil")), toDouble(a.get("streakAmtBil")));
+            });
+        } else {
+            matched.sort((a, b) -> {
+                int cmp = Double.compare(toDouble(b.get("streakAmtBil")), toDouble(a.get("streakAmtBil")));
+                if (cmp != 0) return cmp;
+                return Integer.compare((int) toLong(b.get("streakDays")), (int) toLong(a.get("streakDays")));
+            });
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("type", type);
+        res.put("minDays", needDays);
+        res.put("sort", sort);
+        res.put("asOfDate", asOf);
+        res.put("totalMatched", matched.size());
+        res.put("items", matched.size() > maxRows ? matched.subList(0, maxRows) : matched);
+        return res;
+    }
+
+    /**
+     * [v57.0] 6) AI 추천 자체 성적 vs KIS 모의계좌 실체결 비교
+     */
+    @GetMapping("/reco-vs-actual")
+    public Map<String, Object> getRecoVsActual(
+            Authentication authentication,
+            @RequestParam(defaultValue = "30") int days) {
+        validateAdmin(authentication);
+        int windowDays = Math.max(7, Math.min(180, days));
+
+        Map<String, Object> recoSum = jdbcTemplate.queryForMap(
+                "SELECT COUNT(*) AS cnt, " +
+                "  SUM(CASE WHEN hit_result='SUCCESS' THEN 1 ELSE 0 END) AS wins, " +
+                "  ROUND(COALESCE(AVG(CASE WHEN price_at_recom > 0 THEN (price_after_3d - price_at_recom)/price_at_recom*100 END), 0), 2) AS avgRet, " +
+                "  SUM(CASE WHEN total_score >= 65 THEN 1 ELSE 0 END) AS cnt65, " +
+                "  SUM(CASE WHEN total_score >= 65 AND hit_result='SUCCESS' THEN 1 ELSE 0 END) AS wins65, " +
+                "  ROUND(COALESCE(AVG(CASE WHEN total_score >= 65 AND price_at_recom > 0 THEN (price_after_3d - price_at_recom)/price_at_recom*100 END), 0), 2) AS avgRet65 " +
+                "FROM ai_next_leaders " +
+                "WHERE hit_result IN ('SUCCESS','FAIL') AND captured_at >= DATE_SUB(NOW(), INTERVAL ? DAY)",
+                windowDays);
+
+        Map<String, Object> actualSum = jdbcTemplate.queryForMap(
+                "SELECT COUNT(*) AS sellCnt, " +
+                "  SUM(CASE WHEN realized_pnl > 0 THEN 1 ELSE 0 END) AS wins, " +
+                "  COALESCE(SUM(realized_pnl), 0) AS totalPnl, " +
+                "  COALESCE(SUM(fee), 0) AS totalFee, " +
+                "  COALESCE(AVG(CASE WHEN total_amount > 0 THEN (realized_pnl / total_amount) * 100 END), 0) AS avgRet " +
+                "FROM ai_paper_trades " +
+                "WHERE usr_id LIKE '%KIS%' AND side='SELL' AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY)",
+                windowDays);
+
+        List<Map<String, Object>> recoDaily = jdbcTemplate.queryForList(
+                "SELECT DATE_FORMAT(captured_at, '%m.%d') AS dt, COUNT(*) AS cnt, " +
+                "  ROUND(AVG((price_after_3d - price_at_recom)/price_at_recom*100), 2) AS recoAvgRet " +
+                "FROM ai_next_leaders " +
+                "WHERE hit_result IN ('SUCCESS','FAIL') AND price_at_recom > 0 AND captured_at >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
+                "GROUP BY DATE_FORMAT(captured_at, '%m.%d') ORDER BY MIN(captured_at) ASC",
+                windowDays);
+
+        List<Map<String, Object>> actualDaily = jdbcTemplate.queryForList(
+                "SELECT DATE_FORMAT(traded_at, '%m.%d') AS dt, COUNT(*) AS cnt, " +
+                "  SUM(realized_pnl) AS pnl, " +
+                "  ROUND(AVG(CASE WHEN total_amount > 0 THEN (realized_pnl/total_amount)*100 ELSE 0 END), 2) AS actualAvgRet " +
+                "FROM ai_paper_trades " +
+                "WHERE usr_id LIKE '%KIS%' AND side='SELL' AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
+                "GROUP BY DATE_FORMAT(traded_at, '%m.%d') ORDER BY MIN(traded_at) ASC",
+                windowDays);
+
+        // 일자별 병합
+        Map<String, Map<String, Object>> dailyMap = new LinkedHashMap<>();
+        for (Map<String, Object> r : recoDaily) {
+            String dt = String.valueOf(r.get("dt"));
+            Map<String, Object> m = dailyMap.computeIfAbsent(dt, k -> new LinkedHashMap<>());
+            m.put("date", dt);
+            m.put("recoAvgRet", toDouble(r.get("recoAvgRet")));
+            m.put("recoCnt", toLong(r.get("cnt")));
+        }
+        for (Map<String, Object> a : actualDaily) {
+            String dt = String.valueOf(a.get("dt"));
+            Map<String, Object> m = dailyMap.computeIfAbsent(dt, k -> new LinkedHashMap<>());
+            m.put("date", dt);
+            m.put("actualAvgRet", toDouble(a.get("actualAvgRet")));
+            m.put("actualPnl", toLong(a.get("pnl")));
+            m.put("actualCnt", toLong(a.get("cnt")));
+        }
+
+        long rCnt = toLong(recoSum.get("cnt")), rWins = toLong(recoSum.get("wins"));
+        long rCnt65 = toLong(recoSum.get("cnt65")), rWins65 = toLong(recoSum.get("wins65"));
+        long aCnt = toLong(actualSum.get("sellCnt")), aWins = toLong(actualSum.get("wins"));
+
+        Map<String, Object> recoOut = new LinkedHashMap<>();
+        recoOut.put("count", rCnt);
+        recoOut.put("wins", rWins);
+        recoOut.put("hitRate", rCnt > 0 ? round1((rWins * 100.0) / rCnt) : 0.0);
+        recoOut.put("avgRet", round2(toDouble(recoSum.get("avgRet"))));
+        recoOut.put("count65", rCnt65);
+        recoOut.put("hitRate65", rCnt65 > 0 ? round1((rWins65 * 100.0) / rCnt65) : 0.0);
+        recoOut.put("avgRet65", round2(toDouble(recoSum.get("avgRet65"))));
+
+        Map<String, Object> actualOut = new LinkedHashMap<>();
+        actualOut.put("sellCount", aCnt);
+        actualOut.put("wins", aWins);
+        actualOut.put("hitRate", aCnt > 0 ? round1((aWins * 100.0) / aCnt) : 0.0);
+        actualOut.put("totalPnl", toLong(actualSum.get("totalPnl")));
+        actualOut.put("totalFee", toLong(actualSum.get("totalFee")));
+        actualOut.put("avgRet", round2(toDouble(actualSum.get("avgRet"))));
+
+        String verdict;
+        if (rCnt == 0 && aCnt == 0) verdict = "비교할 검증 데이터가 아직 없습니다.";
+        else if (toDouble(recoOut.get("avgRet")) > 0 && toDouble(actualOut.get("avgRet")) < 0)
+            verdict = "추천 자체는 양수이나 실체결이 음수 → 진입 타이밍 또는 손절 규칙 점검 필요";
+        else if (toDouble(recoOut.get("avgRet")) < 0 && toDouble(actualOut.get("avgRet")) < 0)
+            verdict = "추천·실체결 모두 음수 → AI 모델/가중치 및 장세 필터 우선 점검 필요";
+        else if (toDouble(recoOut.get("avgRet")) > 0 && toDouble(actualOut.get("avgRet")) >= 0)
+            verdict = "추천·실체결 모두 양수 → 현재 전략과 필터가 조화롭게 작동 중";
+        else
+            verdict = "실체결 방어력이 추천 평균보다 우수 → 진입·손절 필터 효과 확인";
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("days", windowDays);
+        res.put("reco", recoOut);
+        res.put("actual", actualOut);
+        res.put("daily", new ArrayList<>(dailyMap.values()));
+        res.put("verdict", verdict);
+        return res;
+    }
+
+    /**
+     * [v57.1] 7) 거래대금 폭발 · 이상수급 레이더 (20일 평균 대비 거래대금 N배↑ + 외인/기관 유입)
+     */
+    @GetMapping("/volume-anomaly")
+    public Map<String, Object> getVolumeAnomaly(
+            Authentication authentication,
+            @RequestParam(defaultValue = "3.0") double minMult,
+            @RequestParam(defaultValue = "5.0") double minSmartBil,
+            @RequestParam(defaultValue = "60") int limit) {
+        validateAdmin(authentication);
+        double multThreshold = Math.max(1.2, Math.min(20.0, minMult));
+        double smartThreshold = Math.max(0.0, Math.min(500.0, minSmartBil));
+        int maxRows = Math.max(10, Math.min(150, limit));
+
+        List<String> recentDates = jdbcTemplate.queryForList(
+                "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 21",
+                String.class);
+        if (recentDates.size() < 2) {
+            return Map.of("asOfDate", "", "totalMatched", 0, "items", Collections.emptyList());
+        }
+        String asOf = recentDates.get(0);
+        String startDate = recentDates.get(recentDates.size() - 1);
+
+        List<Map<String, Object>> raw = jdbcTemplate.queryForList(
+                "SELECT d.stock_code, m.stock_name, m.industry_name, d.bsop_date, d.close_price, d.volume, " +
+                "  d.foreign_net_buy, d.institution_net_buy, d.individual_net_buy " +
+                "FROM daily_stock_investor d " +
+                "LEFT JOIN stock_master m ON d.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci " +
+                "WHERE d.bsop_date >= ? AND d.close_price > 0 AND d.volume > 0 " +
+                "ORDER BY d.stock_code, d.bsop_date DESC",
+                startDate);
+
+        Map<String, List<Map<String, Object>>> byCode = new HashMap<>();
+        for (Map<String, Object> r : raw) {
+            byCode.computeIfAbsent(String.valueOf(r.get("stock_code")), k -> new ArrayList<>()).add(r);
+        }
+
+        List<Map<String, Object>> matched = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : byCode.entrySet()) {
+            List<Map<String, Object>> rows = e.getValue();
+            if (rows.size() < 6) continue;
+            Map<String, Object> last = rows.get(0);
+            if (!asOf.equals(String.valueOf(last.get("bsop_date")))) continue;
+
+            double close = toDouble(last.get("close_price"));
+            long vol = toLong(last.get("volume"));
+            double tradeAmtBil = (close * vol) / 100_000_000.0;
+            if (tradeAmtBil < 1.0) continue;
+
+            double prevAmtSum = 0.0;
+            int prevCnt = 0;
+            for (int i = 1; i < rows.size(); i++) {
+                double pc = toDouble(rows.get(i).get("close_price"));
+                long pv = toLong(rows.get(i).get("volume"));
+                prevAmtSum += (pc * pv) / 100_000_000.0;
+                prevCnt++;
+            }
+            if (prevCnt < 5 || prevAmtSum <= 0) continue;
+            double avgAmt20 = prevAmtSum / prevCnt;
+            double amtMult = tradeAmtBil / avgAmt20;
+
+            double fBil = (toLong(last.get("foreign_net_buy")) * close) / 100_000_000.0;
+            double iBil = (toLong(last.get("institution_net_buy")) * close) / 100_000_000.0;
+            double smartBil = fBil + iBil;
+
+            if (amtMult < multThreshold || smartBil < smartThreshold) continue;
+
+            double prevClose = toDouble(rows.get(1).get("close_price"));
+            double chg = prevClose > 0 ? round2(((close - prevClose) / prevClose) * 100.0) : 0.0;
+            double smartSharePct = tradeAmtBil > 0 ? round1((smartBil / tradeAmtBil) * 100.0) : 0.0;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("stockCode", e.getKey());
+            item.put("stockName", last.get("stock_name") != null ? last.get("stock_name") : e.getKey());
+            item.put("industryName", last.get("industry_name") != null ? last.get("industry_name") : "-");
+            item.put("closePrice", close);
+            item.put("changeRate", chg);
+            item.put("tradeAmtBil", round1(tradeAmtBil));
+            item.put("avgAmt20Bil", round1(avgAmt20));
+            item.put("amtMult", round2(amtMult));
+            item.put("foreignBil", round1(fBil));
+            item.put("instBil", round1(iBil));
+            item.put("smartBil", round1(smartBil));
+            item.put("smartSharePct", smartSharePct);
+            item.put("isDualBuy", fBil > 0 && iBil > 0);
+            matched.add(item);
+        }
+
+        matched.sort((a, b) -> {
+            int cmp = Double.compare(toDouble(b.get("amtMult")), toDouble(a.get("amtMult")));
+            if (cmp != 0) return cmp;
+            return Double.compare(toDouble(b.get("smartBil")), toDouble(a.get("smartBil")));
+        });
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("asOfDate", asOf);
+        res.put("minMult", multThreshold);
+        res.put("minSmartBil", smartThreshold);
+        res.put("totalMatched", matched.size());
+        res.put("items", matched.size() > maxRows ? matched.subList(0, maxRows) : matched);
+        return res;
+    }
+
+    /**
+     * [v57.1] 8) 세력 평단(20일 외인+기관 순매수 VWAP) 근접 · 눌림목 발굴
+     */
+    @GetMapping("/vwap-pullback")
+    public Map<String, Object> getVwapPullback(
+            Authentication authentication,
+            @RequestParam(defaultValue = "-3.0") double minGap,
+            @RequestParam(defaultValue = "2.0") double maxGap,
+            @RequestParam(defaultValue = "10.0") double minSmartBil,
+            @RequestParam(defaultValue = "60") int limit) {
+        validateAdmin(authentication);
+        double loGap = Math.max(-25.0, Math.min(20.0, minGap));
+        double hiGap = Math.max(loGap, Math.min(30.0, maxGap));
+        double smartThreshold = Math.max(0.0, Math.min(500.0, minSmartBil));
+        int maxRows = Math.max(10, Math.min(150, limit));
+
+        List<String> recentDates = jdbcTemplate.queryForList(
+                "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 20",
+                String.class);
+        if (recentDates.size() < 5) {
+            return Map.of("asOfDate", "", "totalMatched", 0, "items", Collections.emptyList());
+        }
+        String asOf = recentDates.get(0);
+        String startDate = recentDates.get(recentDates.size() - 1);
+
+        List<Map<String, Object>> raw = jdbcTemplate.queryForList(
+                "SELECT d.stock_code, m.stock_name, m.industry_name, d.bsop_date, d.close_price, d.volume, " +
+                "  d.foreign_net_buy, d.institution_net_buy " +
+                "FROM daily_stock_investor d " +
+                "LEFT JOIN stock_master m ON d.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci " +
+                "WHERE d.bsop_date >= ? AND d.close_price > 0 " +
+                "ORDER BY d.stock_code, d.bsop_date DESC",
+                startDate);
+
+        Map<String, List<Map<String, Object>>> byCode = new HashMap<>();
+        for (Map<String, Object> r : raw) {
+            byCode.computeIfAbsent(String.valueOf(r.get("stock_code")), k -> new ArrayList<>()).add(r);
+        }
+
+        List<Map<String, Object>> matched = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : byCode.entrySet()) {
+            List<Map<String, Object>> rows = e.getValue();
+            if (rows.size() < 5) continue;
+            Map<String, Object> last = rows.get(0);
+            if (!asOf.equals(String.valueOf(last.get("bsop_date")))) continue;
+
+            double posNotional = 0.0;
+            long posQty = 0L;
+            int posDays = 0;
+            double fSumBil = 0.0;
+            double iSumBil = 0.0;
+
+            for (Map<String, Object> r : rows) {
+                double c = toDouble(r.get("close_price"));
+                long f = toLong(r.get("foreign_net_buy"));
+                long i = toLong(r.get("institution_net_buy"));
+                long smartQty = f + i;
+                fSumBil += (f * c) / 100_000_000.0;
+                iSumBil += (i * c) / 100_000_000.0;
+                if (smartQty > 0) {
+                    posQty += smartQty;
+                    posNotional += smartQty * c;
+                    posDays++;
+                }
+            }
+            double netSmartBil = fSumBil + iSumBil;
+            if (posQty <= 0 || posDays < 3 || netSmartBil < smartThreshold) continue;
+
+            double vwap20 = posNotional / posQty;
+            double close = toDouble(last.get("close_price"));
+            double prevClose = toDouble(rows.get(1).get("close_price"));
+            double gapPct = ((close - vwap20) / vwap20) * 100.0;
+            if (gapPct < loGap || gapPct > hiGap) continue;
+
+            double chg = prevClose > 0 ? round2(((close - prevClose) / prevClose) * 100.0) : 0.0;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("stockCode", e.getKey());
+            item.put("stockName", last.get("stock_name") != null ? last.get("stock_name") : e.getKey());
+            item.put("industryName", last.get("industry_name") != null ? last.get("industry_name") : "-");
+            item.put("closePrice", close);
+            item.put("changeRate", chg);
+            item.put("vwap20", Math.round(vwap20));
+            item.put("gapPct", round2(gapPct));
+            item.put("posDays", posDays);
+            item.put("foreignBil", round1(fSumBil));
+            item.put("instBil", round1(iSumBil));
+            item.put("netSmartBil", round1(netSmartBil));
+            matched.add(item);
+        }
+
+        matched.sort((a, b) -> Double.compare(toDouble(b.get("netSmartBil")), toDouble(a.get("netSmartBil"))));
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("asOfDate", asOf);
+        res.put("startDate", startDate);
+        res.put("minGap", loGap);
+        res.put("maxGap", hiGap);
+        res.put("minSmartBil", smartThreshold);
+        res.put("totalMatched", matched.size());
+        res.put("items", matched.size() > maxRows ? matched.subList(0, maxRows) : matched);
+        return res;
+    }
+
+    /**
+     * [v57.1] 9) 쌍끌이 vs 개인 쏠림 역발상 (수급 괴리)
+     */
+    @GetMapping("/flow-divergence")
+    public Map<String, Object> getFlowDivergence(
+            Authentication authentication,
+            @RequestParam(defaultValue = "1") int days,
+            @RequestParam(defaultValue = "20") int limit) {
+        validateAdmin(authentication);
+        int windowDays = Math.max(1, Math.min(20, days));
+        int maxRows = Math.max(10, Math.min(50, limit));
+
+        List<String> recentDates = jdbcTemplate.queryForList(
+                "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT ?",
+                String.class, windowDays + 1);
+        if (recentDates.isEmpty()) {
+            return Map.of("days", windowDays, "startDate", "", "endDate", "", "dualBuy", Collections.emptyList(), "retailTrap", Collections.emptyList());
+        }
+        String endDate = recentDates.get(0);
+        int sumCount = Math.min(windowDays, recentDates.size());
+        String startDate = recentDates.get(sumCount - 1);
+
+        Map<String, Double> prevCloseMap = new HashMap<>();
+        if (sumCount == 1 && recentDates.size() >= 2) {
+            String prevDate = recentDates.get(1);
+            List<Map<String, Object>> prevRows = jdbcTemplate.queryForList(
+                    "SELECT stock_code, close_price FROM daily_stock_investor WHERE bsop_date = ? AND close_price > 0",
+                    prevDate);
+            for (Map<String, Object> pr : prevRows) {
+                prevCloseMap.put(String.valueOf(pr.get("stock_code")), toDouble(pr.get("close_price")));
+            }
+        }
+
+        List<Map<String, Object>> raw = jdbcTemplate.queryForList(
+                "SELECT d.stock_code AS stockCode, COALESCE(m.stock_name, d.stock_code) AS stockName, " +
+                "  COALESCE(m.industry_name, '-') AS industryName, " +
+                "  SUM(d.foreign_net_buy * d.close_price) / 100000000.0 AS fBil, " +
+                "  SUM(d.institution_net_buy * d.close_price) / 100000000.0 AS iBil, " +
+                "  SUM(d.individual_net_buy * d.close_price) / 100000000.0 AS pBil, " +
+                "  SUBSTRING_INDEX(GROUP_CONCAT(d.close_price ORDER BY d.bsop_date ASC), ',', 1) AS firstClose, " +
+                "  SUBSTRING_INDEX(GROUP_CONCAT(d.close_price ORDER BY d.bsop_date DESC), ',', 1) AS lastClose " +
+                "FROM daily_stock_investor d " +
+                "LEFT JOIN stock_master m ON d.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci " +
+                "WHERE d.bsop_date >= ? AND d.bsop_date <= ? AND d.close_price > 0 " +
+                "GROUP BY d.stock_code, m.stock_name, m.industry_name",
+                startDate, endDate);
+
+        List<Map<String, Object>> dualBuy = new ArrayList<>();
+        List<Map<String, Object>> retailTrap = new ArrayList<>();
+
+        for (Map<String, Object> r : raw) {
+            String code = String.valueOf(r.get("stockCode"));
+            double f = toDouble(r.get("fBil"));
+            double i = toDouble(r.get("iBil"));
+            double p = toDouble(r.get("pBil"));
+            double smart = f + i;
+            double fc = (sumCount == 1 && prevCloseMap.containsKey(code))
+                    ? prevCloseMap.get(code)
+                    : toDouble(r.get("firstClose"));
+            double lc = toDouble(r.get("lastClose"));
+            double retPct = fc > 0 ? round2(((lc - fc) / fc) * 100.0) : 0.0;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("stockCode", code);
+            item.put("stockName", r.get("stockName"));
+            item.put("industryName", r.get("industryName"));
+            item.put("closePrice", lc);
+            item.put("retPct", retPct);
+            item.put("foreignBil", round1(f));
+            item.put("instBil", round1(i));
+            item.put("smartBil", round1(smart));
+            item.put("indivBil", round1(p));
+
+            if (f > 0 && i > 0 && p < 0) {
+                dualBuy.add(item);
+            } else if (p > 0 && smart < 0) {
+                retailTrap.add(item);
+            }
+        }
+
+        dualBuy.sort((a, b) -> Double.compare(toDouble(b.get("smartBil")), toDouble(a.get("smartBil"))));
+        retailTrap.sort((a, b) -> Double.compare(toDouble(b.get("indivBil")), toDouble(a.get("indivBil"))));
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("days", sumCount);
+        res.put("startDate", startDate);
+        res.put("endDate", endDate);
+        res.put("dualBuy", dualBuy.size() > maxRows ? dualBuy.subList(0, maxRows) : dualBuy);
+        res.put("retailTrap", retailTrap.size() > maxRows ? retailTrap.subList(0, maxRows) : retailTrap);
+        return res;
+    }
+
     private double avgClose(List<Map<String, Object>> rows, int from, int to) {
         double sum = 0.0;
         int cnt = 0;

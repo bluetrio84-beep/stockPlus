@@ -1,6 +1,24 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v56.9) - `AI 4대 모델 내부 비중` UI 직접 설정/프리셋 5종 신설 & `STABLE` 커트라인 현실화 🎛️ 🧠
+## 🚀 최신 업데이트 현황 (v57.0) - 신규 좌측 메뉴 `퀀트 · 수급 LAB` (`/admin/quant-lab`) 5탭 구축 & `AI 성과 리포트` 2탭 분리 🧪 📊
+
+### 1. 백엔드 고속 집계 API 6종 신설 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java))
+- `GET /api/admin/intelligence/volume-anomaly?minMult=3.0&minSmartBil=5&limit=60`: 20일 평균 대비 거래대금 폭발(2/3/5/10배↑) + 외인·기관 순매수 대량 유입 이상수급 레이더.
+- `GET /api/admin/intelligence/vwap-pullback?minGap=-3&maxGap=2&minSmartBil=10&limit=60`: 2,000종목 20일 외인+기관 순매수 가중 평균 단가(VWAP) 계산 및 평단 근접 눌림목(`-3%~+2%` 등) 발굴.
+- `GET /api/admin/intelligence/flow-divergence?days=1|5|10|20&limit=20`: 외인+기관 쌍끌이 TOP 20(개인 매도) vs 개인 쏠림 TOP 20(외인+기관 매도, 설거지 경보) 좌우 비교 (`당일` 조회 시 직전 거래일 종가 별도 조회로 전일 대비 당일 등락률 정상 산출).
+- `GET /api/admin/intelligence/sector-rotation?days=5|10|20`: 79개 업종(`stock_master.industry_name`, 97.2%) × `daily_stock_investor` 외인·기관 합산 순매수 금액(`억원`), 평균 수익률, 상승비율, 업종별 수급 주도주 TOP 3.
+- `GET /api/admin/intelligence/consecutive-buy?type=foreign|inst|dual&minDays=2|3|5|7&sort=amount|streak`: 2,000종목 확정 수급 연속 순매수 일수·누적 금액(`억원`)·기간 수익률 랭킹 (기본 정렬: `누적금액순`).
+- `GET /api/admin/intelligence/reco-vs-actual?days=7|14|30|60`: `ai_next_leaders` 추천 자체 성적(전체/65점↑) vs `ai_paper_trades` KIS 모의계좌 실체결 성적 나란히 대조 + 일자별 비교 + 한 줄 판정.
+
+### 2. 프론트엔드 신규 화면 및 메뉴 등록
+- [QuantLabDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/QuantLabDashboard.jsx) 신설 (5탭: `이상수급 레이더` | `세력평단 눌림목` | `쌍끌이 vs 개인` | `업종 로테이션` | `연속 순매수`, 탭 마우스오버 툴팁 + 상단 `i` 토글 설명 카드, 종목 클릭 시 상세 차트 이동).
+- [RecoVsActualPanel.jsx](file:///Projects/stockPlus/frontend/src/components/RecoVsActualPanel.jsx) 신설 및 [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx) (`/admin/ai-report`) **2탭 분리** (`모델 · 모의투자 리포트` | `추천 vs 실체결 대조`).
+- [App.jsx](file:///Projects/stockPlus/frontend/src/App.jsx), [Layout_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Desktop.jsx), [Layout_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/Layout_Mobile.jsx): 관리자 좌측 메뉴 **`퀀트 · 수급 LAB` (`/admin/quant-lab`)** 등록.
+- `backend` / `frontend` 동시 재빌드 및 배포 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v56.9) - `AI 4대 모델 내부 비중` UI 직접 설정/프리셋 5종 신설 & `STABLE` 커트라인 현실화 🎛️ 🧠
 
 ### 1. `AI 4대 모델 내부 비중 (합계 100%)` 제어 UI ([AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java), [AdminDataCollection.jsx](file:///Projects/stockPlus/frontend/src/components/AdminDataCollection.jsx))
 - `POST /api/admin/collector/ai-weights` 신설: 합계 100% 검증 후 `collector_config`의 `weight_lstm`, `weight_tcn`, `weight_patchtst`, `weight_xgb`, `tuning_reason` 즉시 반영 (`NextLeaderEngine` · `BlackBox` 재시작 없이 다음 사이클 자동 적용).

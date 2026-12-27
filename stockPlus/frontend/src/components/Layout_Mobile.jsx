@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
-import { Bell, Menu, BarChart2, Home, X, Sparkles, Tag, LogOut, Settings, LayoutDashboard, Award, Activity, Book, ShieldAlert, Palette, ChevronRight, PieChart, TrendingUp, Building2, Bot, Brain, RefreshCw, Newspaper, Filter } from 'lucide-react';
+import { Bell, Menu, BarChart2, Home, X, Sparkles, Tag, LogOut, Settings, LayoutDashboard, Award, Activity, Book, ShieldAlert, Palette, ChevronRight, PieChart, TrendingUp, Building2, Bot, Brain, RefreshCw, Newspaper, Filter, Layers } from 'lucide-react';
 import classNames from 'classnames';
 import { isAdmin } from '../api/authApi';
 
@@ -29,6 +29,7 @@ const LayoutMobile = ({ logic }) => {
         navItems.push({ name: 'SECTOR TREEMAP', path: '/admin/chart', icon: BarChart2 });
         navItems.push({ name: 'SMART MONEY', path: '/admin/smart-money', icon: Sparkles });
         navItems.push({ name: '조건검색 스크리너', path: '/admin/screener', icon: Filter });
+        navItems.push({ name: '퀀트 · 수급 LAB', path: '/admin/quant-lab', icon: Layers });
         navItems.push({ name: 'AI 모의투자', path: '/paper-trading', icon: Bot });
         navItems.push({ name: '데이터 수집 관리', path: '/admin', icon: Activity });
         navItems.push({ name: '장애 관리', path: '/admin/failure', icon: ShieldAlert });
