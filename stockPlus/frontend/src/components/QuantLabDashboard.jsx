@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { getAuthHeader } from '../api/stockApi';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine, Cell
 } from 'recharts';
 import {
-  Layers, Flame, Loader2, ArrowUpRight, RefreshCw, Radar, Target, Scale, ShieldAlert, TrendingUp, Info
+  Layers, Flame, Loader2, ArrowUpRight, RefreshCw, Radar, Target, Scale, ShieldAlert, TrendingUp, Info, ArrowUp, ArrowDown, ArrowUpDown
 } from 'lucide-react';
 import classNames from 'classnames';
 
@@ -67,12 +67,14 @@ export default function QuantLabDashboard() {
   const [anomMinSmart, setAnomMinSmart] = useState(5.0);
   const [anomData, setAnomData] = useState({ asOfDate: '', totalMatched: 0, items: [] });
   const [anomLoading, setAnomLoading] = useState(false);
+  const [anomSort, setAnomSort] = useState({ key: 'amtMult', dir: 'desc' });
 
   // Tab: 세력 평단(20일 VWAP) 근접 · 눌림목
   const [vwapRange, setVwapRange] = useState('-3,2'); // '-3,2' | '-5,0' | '-2,3' | '0,5'
   const [vwapMinSmart, setVwapMinSmart] = useState(10.0);
   const [vwapData, setVwapData] = useState({ asOfDate: '', startDate: '', totalMatched: 0, items: [] });
   const [vwapLoading, setVwapLoading] = useState(false);
+  const [vwapSort, setVwapSort] = useState({ key: 'netSmartBil', dir: 'desc' });
 
   // Tab: 쌍끌이 vs 개인 쏠림 역발상
   const [divDays, setDivDays] = useState(1);
@@ -158,6 +160,54 @@ export default function QuantLabDashboard() {
 
   const goStock = (stockCode, stockName) =>
     navigate(`/stock/${stockCode}`, { state: { stockName, fromLabel: '퀀트LAB' } });
+
+  const toggleSort = (setter, key, isText = false) => {
+    setter((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
+        : { key, dir: isText ? 'asc' : 'desc' }
+    );
+  };
+
+  const sortRows = (items, sort) => {
+    const arr = [...(items || [])];
+    const mul = sort.dir === 'asc' ? 1 : -1;
+    arr.sort((a, b) => {
+      const av = a[sort.key];
+      const bv = b[sort.key];
+      if (typeof av === 'number' || typeof bv === 'number') {
+        return (Number(av || 0) - Number(bv || 0)) * mul;
+      }
+      return String(av || '').localeCompare(String(bv || ''), 'ko') * mul;
+    });
+    return arr;
+  };
+
+  const sortedAnomItems = useMemo(() => sortRows(anomData.items, anomSort), [anomData.items, anomSort]);
+  const sortedVwapItems = useMemo(() => sortRows(vwapData.items, vwapSort), [vwapData.items, vwapSort]);
+
+  const SortTh = ({ label, col, sort, onToggle, align = 'right', isText = false }) => {
+    const active = sort.key === col;
+    return (
+      <th
+        onClick={() => onToggle(col, isText)}
+        className={classNames(
+          'px-3 py-2.5 cursor-pointer select-none hover:text-indigo-300 transition-colors whitespace-nowrap',
+          align === 'left' ? 'text-left' : 'text-right',
+          active ? 'text-indigo-300' : ''
+        )}
+      >
+        <span className={classNames('inline-flex items-center gap-1', align === 'left' ? 'justify-start' : 'justify-end')}>
+          {label}
+          {active ? (
+            sort.dir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />
+          ) : (
+            <ArrowUpDown size={10} className="opacity-40" />
+          )}
+        </span>
+      </th>
+    );
+  };
 
   const sectorChartData = (sectorData.items || []).slice(0, 15).map((x) => ({
     name: x.industryName.length > 7 ? `${x.industryName.slice(0, 7)}…` : x.industryName,
@@ -293,20 +343,20 @@ export default function QuantLabDashboard() {
                 <table className="w-full text-right text-xs font-bold">
                   <thead className="bg-[var(--theme-bg)] text-slate-500 text-[10px] uppercase">
                     <tr>
-                      <th className="px-3 py-2.5 text-left">종목</th>
-                      <th className="px-3 py-2.5 text-left">업종</th>
-                      <th className="px-3 py-2.5">20일 대비 배수</th>
-                      <th className="px-3 py-2.5">당일 거래대금</th>
-                      <th className="px-3 py-2.5">외인+기관(억)</th>
-                      <th className="px-3 py-2.5">외인(억)</th>
-                      <th className="px-3 py-2.5">기관(억)</th>
-                      <th className="px-3 py-2.5">세력 비중</th>
-                      <th className="px-3 py-2.5">종가</th>
-                      <th className="px-3 py-2.5">당일등락</th>
+                      <SortTh label="종목" col="stockName" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} align="left" isText />
+                      <SortTh label="업종" col="industryName" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} align="left" isText />
+                      <SortTh label="20일 대비 배수" col="amtMult" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="당일 거래대금" col="tradeAmtBil" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="외인+기관(억)" col="smartBil" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="외인(억)" col="foreignBil" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="기관(억)" col="instBil" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="세력 비중" col="smartSharePct" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="종가" col="closePrice" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
+                      <SortTh label="당일등락" col="changeRate" sort={anomSort} onToggle={(k, t) => toggleSort(setAnomSort, k, t)} />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--theme-border)]/40">
-                    {(anomData.items || []).map((row) => (
+                    {sortedAnomItems.map((row) => (
                       <tr key={row.stockCode} onClick={() => goStock(row.stockCode, row.stockName)} className="hover:bg-white/5 cursor-pointer">
                         <td className="px-3 py-2.5 text-left font-black text-[var(--theme-text)]">
                           <div className="flex items-center gap-1.5">
@@ -408,20 +458,20 @@ export default function QuantLabDashboard() {
                 <table className="w-full text-right text-xs font-bold">
                   <thead className="bg-[var(--theme-bg)] text-slate-500 text-[10px] uppercase">
                     <tr>
-                      <th className="px-3 py-2.5 text-left">종목</th>
-                      <th className="px-3 py-2.5 text-left">업종</th>
-                      <th className="px-3 py-2.5">현재가</th>
-                      <th className="px-3 py-2.5">20일 세력평단</th>
-                      <th className="px-3 py-2.5">평단 괴리</th>
-                      <th className="px-3 py-2.5">20일 합산(억)</th>
-                      <th className="px-3 py-2.5">외인(억)</th>
-                      <th className="px-3 py-2.5">기관(억)</th>
-                      <th className="px-3 py-2.5">매집일수</th>
-                      <th className="px-3 py-2.5">당일등락</th>
+                      <SortTh label="종목" col="stockName" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} align="left" isText />
+                      <SortTh label="업종" col="industryName" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} align="left" isText />
+                      <SortTh label="현재가" col="closePrice" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="20일 세력평단" col="vwap20" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="평단 괴리" col="gapPct" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="20일 합산(억)" col="netSmartBil" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="외인(억)" col="foreignBil" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="기관(억)" col="instBil" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="매집일수" col="posDays" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
+                      <SortTh label="당일등락" col="changeRate" sort={vwapSort} onToggle={(k, t) => toggleSort(setVwapSort, k, t)} />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--theme-border)]/40">
-                    {(vwapData.items || []).map((row) => (
+                    {sortedVwapItems.map((row) => (
                       <tr key={row.stockCode} onClick={() => goStock(row.stockCode, row.stockName)} className="hover:bg-white/5 cursor-pointer">
                         <td className="px-3 py-2.5 text-left font-black text-[var(--theme-text)]">
                           {row.stockName} <span className="text-[10px] text-slate-500 font-mono">{row.stockCode}</span>
