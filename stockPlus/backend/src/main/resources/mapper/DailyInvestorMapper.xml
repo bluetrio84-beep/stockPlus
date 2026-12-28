@@ -20,6 +20,11 @@
     </insert>
 
     <select id="getPendingReviewLeaders" resultType="map">
+        WITH RECURSIVE offsets AS (
+            SELECT 1 AS n
+            UNION ALL
+            SELECT n + 1 FROM offsets WHERE n &lt; 20
+        )
         SELECT
             l.id,
             l.stock_code AS stockCode,
@@ -31,10 +36,11 @@
             SELECT
                 l2.id,
                 (
-                    SELECT td.bsop_date
-                    FROM (SELECT DISTINCT bsop_date FROM daily_stock_investor) td
-                    WHERE td.bsop_date &gt; DATE_FORMAT(l2.captured_at, '%Y%m%d')
-                    ORDER BY td.bsop_date ASC
+                    SELECT DATE_FORMAT(DATE_ADD(DATE(l2.captured_at), INTERVAL o.n DAY), '%Y%m%d')
+                    FROM offsets o
+                    WHERE DAYOFWEEK(DATE_ADD(DATE(l2.captured_at), INTERVAL o.n DAY)) NOT IN (1, 7)
+                      AND DATE_ADD(DATE(l2.captured_at), INTERVAL o.n DAY) NOT IN (SELECT holiday_date FROM market_holidays)
+                    ORDER BY o.n ASC
                     LIMIT 1 OFFSET 2
                 ) AS target_date
             FROM ai_next_leaders l2

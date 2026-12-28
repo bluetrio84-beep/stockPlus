@@ -1,6 +1,16 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.2) - 장중 시세 신선도 필터 · `traded_at` 기준 원가 재생 · `원가미확인` 성과 집계 분리 ✅
+## 🚀 최신 업데이트 현황 (v58.3) - 거래소 휴장일(`market_holidays`) 기준 정확한 T+3 채점 & 체결 대기 추정손익 제외 ✅
+
+### 1. [DailyInvestorMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/DailyInvestorMapper.xml) 거래소 T+3 거래일 고정
+- `daily_stock_investor` 수집 날짜 기준 대신 **`WITH RECURSIVE` + 주말 제외 + `market_holidays` 제외**로 정확한 거래소 T+3 거래일 산출 (수집 누락일이 있어도 T+4로 밀리지 않음, `12/23 → 12/29`, `12/24 → 12/30`, `12/28 → 2027-01-04` 검증 완료).
+
+### 2. [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java) 체결 대기 추정손익 제외
+- `kisTradeStats` · `kisStrategyStats`에서 `원가미확인`뿐 아니라 `접수대기`·`체결확인중` 매도 건도 승률/손익 계산에서 제외하고 `unknownCostCount`에 별도 합산.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.2) - 장중 시세 신선도 필터 · `traded_at` 기준 원가 재생 · `원가미확인` 성과 집계 분리 ✅
 
 ### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) 장중 오래된 시세 제외
 - `MID_1130` / `AFT_1400` 장중 회차는 **`DATE(captured_at) = CURDATE()` 당일 시세만 사용** (`PRE_0700` 개장 전만 기존 7일 허용, `stockplus-collector-1` 동기화·재시작 완료).
