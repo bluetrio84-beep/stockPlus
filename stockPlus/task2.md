@@ -1,6 +1,14 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.0) - Codex 7차 리뷰 최종 마무리 (DDL 암묵적 커밋 제거 · 누락 수동매도 체결시각 원가 기준) ✅ 🏁
+## 🚀 최신 업데이트 현황 (v58.1) - 누락 체결 동기화 실제 `traded_at` 시각 저장 & `/원가미확인` 태그 구분 🏁
+
+### 1. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java)
+- `syncTodayExecutedOrdersToDb()`에서 DB 누락 체결 보충 시 `NOW()` 대신 **실제 KIS 체결시각(`ord_tmd`, `HH:mm:ss`)**을 `traded_at`에 저장 → 이후 원가 재생 순서 정확도 보장.
+- 원가를 모르는 신규 매도 체결은 **`/원가미확인`** 태그로 본전 매도(`0원`)와 명확히 구분.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.0) - Codex 7차 리뷰 최종 마무리 (DDL 암묵적 커밋 제거 · 누락 수동매도 체결시각 원가 기준) ✅ 🏁
 
 ### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) DDL 암묵적 커밋 제거
 - `CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log`를 `DELETE FROM ai_next_leaders` 이전으로 이동 → 4개 테이블(`ai_next_leaders`, `ai_next_leaders_history`, `ai_next_leaders_rule_top10`, `ai_next_leaders_run_log`) 쓰기가 중간 DDL 없이 **진짜 단일 트랜잭션(`self.conn.commit()`)**으로 커밋 (`stockplus-collector-1` 동기화·재시작 완료).

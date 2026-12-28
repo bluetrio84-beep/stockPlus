@@ -1655,8 +1655,18 @@ public class KisVtsTradeService {
                         updated++;
                     }
                 } else {
-                    String reason = String.format("[KIS체결동기화/수동주문] %s %d주 @%,.0f원 (#%s)", name, execQty, execPrice, odno);
-                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, 0L, hasCost ? calcPnl : 0L, reason);
+                    String costTag = ("SELL".equals(side) && !hasCost) ? "/원가미확인" : "";
+                    String reason = String.format("[KIS체결동기화/수동주문%s] %s %d주 @%,.0f원 (#%s)", costTag, name, execQty, execPrice, odno);
+                    if (ordTmd.matches("\\d{6}")) {
+                        String tradeDt = LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
+                                + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6);
+                        jdbcTemplate.update(
+                                "INSERT INTO ai_paper_trades (usr_id, stock_code, stock_name, side, quantity, price, total_amount, fee, realized_pnl, reason, traded_at) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+                                KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, hasCost ? calcPnl : 0L, reason, tradeDt);
+                    } else {
+                        paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, 0L, hasCost ? calcPnl : 0L, reason);
+                    }
                     inserted++;
                 }
             }
