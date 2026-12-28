@@ -1,3 +1,4 @@
+import os
 import pymysql
 import requests
 import time
@@ -7,7 +8,7 @@ from datetime import datetime
 # 설정 (보안상 환경변수에서 읽어오거나 직접 설정)
 APP_KEY = "PSXBF1Xl7ocxTWS9C2LW1y1xFpSqZFXPkZ1w"
 APP_SECRET = "CetFK6D1LlbULLSdmrs68UzbAN/LDA0lyEgrXxx3fgw0KbSRKulCtAwL3hs/N4abplVrFpvLWOWW35NOLraF+UlHkY3trrZ20+m56Vm60PJPPaIq5wIY+zcnAi/2d11/kla5yEaTvyHzWYFL/jr5Xc8dYJ4aUZudRG4FS8Y/0zQraoF5XQg="
-DB_CONFIG = {'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'}
+DB_CONFIG = {'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'}
 API_URL = "https://openapi.koreainvestment.com:9443"
 
 def get_access_token():

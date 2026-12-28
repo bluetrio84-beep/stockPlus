@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 # DB 설정 (Host 모드 기준)
 DB_CONFIG = {
-    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'
+    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'
 }
 
 # 캡처 옵션 (Host 모드 및 HTTPS 대응)

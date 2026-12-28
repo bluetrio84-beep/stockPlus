@@ -8,8 +8,8 @@ from datetime import datetime
 
 # DB 설정 (지능형 전환: 도커 내부 'mysql' -> 실패 시 '127.0.0.1')
 DB_CONFIGS = [
-    {'host': 'mysql', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'},
-    {'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'}
+    {'host': 'mysql', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'},
+    {'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'}
 ]
 
 def get_db_connection():

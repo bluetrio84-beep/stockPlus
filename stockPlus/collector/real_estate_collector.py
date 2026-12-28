@@ -1,3 +1,4 @@
+import os
 """
 StockPlus 부동산 시장 동향 공식 라이브 API & 공식 보도자료 실시간 수집 엔진 (v16.83)
 - 하드코딩 0% 완전 폐기
@@ -20,7 +21,7 @@ DB_CONFIG = {
     'host': '127.0.0.1', 
     'port': 3306, 
     'user': 'lms', 
-    'password': 'cnbas.2015', 
+    'password': os.getenv('MYSQL_PASSWORD', ''), 
     'database': 'stockplus', 
     'charset': 'utf8mb4'
 }

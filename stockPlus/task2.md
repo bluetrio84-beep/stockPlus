@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.4) - 자동 채점 · 리플레이 · AI 기여도 3개 경로 거래소 T+3 계산 완전 통일 🏁
+## 🚀 최신 업데이트 현황 (v58.5) - MySQL `lms` 비밀번호 교체 · 14개 파일 환경변수 통일 · `.pyc` 추적 해제 · `.env` 권한 강화(`600`) 🔒 ✅
+
+### 1. 운영 DB 비밀번호 교체 & 환경변수 통일
+- `projects-mysql-1`의 `lms` 계정 비밀번호를 `stockPlus/.env`의 새 값으로 라이브 교체 (데이터 볼륨/컨테이너 무중단).
+- [docker-compose.yml](file:///Projects/stockPlus/docker-compose.yml), [application.yml](file:///Projects/stockPlus/backend/src/main/resources/application.yml), `collector/*.py` 12개 파일의 기존 하드코딩 DB 비밀번호를 `${MYSQL_USER}` / `${MYSQL_PASSWORD}` / `os.getenv('MYSQL_PASSWORD', '')`로 일괄 통일 (재스캔 잔존 **0건**).
+- `chmod 600 stockPlus/.env` 적용 및 Git 추적 중이던 `stockPlus/collector/__pycache__/ai_engine.cpython-310.pyc` 추적 해제 (`git rm --cached`).
+
+### 2. 검증 결과
+- `stockplus-backend-1`: 재빌드·기동 후 `leader-history: 401` 정상 응답 확인.
+- `stockplus-collector-1`: `.env` 재적용 및 12개 스크립트 동기화·`py_compile` 통과·`127.0.0.1:3306` DB 접속 정상(`run_log_rows=2`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.4) - 자동 채점 · 리플레이 · AI 기여도 3개 경로 거래소 T+3 계산 완전 통일 🏁
 
 ### 1. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) `resolveT3ExchangeDate()` 공통화
 - `loadHistoryRunWithT3()`와 `getLeaderAiContrib()` 모두 `daily_stock_investor` 수집 날짜 조회 제거 → [DailyInvestorMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/DailyInvestorMapper.xml)과 동일한 **`WITH RECURSIVE` + 주말/휴장일(`market_holidays`) 제외** T+3 거래일 계산으로 완전 통일.

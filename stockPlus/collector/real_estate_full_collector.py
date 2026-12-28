@@ -1,8 +1,9 @@
+import os
 import pymysql
 from datetime import datetime, timedelta
 
 DB_CONFIG = {
-    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'
+    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'
 }
 
 def get_db():

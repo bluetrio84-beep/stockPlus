@@ -13,7 +13,7 @@ import xgboost as xgb
 
 # DB 설정
 DB_CONFIG = {
-    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'
+    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'
 }
 
 # [v56.3] QLTX 공용 피처 정의 (12 -> 16피처: 오프라인 A/B 검증 Top20% +29% 개선 4개 피처 추가)

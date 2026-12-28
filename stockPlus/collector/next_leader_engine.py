@@ -1,3 +1,4 @@
+import os
 import pymysql
 import pandas as pd
 import numpy as np
@@ -11,7 +12,7 @@ from ai_engine import StockLSTM, StockTCN, AIEngine
 
 # DB 설정
 DB_CONFIG = {
-    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': 'cnbas.2015', 'database': 'stockplus', 'charset': 'utf8mb4'
+    'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'
 }
 
 class NextLeaderEngine(AIEngine):
