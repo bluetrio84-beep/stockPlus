@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -1515,6 +1516,85 @@ public class KisVtsTradeService {
             );
         } catch (Exception e) {
             log.warn(">>> [KIS VTS] Daily snapshot save warning: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * [v57.5] 평일 15:45 KST KIS VTTC8001R 당일 실체결 내역 자동 동기화 (17:00 VTS 일마감 전)
+     * - 접수대기/체결확인중으로 저장된 주문은 실체결 수량/단가로 보정
+     * - HTS/MTS 수동 주문 등 DB에 누락된 체결은 [KIS체결동기화/수동주문] 태그로 보충
+     */
+    @Scheduled(cron = "0 45 15 * * MON-FRI", zone = "Asia/Seoul")
+    public void syncTodayExecutedOrdersToDb() {
+        try {
+            if (!isConfigured()) return;
+            String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
+            String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
+                    .queryParam("CANO", cano)
+                    .queryParam("ACNT_PRDT_CD", acntPrdtCd)
+                    .queryParam("INQR_STRT_DT", today)
+                    .queryParam("INQR_END_DT", today)
+                    .queryParam("SLL_BUY_DVSN_CD", "00")
+                    .queryParam("INQR_DVSN", "00")
+                    .queryParam("PDNO", "")
+                    .queryParam("CCLD_DVSN", "01") // 체결 완료 건만 조회
+                    .queryParam("ORD_GNO_BRNO", "")
+                    .queryParam("ODNO", "")
+                    .queryParam("INQR_DVSN_3", "00")
+                    .queryParam("INQR_DVSN_1", "")
+                    .queryParam("CTX_AREA_FK100", "")
+                    .queryParam("CTX_AREA_NK100", "")
+                    .toUriString();
+
+            ResponseEntity<String> ordRes = callVtsWithRetry(
+                    ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")));
+            JsonNode root = objectMapper.readTree(ordRes.getBody());
+            if (!"0".equals(root.path("rt_cd").asText(""))) {
+                log.warn(">>> [KIS VTS Sync] VTTC8001R non-zero rt_cd={} msg={}",
+                        root.path("rt_cd").asText(""), root.path("msg1").asText(""));
+                return;
+            }
+            JsonNode arr = root.path("output1");
+            if (!arr.isArray() || arr.isEmpty()) {
+                log.info(">>> [KIS VTS Sync] 오늘 체결 완료 내역 없음 (0건)");
+                return;
+            }
+
+            int updated = 0, inserted = 0;
+            for (JsonNode o : arr) {
+                String odno = o.path("odno").asText("").trim();
+                String code = o.path("pdno").asText("").trim();
+                String name = o.path("prdt_name").asText(code).trim();
+                String side = "02".equals(o.path("sll_buy_dvsn_cd").asText("")) ? "BUY" : "SELL";
+                int execQty = (int) parseDouble(o.path("tot_ccld_qty").asText("0"));
+                double execPrice = parseDouble(o.path("avg_prvs").asText("0"));
+                if (odno.isEmpty() || code.isEmpty() || execQty <= 0 || execPrice <= 0) continue;
+
+                long amt = Math.round(execPrice * execQty);
+                String likeOdno = "%" + odno + "%";
+                List<Map<String, Object>> existing = jdbcTemplate.queryForList(
+                        "SELECT id, reason FROM ai_paper_trades WHERE usr_id = ? AND reason LIKE ? ORDER BY id DESC LIMIT 1",
+                        KIS_LOG_USR_ID, likeOdno);
+
+                if (!existing.isEmpty()) {
+                    String r = String.valueOf(existing.get(0).getOrDefault("reason", ""));
+                    if (r.contains("접수대기") || r.contains("체결확인중")) {
+                        Long id = ((Number) existing.get(0).get("id")).longValue();
+                        String newReason = r.replace("접수대기·체결확인중", "실체결동기화");
+                        jdbcTemplate.update(
+                                "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, reason = ? WHERE id = ?",
+                                execQty, execPrice, amt, newReason, id);
+                        updated++;
+                    }
+                } else {
+                    String reason = String.format("[KIS체결동기화/수동주문] %s %d주 @%,.0f원 (#%s)", name, execQty, execPrice, odno);
+                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, 0L, 0L, reason);
+                    inserted++;
+                }
+            }
+            log.info(">>> [KIS VTS Sync] 완료: 접수대기 보정 {}건 / 누락 체결 추가 {}건", updated, inserted);
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS Sync] 동기화 경고: {}", e.getMessage());
         }
     }
 

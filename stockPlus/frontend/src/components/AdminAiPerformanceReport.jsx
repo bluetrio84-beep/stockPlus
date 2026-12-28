@@ -77,6 +77,15 @@ const AdminAiPerformanceReport = () => {
     const settledCount = winCount + lossCount;
     const kisWinRate = settledCount > 0 ? ((winCount / settledCount) * 100).toFixed(1) : '-';
     const realizedPnl = Number(kt.totalRealizedPnl || 0);
+    const latestKis = (Array.isArray(report?.kisDailyList) && report.kisDailyList.length > 0)
+        ? report.kisDailyList[0]
+        : (kisDaily.length > 0 ? kisDaily[0] : null);
+    const actualAccountPnl = (latestKis && Number(latestKis.totalAssets || 0) > 0)
+        ? Math.round(Number(latestKis.totalAssets) - 100_000_000)
+        : realizedPnl;
+    const actualCumPct = (latestKis && latestKis.cumReturnRate !== undefined && latestKis.cumReturnRate !== null)
+        ? Number(latestKis.cumReturnRate).toFixed(2)
+        : null;
 
     const models = [
         { name: 'PatchTST (시계열 트랜스포머)', score: Number(ms.avgPatchtst || 0), color: 'bg-indigo-500' },
@@ -178,17 +187,22 @@ const AdminAiPerformanceReport = () => {
 
                     <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 space-y-1">
                         <div className="text-xs text-slate-400 flex items-center justify-between">
-                            <span>KIS 누적 실현손익</span>
+                            <span>KIS 계좌 누적 손익</span>
                             <BarChart3 size={14} className="text-cyan-400" />
                         </div>
                         <div className={classNames(
                             'text-2xl font-black tabular-nums',
-                            realizedPnl > 0 ? 'text-rose-400' : realizedPnl < 0 ? 'text-blue-400' : 'text-[var(--theme-text)]'
+                            actualAccountPnl > 0 ? 'text-rose-400' : actualAccountPnl < 0 ? 'text-blue-400' : 'text-[var(--theme-text)]'
                         )}>
-                            {realizedPnl > 0 ? '+' : ''}{fmtWon(realizedPnl)}
+                            {actualAccountPnl > 0 ? '+' : ''}{fmtWon(actualAccountPnl)}
+                            {actualCumPct !== null && (
+                                <span className="text-xs font-bold ml-1.5 opacity-80">
+                                    ({Number(actualCumPct) > 0 ? '+' : ''}{actualCumPct}%)
+                                </span>
+                            )}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                            3일 평균 수익률 {ms.avgReturn3d !== null && ms.avgReturn3d !== undefined ? `${Number(ms.avgReturn3d) >= 0 ? '+' : ''}${ms.avgReturn3d}%` : '집계 중'}
+                            매매기록 합계 {realizedPnl > 0 ? '+' : ''}{fmtWon(realizedPnl)} · 3일 평균 {ms.avgReturn3d !== null && ms.avgReturn3d !== undefined ? `${Number(ms.avgReturn3d) >= 0 ? '+' : ''}${ms.avgReturn3d}%` : '집계 중'}
                         </div>
                     </div>
                 </div>

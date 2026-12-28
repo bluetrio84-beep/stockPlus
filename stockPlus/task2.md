@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.4) - Codex 2차 리뷰 반영 (`07:00·11:30·14:00` 3회차 리플레이 · 동적 `model_version` · 수동주문 분리 · 비중 조회 버그 수정) 🔁 🎯
+## 🚀 최신 업데이트 현황 (v57.5) - KIS `VTTC8001R` 실체결 자동 동기화 & `AI 성과 리포트` 실제 계좌 손익 표시 💰 🔄
+
+### 1. 평일 `15:45 KST` 실체결 자동 동기화 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
+- `syncTodayExecutedOrdersToDb()` 신설 (`17:00` VTS 일마감 전 실행, `CCLD_DVSN=01` 체결 완료 건만 조회).
+- `접수대기·체결확인중`으로 저장된 주문은 실제 체결 수량·단가로 보정, HTS/MTS 수동 주문 등 DB 누락 체결은 `[KIS체결동기화/수동주문]` 태그로 자동 보충.
+
+### 2. [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx) 실제 계좌 누적 손익 반영
+- 상단 KPI 카드를 불완전한 `ai_paper_trades` 합계(`-83,800원`) 대신 **`kis_daily_performance` 실제 계좌 누적 손익(`totalAssets - 100,000,000`, 현재 `+67,107원 / +0.07%`)** 기준으로 교체하고, 매매기록 합계는 하단 참고 문구로 병기.
+- `RFHIC (218410)` 정산보정용 임시 행(`id=37`) 삭제 완료, 오늘자 `[보유]` 태그 정리 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.4) - Codex 2차 리뷰 반영 (`07:00·11:30·14:00` 3회차 리플레이 · 동적 `model_version` · 수동주문 분리 · 비중 조회 버그 수정) 🔁 🎯
 
 ### 1. 평일 3회차 자동 스냅샷 & 동적 모델 버전 ([main.py](file:///Projects/stockPlus/collector/main.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py))
 - `Next-Leaders` 자동 산출을 평일 **`07:00` (개장 전) · `11:30` (장중) · `14:00` (오후장 대응)** 3회차로 확장 (`stockplus-collector-1` 동기화·재시작 완료).
