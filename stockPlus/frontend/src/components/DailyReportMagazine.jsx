@@ -42,7 +42,7 @@ const SectionCard = ({ emoji, title, children, commentary, sources }) => {
 };
 
 const DailyReportMagazine = () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
     const [selectedDate, setSelectedDate] = useState(today);
     const [magazine, setMagazine] = useState(null);
     const [availableDates, setAvailableDates] = useState([]);
@@ -277,7 +277,7 @@ const DailyReportMagazine = () => {
                         <Clock size={18} className="text-cyan-400 shrink-0" />
                         <div>
                             <div className="text-[11px] text-slate-400 font-semibold">자동 생성 스케줄</div>
-                            <div className="text-sm font-bold mt-0.5">매일 오전 07:00</div>
+                            <div className="text-sm font-bold mt-0.5">매일 오전 08:25</div>
                         </div>
                     </div>
                     <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-xl p-4 flex items-center gap-3">

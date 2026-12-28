@@ -1,6 +1,23 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.0) - 신규 좌측 메뉴 `퀀트 · 수급 LAB` (`/admin/quant-lab`) 5탭 구축 & `AI 성과 리포트` 2탭 분리 🧪 📊
+## 🚀 최신 업데이트 현황 (v57.1) - `Market Intelligence` 가짜/임시 지표 전면 교체 (실제 채점 적중률 · 시장 체온계 · 79개 업종 수급 로테이션) 🧹 📊
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) `75.0%` 하드코딩 폴백 제거
+- `AI_HIT_RATE` 저장 시 `hit_rate if hit_rate > 0 else 75.0` 제거 → 실제 계산값만 기록 (`stockplus-collector-1` 동기화 및 `py_compile` 통과).
+
+### 2. [AdminIntelligenceDashboard.jsx](file:///Projects/stockPlus/frontend/src/components/AdminIntelligenceDashboard.jsx) 전면 교체 & 헤더 정리
+- 헤더: `Intelligence` → **`Market Intelligence`**, `v1 Strategic Engine` 부제 제거, 탭 라벨 `AI STRATEGY` / `AI 전략` → **`수급 · 적중률`** (모바일 데이터 자동 로드 포함).
+- **실제 AI 추천 적중률**: `GET /api/admin/intelligence/reco-vs-actual?days=30` 연동 (`ai_next_leaders` 하루 20개 종목 채점 결과, 평균 수익률, `65점↑` 건수). 도움말 모달에 `(하루 20개 종목)` 명시.
+- **시장 체온계 (상승 종목 비율)**: `GET /api/admin/intelligence/market-breadth?days=5` 연동 (2,000종목 실제 상승 비율, 상승/하락/전체 종목수, 외인+기관 합산 수급).
+- **업종 수급 로테이션 TOP 5**: 가짜 `LSTM Engine` 라벨 제거 → `GET /api/admin/intelligence/sector-rotation?days=5` 연동 (`daily_stock_investor` 79개 업종 실제 순매수 TOP 5 + 주도주 버튼 + `퀀트 · 수급 LAB` 전체 보기 이동).
+
+### 3. [DailyReportMagazine.jsx](file:///Projects/stockPlus/frontend/src/components/DailyReportMagazine.jsx) 스케줄 문구 및 KST 날짜 버그 수정
+- 자동 생성 스케줄 문구 `매일 오전 07:00` → **`매일 오전 08:25`** 수정 ([main.py](file:///Projects/stockPlus/collector/main.py) 실제 실행 시각 일치).
+- 기본 조회 날짜를 `new Date().toISOString().slice(0, 10)`(UTC) → **`Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date())`(KST)**로 교체해 오전 `00:00 ~ 08:59`에 전날 날짜가 열리던 버그 해결.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.0) - 신규 좌측 메뉴 `퀀트 · 수급 LAB` (`/admin/quant-lab`) 5탭 구축 & `AI 성과 리포트` 2탭 분리 🧪 📊
 
 ### 1. 백엔드 고속 집계 API 6종 신설 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java))
 - `GET /api/admin/intelligence/volume-anomaly?minMult=3.0&minSmartBil=5&limit=60`: 20일 평균 대비 거래대금 폭발(2/3/5/10배↑) + 외인·기관 순매수 대량 유입 이상수급 레이더.

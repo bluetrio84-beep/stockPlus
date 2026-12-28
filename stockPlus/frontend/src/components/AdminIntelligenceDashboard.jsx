@@ -15,6 +15,7 @@ const AdminIntelligenceDashboard = () => {
 
     const [data, setData] = useState({ heatmap: [], persistence: [], leaders: [], breadth: {}, aiSignals: [], hitRate: 0 });
     const [compassData, setCompassData] = useState(null);
+    const [realStrategy, setRealStrategy] = useState({ reco: null, breadth: null, rotation: null, loading: false });
     const [isLoading, setIsLoading] = useState(true);
     const [activeTab, setActiveTab] = useState('monitor'); // 'monitor' | 'strategy' | 'compass' 
     const [mobileTab, setMobileTab] = useState('overview'); 
@@ -137,6 +138,31 @@ const AdminIntelligenceDashboard = () => {
         fetchCompassData();
     }, []);
 
+    const fetchRealStrategy = async () => {
+        setRealStrategy((prev) => ({ ...prev, loading: true }));
+        try {
+            const headers = getAuthHeader();
+            const [recoRes, breadthRes, rotRes] = await Promise.all([
+                fetch('/api/admin/intelligence/reco-vs-actual?days=30', { headers }),
+                fetch('/api/admin/intelligence/market-breadth?days=5', { headers }),
+                fetch('/api/admin/intelligence/sector-rotation?days=5', { headers }),
+            ]);
+            const reco = recoRes.ok ? await recoRes.json() : null;
+            const breadth = breadthRes.ok ? await breadthRes.json() : null;
+            const rotation = rotRes.ok ? await rotRes.json() : null;
+            setRealStrategy({ reco, breadth, rotation, loading: false });
+        } catch (e) {
+            console.error('fetchRealStrategy error:', e);
+            setRealStrategy((prev) => ({ ...prev, loading: false }));
+        }
+    };
+
+    useEffect(() => {
+        if (activeTab === 'strategy' || mobileTab === 'ai_strategy') {
+            fetchRealStrategy();
+        }
+    }, [activeTab, mobileTab]);
+
     useEffect(() => {
         if (!pollInterval) return;
         const interval = setInterval(() => {
@@ -208,9 +234,9 @@ const AdminIntelligenceDashboard = () => {
                     <button onClick={() => setHelpModal(null)} className="p-1.5 bg-[var(--theme-bg)] rounded-full text-slate-500 transition-colors"><X size={18} /></button>
                 </div>
                 <div className="bg-[var(--theme-bg)] transition-colors p-5 rounded-2xl border border-emerald-500/20 leading-relaxed transition-colors">
-                    <p className="text-xs text-slate-500 font-black mb-3 transition-colors">[산출 공식]</p>
-                    <p className="text-sm text-[var(--theme-text)] font-bold mb-4 transition-colors">최근 7일 동안 AI가 <span className="text-rose-600 font-black transition-colors"> '매수(BUY)'</span> 신호를 발생시킨 주도 업종들 중에서, <span className="text-emerald-600 font-black transition-colors">현재 실시간 주가가 실제로 상승(+) 중인 비율</span>을 의미합니다.</p>
-                    <p className="text-[11px] text-slate-500 italic font-medium transition-colors">"이 수치가 높을수록 AI의 최근 트렌드 예측이 현재 시장의 수급 흐름과 정확히 일치하고 있음을 나타냅니다."</p>
+                    <p className="text-xs text-slate-500 font-black mb-3 transition-colors">[실제 채점 기준]</p>
+                    <p className="text-sm text-[var(--theme-text)] font-bold mb-3 transition-colors">최근 30일간 <span className="text-emerald-400 font-black">ai_next_leaders</span>에 기록된 실제 추천 종목(하루 20개 종목) 중 <span className="text-rose-400 font-black">채점 완료(SUCCESS/FAIL)</span>된 건의 실제 적중률과 평균 수익률입니다.</p>
+                    <p className="text-[11px] text-slate-500 font-medium transition-colors">기존 75% 하드코딩 폴백을 제거하고 실제 검증 결과만 그대로 표시합니다.</p>
                 </div>
             </div>
         </div>
@@ -221,25 +247,25 @@ const AdminIntelligenceDashboard = () => {
             <div className="fixed inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setHelpModal(null)}></div>
             <div className="relative w-full max-w-md bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-[32px] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200">
                 <div className="flex justify-between items-center mb-6">
-                    <h3 className="text-lg font-black text-[var(--theme-text)] flex items-center gap-2 transition-colors"><Brain className="text-indigo-600" size={20} /> 인텔리전스 게이지 가이드</h3>
+                    <h3 className="text-lg font-black text-[var(--theme-text)] flex items-center gap-2 transition-colors"><Brain className="text-indigo-600" size={20} /> 시장 체온계 가이드</h3>
                     <button onClick={() => setHelpModal(null)} className="p-1.5 bg-[var(--theme-bg)] rounded-full text-slate-500 transition-colors"><X size={18} /></button>
                 </div>
                 <div className="space-y-4">
                     <div className="bg-[var(--theme-bg)] transition-colors p-5 rounded-2xl border border-indigo-500/20 leading-relaxed transition-colors">
-                        <p className="text-sm text-[var(--theme-text)] font-bold transition-colors">시장 전체 업종의 AI 점수를 산술 평균하여 산출한 <span className="text-[var(--theme-point)] font-black transition-colors">통합 시장 심리 지수</span>입니다.</p>
+                        <p className="text-sm text-[var(--theme-text)] font-bold transition-colors">최신 확정 거래일 기준 전체 2,000종목 중 <span className="text-indigo-400 font-black">실제 상승 종목 비율(%)</span>과 외인·기관 합산 순매수 금액을 표시합니다.</p>
                     </div>
                     <div className="grid grid-cols-1 gap-3">
                         <div className="bg-rose-500/10 border border-rose-500/20 p-4 rounded-2xl">
-                            <span className="text-[11px] font-black text-rose-600 block mb-1">탐욕 (Greed)</span>
-                            <p className="text-[10px] text-slate-500 font-bold transition-colors">평균 65% 이상. 상승세가 강력하며 전방위적 수급 유입 발생.</p>
+                            <span className="text-[11px] font-black text-rose-500 block mb-1">상승 우위 (60%↑)</span>
+                            <p className="text-[10px] text-slate-500 font-bold transition-colors">전체 종목의 60% 이상이 상승한 강한 매수 장세.</p>
                         </div>
                         <div className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-2xl">
-                            <span className="text-[11px] font-black text-indigo-600 block mb-1">중립 (Neutral)</span>
-                            <p className="text-[10px] text-slate-500 font-bold transition-colors">40% ~ 60% 사이. 매수와 매도의 팽팽한 균형 및 방향성 탐색 구간.</p>
+                            <span className="text-[11px] font-black text-indigo-400 block mb-1">중립 / 혼조 (40% ~ 60%)</span>
+                            <p className="text-[10px] text-slate-500 font-bold transition-colors">종목별 차별화가 나타나는 방향성 탐색 구간.</p>
                         </div>
                         <div className="bg-blue-500/10 border border-blue-500/20 p-4 rounded-2xl">
-                            <span className="text-[11px] font-black text-blue-600 block mb-1">공포 (Fear)</span>
-                            <p className="text-[10px] text-slate-500 font-bold transition-colors">평균 35% 이하. 하락 압력이 우세하며 보수적 접근 필요.</p>
+                            <span className="text-[11px] font-black text-blue-400 block mb-1">하락 우위 (40%↓)</span>
+                            <p className="text-[10px] text-slate-500 font-bold transition-colors">하락 종목이 우세해 보수적 대응이 유리한 구간.</p>
                         </div>
                     </div>
                 </div>
@@ -252,17 +278,14 @@ const AdminIntelligenceDashboard = () => {
             <div className="fixed inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setHelpModal(null)}></div>
             <div className="relative w-full max-w-md bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-[32px] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200">
                 <div className="flex justify-between items-center mb-6">
-                    <h3 className="text-lg font-black text-[var(--theme-text)] flex items-center gap-2 transition-colors"><Target className="text-yellow-600" size={20} /> 순환매 예측 가이드</h3>
+                    <h3 className="text-lg font-black text-[var(--theme-text)] flex items-center gap-2 transition-colors"><Target className="text-yellow-500" size={20} /> 업종 수급 로테이션 가이드</h3>
                     <button onClick={() => setHelpModal(null)} className="p-1.5 bg-[var(--theme-bg)] rounded-full text-slate-500 transition-colors"><X size={18} /></button>
                 </div>
                 <div className="space-y-4">
                     <div className="bg-[var(--theme-bg)] transition-colors p-5 rounded-2xl border border-yellow-500/20 leading-relaxed transition-colors">
-                        <p className="text-xs text-slate-500 font-black mb-3 transition-colors">[산출 로직]</p>
-                        <p className="text-sm text-[var(--theme-text)] font-bold mb-2 transition-colors">기본 50점 + (업종 평균 등락률 × 5) + (거래대금 가중치, 최대 25점)</p>
-                        <p className="text-[11px] text-slate-500 italic font-medium transition-colors">"가격 상승과 돈의 흐름(거래대금)이 동시에 터지는 섹터를 실시간 포착합니다."</p>
-                    </div>
-                    <div className="bg-[var(--theme-header)] transition-colors p-4 rounded-2xl border border-[var(--theme-border)] transition-colors">
-                        <p className="text-[11px] text-slate-500 font-bold leading-relaxed transition-colors">점수가 <span className="text-yellow-600 font-black">55점 이상</span>인 업종을 순환매 주도 섹터로 분류하며, 상위 5개 업종을 리스트에 노출합니다.</p>
+                        <p className="text-xs text-slate-500 font-black mb-3 transition-colors">[실제 집계 기준]</p>
+                        <p className="text-sm text-[var(--theme-text)] font-bold mb-2 transition-colors">최근 5거래일간 79개 업종(`daily_stock_investor`)별 <span className="text-rose-400 font-black">외인+기관 합산 순매수 금액(억원)</span> 상위 5개 업종을 표시합니다.</p>
+                        <p className="text-[11px] text-slate-500 italic font-medium transition-colors">기존 단순 등락률 기반 임시 수식(`LSTM Engine` 표기)을 실제 확정 수급 데이터로 교체했습니다.</p>
                     </div>
                 </div>
             </div>
@@ -349,90 +372,141 @@ const AdminIntelligenceDashboard = () => {
     );
 
     const renderAiStrategy = () => {
-        const heatmap = data.heatmap || [];
-        let avgScore = 50;
-        if (heatmap.length > 0) {
-            const validScores = heatmap.map(item => parseFloat(item.ai_score || 50)).filter(s => !isNaN(s));
-            if (validScores.length > 0) avgScore = validScores.reduce((acc, curr) => acc + curr, 0) / validScores.length;
+        const reco = realStrategy.reco?.reco || null;
+        const latestBreadth = realStrategy.breadth?.latest || null;
+        const rotationItems = (realStrategy.rotation?.items || []).slice(0, 5);
+
+        const realHitRate = reco ? Number(reco.hitRate || 0) : 0;
+        const upRatio = latestBreadth ? Number(latestBreadth.upRatioPct ?? 50) : 50;
+        const sentiment = upRatio >= 60 ? "상승 우위 (Risk-On)" : (upRatio <= 40 ? "하락 우위 (Risk-Off)" : "혼조 / 중립 (Neutral)");
+        const sentimentColor = upRatio >= 60 ? "text-rose-500" : (upRatio <= 40 ? "text-blue-400" : "text-indigo-400");
+        const gaugeBorder = upRatio >= 60 ? "border-rose-500" : (upRatio <= 40 ? "border-blue-500" : "border-indigo-500");
+
+        if (realStrategy.loading && !reco && !latestBreadth) {
+            return (
+                <div className="h-full flex flex-col items-center justify-center gap-3 py-24 text-slate-400 text-xs font-black">
+                    <Loader2 size={32} className="animate-spin text-indigo-500" />
+                    실제 채점 · 수급 · 업종 데이터 집계 중...
+                </div>
+            );
         }
-        const rotationList = [...heatmap].filter(item => (parseFloat(item.ai_score) || 50) > 55).sort((a, b) => (parseFloat(b.ai_score) || 0) - (parseFloat(a.ai_score) || 0)).slice(0, 5);
-        const sentiment = avgScore >= 65 ? "상승 우위(Greed)" : (avgScore <= 35 ? "하락 우위(Fear)" : "중립(Neutral)");
-        const sentimentColor = avgScore >= 65 ? "text-rose-600" : (avgScore <= 35 ? "text-blue-600" : "text-indigo-600");
 
         return (
             <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500 h-full overflow-y-auto custom-scrollbar p-1 pb-10 transition-colors">
-                <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-6 shadow-xl flex items-center justify-between">
-                    <div className="flex items-center gap-4 transition-colors">
-                        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20 transition-colors"><Activity className="text-emerald-600" size={24} /></div>
-                        <div className="transition-colors">
-                            <h2 className="text-xs font-black text-[var(--theme-text)] uppercase tracking-widest flex items-center gap-2 transition-colors">
-                                AI Prediction Hit Rate
-                                <button onClick={() => setHelpModal('hitrate')} className="text-slate-500 hover:text-emerald-600 transition-colors"><HelpCircle size={12} /></button>
+                {/* 1. 실제 AI 추천 적중률 (ai_next_leaders) */}
+                <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-6 shadow-xl flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20">
+                            <Activity className="text-emerald-500" size={24} />
+                        </div>
+                        <div>
+                            <h2 className="text-xs font-black text-[var(--theme-text)] uppercase tracking-widest flex items-center gap-2">
+                                실제 AI 추천 적중률
+                                <button onClick={() => setHelpModal('hitrate')} className="text-slate-500 hover:text-emerald-500 transition-colors"><HelpCircle size={12} /></button>
                             </h2>
-                            <p className="text-[10px] text-slate-500 font-bold transition-colors">(최근 7일 예측 성적)</p>
+                            <p className="text-[11px] text-slate-400 font-bold mt-0.5">
+                                {reco
+                                    ? `최근 30일 ai_next_leaders 채점 (${reco.wins}/${reco.count}건 · 평균 ${reco.avgRet >= 0 ? '+' : ''}${reco.avgRet}% · 65점↑ ${reco.count65 || 0}건)`
+                                    : '최근 30일 채점 데이터 없음'}
+                            </p>
                         </div>
                     </div>
-                    <div className="flex flex-col items-end transition-colors">
-                        <span className="text-2xl font-black text-emerald-600 font-mono transition-colors">{data.hitRate || 0}%</span>
-                        <div className="w-24 h-1.5 bg-slate-200/50 rounded-full mt-1 overflow-hidden transition-colors"><div className="h-full bg-emerald-500 transition-all duration-1000" style={{ width: `${data.hitRate || 0}%` }}></div></div>
+                    <div className="flex flex-col items-end">
+                        <span className="text-2xl font-black text-emerald-500 font-mono">{realHitRate.toFixed(1)}%</span>
+                        <div className="w-28 h-1.5 bg-slate-700/50 rounded-full mt-1 overflow-hidden">
+                            <div className="h-full bg-emerald-500 transition-all duration-1000" style={{ width: `${Math.min(100, Math.max(0, realHitRate))}%` }}></div>
+                        </div>
                     </div>
                 </div>
 
-                <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-8 flex flex-col items-center shadow-xl relative overflow-hidden shrink-0 transition-colors">
-                    <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-rose-500 opacity-50"></div>
-                    <div className="flex items-center gap-2 mb-8 transition-colors">
-                        <h2 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] flex items-center gap-2 transition-colors">
-                            <Brain size={14} className="text-indigo-600" /> Market Intelligence Gauge
-                            <button onClick={() => setHelpModal('gauge')} className="text-slate-500 hover:text-indigo-600 transition-colors"><HelpCircle size={12} /></button>
+                {/* 2. 실제 시장 체온계 (상승 종목 비율 + 외인·기관 합산 수급) */}
+                <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-8 flex flex-col items-center shadow-xl relative overflow-hidden shrink-0">
+                    <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-rose-500 opacity-60"></div>
+                    <div className="flex items-center gap-2 mb-6">
+                        <h2 className="text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                            <Brain size={14} className="text-indigo-400" /> 시장 체온계 (상승 종목 비율)
+                            <button onClick={() => setHelpModal('gauge')} className="text-slate-500 hover:text-indigo-400 transition-colors"><HelpCircle size={12} /></button>
                         </h2>
                     </div>
-                    <div className="relative w-64 h-32 overflow-hidden transition-colors">
-                        <div className="absolute inset-0 border-[20px] border-[var(--theme-border)] rounded-t-full transition-colors duration-500 shadow-inner"></div>
-                        <div className={classNames("absolute inset-0 border-[20px] rounded-t-full transition-all duration-[1500ms] origin-bottom ease-out shadow-sm", avgScore >= 60 ? "border-rose-500" : (avgScore <= 40 ? "border-blue-500" : "border-indigo-500"))} style={{ transform: `rotate(${(avgScore / 100) * 180 - 180}deg)` }}></div>
-                        <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex flex-col items-center transition-colors"><span className={classNames("text-5xl font-black tracking-tighter transition-colors", sentimentColor)}>{Math.round(avgScore)}<span className="text-xl ml-0.5">%</span></span></div>
+                    <div className="relative w-64 h-32 overflow-hidden">
+                        <div className="absolute inset-0 border-[20px] border-[var(--theme-border)] rounded-t-full shadow-inner"></div>
+                        <div className={classNames("absolute inset-0 border-[20px] rounded-t-full transition-all duration-[1200ms] origin-bottom ease-out", gaugeBorder)} style={{ transform: `rotate(${(Math.min(100, Math.max(0, upRatio)) / 100) * 180 - 180}deg)` }}></div>
+                        <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex flex-col items-center">
+                            <span className={classNames("text-5xl font-black tracking-tighter", sentimentColor)}>{upRatio.toFixed(1)}<span className="text-xl ml-0.5">%</span></span>
+                        </div>
                     </div>
-                    <p className={classNames("mt-8 text-[11px] font-black uppercase tracking-[0.2em] px-6 py-2 rounded-full bg-[var(--theme-bg)] border border-[var(--theme-border)] transition-colors shadow-sm", sentimentColor)}>{sentiment}</p>
+                    <p className={classNames("mt-6 text-[11px] font-black uppercase tracking-[0.15em] px-6 py-2 rounded-full bg-[var(--theme-bg)] border border-[var(--theme-border)] shadow-sm", sentimentColor)}>
+                        {sentiment}
+                    </p>
+                    {latestBreadth && (
+                        <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[11px] font-bold text-slate-400">
+                            <span>기준일 <b className="text-[var(--theme-text)]">{latestBreadth.bsopDate}</b></span>
+                            <span>상승 <b className="text-rose-400">{latestBreadth.upCount}</b> / 하락 <b className="text-blue-400">{latestBreadth.downCount}</b> / 전체 {latestBreadth.totalStocks}</span>
+                            <span>외인+기관 <b className={latestBreadth.smartAmtBil >= 0 ? 'text-rose-400' : 'text-sky-400'}>{latestBreadth.smartAmtBil >= 0 ? '+' : ''}{Number(latestBreadth.smartAmtBil || 0).toLocaleString()}억</b></span>
+                        </div>
+                    )}
                 </div>
 
-                <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-6 shadow-xl flex flex-col gap-4 transition-colors">
-                    <div className="flex items-center justify-between pb-3 border-b border-[var(--theme-border)] transition-colors">
-                        <div className="flex items-center gap-2 transition-colors">
-                            <h2 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2 transition-colors">
-                                <Target size={18} className="text-yellow-600" /> 순환매 예측
-                                <button onClick={() => setHelpModal('rotation')} className="text-slate-600 hover:text-yellow-600 transition-colors"><HelpCircle size={12} /></button>
-                            </h2>
+                {/* 3. 실제 업종 수급 로테이션 TOP 5 (daily_stock_investor 5거래일) */}
+                <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] rounded-3xl p-6 shadow-xl flex flex-col gap-4">
+                    <div className="flex items-center justify-between pb-3 border-b border-[var(--theme-border)]">
+                        <h2 className="text-sm font-black text-[var(--theme-text)] flex items-center gap-2">
+                            <Target size={18} className="text-yellow-500" /> 업종 수급 로테이션 TOP 5
+                            <button onClick={() => setHelpModal('rotation')} className="text-slate-500 hover:text-yellow-500 transition-colors"><HelpCircle size={12} /></button>
+                        </h2>
+                        <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-slate-400 font-black uppercase tracking-wider">
+                                확정 수급 · {realStrategy.rotation?.days || 5}거래일
+                            </span>
+                            <button
+                                onClick={() => navigate('/admin/quant-lab')}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-[10px] font-black text-indigo-300 hover:bg-indigo-500/25"
+                            >
+                                전체 보기 →
+                            </button>
                         </div>
-                        <span className="text-[10px] text-slate-500 font-black font-mono transition-colors uppercase tracking-widest">LSTM Engine</span>
                     </div>
-                    <div className="space-y-3 transition-colors">
-                        {rotationList.length > 0 ? rotationList.map((sect, i) => (
-                            <div key={i} className="bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-[var(--theme-point)]/50 rounded-2xl p-4 flex items-center justify-between group transition-all shadow-sm transition-colors">
-                                <div className="flex items-center gap-4 transition-colors"><span className="text-xl lg:text-2xl font-black text-slate-400/40 italic group-hover:text-[var(--theme-point)] transition-colors tracking-tighter">#{i+1}</span><div><div className="text-sm font-black text-[var(--theme-text)] mb-0.5 transition-colors">{sect.industry_name}</div><div className="flex items-center gap-2 transition-colors"><span className="text-[10px] text-slate-500 font-bold transition-colors">현재 등락</span><span className={classNames("text-[10px] font-black transition-colors", parseFloat(sect.change_rate) > 0 ? "text-rose-600" : "text-blue-600")}>{sect.change_rate}%</span></div></div></div>
-                                <div className="text-right transition-colors">
-                                    <div className="text-[10px] text-slate-500 font-black uppercase mb-1 transition-colors">AI Score</div>
-                                    <div className="flex items-center gap-2 transition-colors">
-                                        <div className="w-16 h-2 bg-slate-200/50 rounded-full overflow-hidden transition-colors shadow-inner">
-                                            <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 shadow-sm" style={{ width: `${sect.ai_score || 50}%` }}></div>
+                    <div className="space-y-3">
+                        {rotationItems.length > 0 ? rotationItems.map((sect, i) => (
+                            <div key={sect.industryName} className="bg-[var(--theme-bg)] border border-[var(--theme-border)] hover:border-[var(--theme-point)]/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all shadow-sm">
+                                <div className="flex items-center gap-4">
+                                    <span className="text-xl lg:text-2xl font-black text-slate-500/50 italic tracking-tighter">#{i + 1}</span>
+                                    <div>
+                                        <div className="text-sm font-black text-[var(--theme-text)]">
+                                            {sect.industryName} <span className="text-[10px] text-slate-500 font-bold">({sect.stockCount}종목)</span>
                                         </div>
-                                        <div className="flex flex-col items-end transition-colors">
-                                            <div className="flex items-center gap-1.5 transition-colors">
-                                                <span className="text-sm font-black text-indigo-600 transition-colors">
-                                                    {parseFloat(sect.ai_score || 50).toFixed(1)}
-                                                </span>
-                                                {parseFloat(sect.score_diff) !== 0 && (
-                                                    <span className={classNames("text-[10px] font-black transition-colors", parseFloat(sect.score_diff) > 0 ? "text-rose-600" : "text-blue-600")}>
-                                                        {parseFloat(sect.score_diff) > 0 ? '▲' : '▼'}{Math.abs(parseFloat(sect.score_diff)).toFixed(1)}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <span className="text-[10px] text-slate-500 font-black mt-[-1px] transition-colors">
-                                                D-1: {(parseFloat(sect.ai_score || 50) - parseFloat(sect.score_diff || 0)).toFixed(1)}
+                                        <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[10px] font-bold">
+                                            <span className={sect.avgRetPct >= 0 ? 'text-rose-400' : 'text-blue-400'}>
+                                                평균수익 {sect.avgRetPct >= 0 ? '+' : ''}{sect.avgRetPct}%
                                             </span>
+                                            <span className="text-slate-500">· 상승비율 {sect.upRatioPct}%</span>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1 mt-1.5">
+                                            {(sect.leaders || []).map((ld) => (
+                                                <button
+                                                    key={ld.stockCode}
+                                                    onClick={() => navigate(`/stock/${ld.stockCode}`, { state: { stockName: ld.stockName, fromLabel: '마켓인텔리전스' } })}
+                                                    className="px-2 py-0.5 rounded bg-[var(--theme-header)] border border-[var(--theme-border)] text-[10px] font-black text-indigo-300 hover:border-indigo-500 flex items-center gap-0.5"
+                                                >
+                                                    {ld.stockName} <ArrowUpRight size={10} />
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                 </div>
+                                <div className="text-right shrink-0">
+                                    <div className="text-[10px] text-slate-500 font-black uppercase">외인+기관 합산</div>
+                                    <div className={classNames("text-base font-black font-mono", sect.smartBil >= 0 ? "text-rose-400" : "text-sky-400")}>
+                                        {sect.smartBil >= 0 ? '+' : ''}{Number(sect.smartBil).toLocaleString()}억
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 font-mono">
+                                        외인 {sect.foreignBil >= 0 ? '+' : ''}{Number(sect.foreignBil).toLocaleString()} · 기관 {sect.instBil >= 0 ? '+' : ''}{Number(sect.instBil).toLocaleString()}
+                                    </div>
+                                </div>
                             </div>
-                        )) : <div className="text-center py-12 text-slate-500 text-xs font-black transition-colors">뚜렷한 상승 주도 업종이 포착되지 않았습니다.</div>}
+                        )) : (
+                            <div className="text-center py-12 text-slate-500 text-xs font-black">확정 수급 업종 데이터가 없습니다.</div>
+                        )}
                     </div>
                 </div>
             </div>
@@ -757,23 +831,30 @@ const AdminIntelligenceDashboard = () => {
 
     return (
         <div className="flex-1 bg-[var(--theme-bg)] p-3 lg:p-8 overflow-y-auto custom-scrollbar h-full flex flex-col gap-4 lg:gap-8 relative pb-24 lg:pb-8 transition-colors duration-500 font-sans">
-            <header className="flex justify-between items-end shrink-0 px-1 transition-colors">
-                <div className="transition-colors"><div className="flex items-center gap-3 mb-1.5 transition-colors"><div className="p-2 bg-[var(--theme-point)]/10 rounded-xl border border-[var(--theme-point)]/20 transition-colors"><LayoutDashboard className="text-[var(--theme-point)]" size={24} /></div><h1 className="text-xl lg:text-3xl font-black text-[var(--theme-text)] tracking-tighter uppercase italic transition-colors">Intelligence</h1></div><p className="text-slate-500 text-[10px] lg:text-sm font-black uppercase tracking-[0.3em] opacity-80 transition-colors">v1 Strategic Engine</p></div>
+            <header className="flex justify-between items-center shrink-0 px-1 transition-colors">
+                <div className="flex items-center gap-3 transition-colors">
+                    <div className="p-2 bg-[var(--theme-point)]/10 rounded-xl border border-[var(--theme-point)]/20 transition-colors">
+                        <LayoutDashboard className="text-[var(--theme-point)]" size={24} />
+                    </div>
+                    <h1 className="text-xl lg:text-3xl font-black text-[var(--theme-text)] tracking-tighter uppercase italic transition-colors">
+                        Market <span className="text-[var(--theme-point)] not-italic">Intelligence</span>
+                    </h1>
+                </div>
                 <div className="hidden lg:flex bg-[var(--theme-header)] border border-[var(--theme-border)] p-1.5 rounded-2xl shadow-xl transition-colors">
                     <button onClick={() => setActiveTab('monitor')} className={classNames("px-6 py-2.5 rounded-xl text-[11px] font-black transition-all flex items-center gap-2.5 transition-colors", activeTab === 'monitor' ? "bg-[var(--theme-point)] text-white shadow-lg" : "text-slate-500 hover:text-[var(--theme-text)]")}><Activity size={14}/> MONITOR</button>
-                    <button onClick={() => setActiveTab('strategy')} className={classNames("px-6 py-2.5 rounded-xl text-[11px] font-black transition-all flex items-center gap-2.5 transition-colors", activeTab === 'strategy' ? "bg-rose-600 text-white shadow-lg" : "text-slate-500 hover:text-[var(--theme-text)]")}><Brain size={14}/> AI STRATEGY</button>
+                    <button onClick={() => setActiveTab('strategy')} className={classNames("px-6 py-2.5 rounded-xl text-[11px] font-black transition-all flex items-center gap-2.5 transition-colors", activeTab === 'strategy' ? "bg-rose-600 text-white shadow-lg" : "text-slate-500 hover:text-[var(--theme-text)]")}><Brain size={14}/> 수급 · 적중률</button>
                     <button onClick={() => setActiveTab('compass')} className={classNames("px-6 py-2.5 rounded-xl text-[11px] font-black transition-all flex items-center gap-2.5 transition-colors", activeTab === 'compass' ? "bg-cyan-600 text-white shadow-lg shadow-cyan-600/30" : "text-slate-500 hover:text-[var(--theme-text)]")}><Compass size={14}/> MARKET COMPASS</button>
                 </div>
             </header>
             
             {(activeTab === 'monitor' && mobileTab !== 'ai_strategy' && mobileTab !== 'compass') ? renderMonitor() : null}
-            {((activeTab === 'strategy' && window.innerWidth >= 1024) || mobileTab === 'ai_strategy') ? renderAiStrategy() : null}
-            {((activeTab === 'compass' && window.innerWidth >= 1024) || mobileTab === 'compass') ? renderCompass() : null}
+            {((activeTab === 'strategy' && isDesktop) || mobileTab === 'ai_strategy') ? renderAiStrategy() : null}
+            {((activeTab === 'compass' && isDesktop) || mobileTab === 'compass') ? renderCompass() : null}
             
             <div className="fixed bottom-0 left-0 right-0 bg-[var(--theme-header)] border-t border-[var(--theme-border)] flex justify-around items-center h-18 lg:hidden z-50 pb-safe transition-colors shadow-2xl">
                 <button onClick={() => setMobileTab('overview')} className={classNames("flex flex-col items-center gap-1.5 p-3 w-full transition-all active:scale-95 transition-colors", mobileTab === 'overview' ? "text-[var(--theme-point)]" : "text-slate-500")}><Activity size={22} /><span className="text-[10px] font-black transition-colors">대시보드</span></button>
                 <button onClick={() => setMobileTab('heatmap')} className={classNames("flex flex-col items-center gap-1.5 p-3 w-full transition-all active:scale-95 transition-colors", mobileTab === 'heatmap' ? "text-[var(--theme-point)]" : "text-slate-500")}><PieChart size={22} /><span className="text-[10px] font-black transition-colors">히트맵</span></button>
-                <button onClick={() => setMobileTab('ai_strategy')} className={classNames("flex flex-col items-center gap-1.5 p-3 w-full transition-all active:scale-95 transition-colors", mobileTab === 'ai_strategy' ? "text-rose-500" : "text-slate-500")}><Brain size={22} /><span className="text-[10px] font-black transition-colors">AI 전략</span></button>
+                <button onClick={() => setMobileTab('ai_strategy')} className={classNames("flex flex-col items-center gap-1.5 p-3 w-full transition-all active:scale-95 transition-colors", mobileTab === 'ai_strategy' ? "text-rose-500" : "text-slate-500")}><Brain size={22} /><span className="text-[10px] font-black transition-colors">수급·적중률</span></button>
                 <button onClick={() => setMobileTab('compass')} className={classNames("flex flex-col items-center gap-1.5 p-3 w-full transition-all active:scale-95 transition-colors", mobileTab === 'compass' ? "text-cyan-400" : "text-slate-500")}><Compass size={22} /><span className="text-[10px] font-black transition-colors">나침반</span></button>
             </div>
 

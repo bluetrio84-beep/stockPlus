@@ -570,9 +570,9 @@ class AIEngine:
                         avg_gauge = sum(market_scores) / len(market_scores)
                         predictions.append(('MARKET_GAUGE', avg_gauge, 'SYSTEM'))
 
-                # 2. AI 적중률 및 기타 시스템 지표
+                # 2. AI 적중률 및 기타 시스템 지표 (가짜 75.0% 폴백 제거)
                 hit_rate = self.calculate_ai_hit_rate()
-                predictions.append(('AI_HIT_RATE', hit_rate if hit_rate > 0 else 75.0, 'SYSTEM'))
+                predictions.append(('AI_HIT_RATE', hit_rate, 'SYSTEM'))
 
                 # 3. 종목별 하이브리드 앙상블 분석 (daily_stock_investor 최신 확정 수급 기준)
                 cursor.execute("""
