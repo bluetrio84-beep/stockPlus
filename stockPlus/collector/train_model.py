@@ -275,7 +275,7 @@ def train_torch_model(model, X_tr_t, y_tr_t, w_tr_t, X_va_t, y_va_t, epochs, bat
     return model
 
 
-def eval_predictions(name, pred, y_true):
+def eval_predictions(name, pred, y_true, dates=None):
     ic, _ = spearmanr(pred, y_true)
     if np.isnan(ic):
         ic = 0.0
@@ -284,7 +284,24 @@ def eval_predictions(name, pred, y_true):
     q20 = np.quantile(pred, 0.20)
     top_ret = float(np.mean(y_true[pred >= q80])) if np.any(pred >= q80) else 0.0
     bot_ret = float(np.mean(y_true[pred <= q20])) if np.any(pred <= q20) else 0.0
-    print(f"{name:<14} | Rank IC: {ic:+.4f} | Dir: {dir_acc:5.2f}% | Top20%: {top_ret:+.2f}% | Bot20%: {bot_ret:+.2f}% | Spread: {top_ret-bot_ret:+.2f}%")
+
+    daily_info = ""
+    if dates is not None and len(dates) == len(pred):
+        daily_ics, daily_top10 = [], []
+        for dt in np.unique(dates):
+            mask = (dates == dt)
+            if mask.sum() < 30:
+                continue
+            p_d, y_d = pred[mask], y_true[mask]
+            dic, _ = spearmanr(p_d, y_d)
+            if not np.isnan(dic):
+                daily_ics.append(dic)
+            top10_idx = np.argsort(p_d)[-10:]
+            daily_top10.append(float(np.mean(y_d[top10_idx])))
+        if daily_ics:
+            daily_info = f" | DailyIC: {float(np.mean(daily_ics)):+.4f} | Top10/d: {float(np.mean(daily_top10)):+.2f}% ({len(daily_ics)}d)"
+
+    print(f"{name:<14} | Rank IC: {ic:+.4f} | Dir: {dir_acc:5.2f}% | Top20%: {top_ret:+.2f}% | Bot20%: {bot_ret:+.2f}% | Spread: {top_ret-bot_ret:+.2f}%{daily_info}")
     return ic
 
 
@@ -388,15 +405,15 @@ def train():
     atomic_xgb_save(xgb_meta, "stock_xgb_v1.json")
     print(f">>> [Success] XGBoost Meta-Learner saved (best_iter={xgb_meta.best_iteration}, n_features={X_train_meta.shape[1]})")
 
-    # --- [4/4] Validation Evaluation (Leak-Free Out-of-Sample Excess Return) ---
-    print("\n=== [4/4] Out-of-Sample Validation (Chrono Split + 3d Purge + Excess Return) ===")
-    eval_predictions("LSTM", val_lstm_pred, y_va)
-    eval_predictions("TCN", val_tcn_pred, y_va)
-    eval_predictions("PatchTST", val_patch_pred, y_va)
-    eval_predictions("XGBoost-OOF", val_xgb_pred, y_va)
-    ens_val = (val_lstm_pred * 0.25) + (val_tcn_pred * 0.15) + (val_patch_pred * 0.25) + (val_xgb_pred * 0.35)
-    eval_predictions("4-Model Ens", ens_val, y_va)
-    print(">>> [Complete] QLTX v55.0 4-Model Ensemble Successfully Rebuilt!")
+    # --- [4/4] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
+    print("\n=== [4/4] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")
+    eval_predictions("LSTM", val_lstm_pred, y_va, d_va)
+    eval_predictions("TCN", val_tcn_pred, y_va, d_va)
+    eval_predictions("PatchTST", val_patch_pred, y_va, d_va)
+    eval_predictions("XGBoost-OOF", val_xgb_pred, y_va, d_va)
+    ens_val = (val_lstm_pred * 0.15) + (val_tcn_pred * 0.10) + (val_patch_pred * 0.25) + (val_xgb_pred * 0.50)
+    eval_predictions("4-Model Ens", ens_val, y_va, d_va)
+    print(">>> [Complete] QLTX v56.4 4-Model Ensemble Successfully Rebuilt!")
 
 
 if __name__ == "__main__":

@@ -277,32 +277,34 @@ public class DailyInvestorScheduler {
 
     @Scheduled(cron = "0 50 20 * * MON-FRI", zone = "Asia/Seoul")
     public void reviewAiPerformance() {
-        log.info(">>> [Review] Starting AI Performance Post-Verification (20:50)...");
+        log.info(">>> [Review] Starting AI Performance T+3 Confirmed-Close Verification (20:50)...");
         List<Map<String, Object>> pendingList = dailyInvestorMapper.getPendingReviewLeaders();
         if (pendingList == null || pendingList.isEmpty()) {
-            log.info(">>> [Review] No pending AI recommendations to verify.");
+            log.info(">>> [Review] No pending T+3 AI recommendations to verify.");
             return;
         }
 
+        int verified = 0;
         for (Map<String, Object> item : pendingList) {
             try {
                 Long id = ((Number) item.get("id")).longValue();
-                String code = (String) item.get("stockCode");
+                String code = String.valueOf(item.get("stockCode"));
+                String targetDate = String.valueOf(item.get("targetDate"));
                 Double priceAtRecom = ((Number) item.get("priceAtRecom")).doubleValue();
+                Double t3Close = ((Number) item.get("t3Close")).doubleValue();
 
-                // 현재가(또는 최근 종가) 조회
-                kisStockService.fetchCurrentPrice(code).subscribe(priceOutput -> {
-                    Double currentPrice = Double.parseDouble(priceOutput.getCurrentPrice());
-                    String result = (currentPrice > priceAtRecom) ? "SUCCESS" : "FAIL";
-                    
-                    dailyInvestorMapper.updateLeaderHitResult(id, result, currentPrice);
-                    log.info(">>> [Review] Stock {}: Recom={}, After3d={}, Result={}", code, priceAtRecom, currentPrice, result);
-                });
-                Thread.sleep(200); // API TPS 보호
+                if (priceAtRecom > 0 && t3Close > 0) {
+                    String result = (t3Close > priceAtRecom) ? "SUCCESS" : "FAIL";
+                    dailyInvestorMapper.updateLeaderHitResult(id, result, t3Close);
+                    verified++;
+                    log.info(">>> [Review] Stock {} (T+3={}): Recom={}, Close={}, Result={}",
+                            code, targetDate, priceAtRecom, t3Close, result);
+                }
             } catch (Exception e) {
                 log.error(">>> [Review] Error verifying stock: {}", e.getMessage());
             }
         }
+        log.info(">>> [Review] Completed T+3 verification: {}/{} updated.", verified, pendingList.size());
     }
 
     /**

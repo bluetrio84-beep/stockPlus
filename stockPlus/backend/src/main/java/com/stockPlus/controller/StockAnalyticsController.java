@@ -582,7 +582,12 @@ public class StockAnalyticsController {
             int streak = 0;
             double streakAmtBil = 0.0;
             long streakQty = 0L;
-            for (Map<String, Object> r : rows) {
+            for (int ri = 0; ri < rows.size() && ri < recentDates.size(); ri++) {
+                Map<String, Object> r = rows.get(ri);
+                // 최신 거래일 누락 또는 중간 거래일 공백이 있으면 연속성 종료
+                if (!recentDates.get(ri).equals(String.valueOf(r.get("bsop_date")))) {
+                    break;
+                }
                 long f = toLong(r.get("foreign_net_buy"));
                 long i = toLong(r.get("institution_net_buy"));
                 double close = toDouble(r.get("close_price"));
@@ -666,11 +671,13 @@ public class StockAnalyticsController {
                 windowDays);
 
         Map<String, Object> actualSum = jdbcTemplate.queryForMap(
-                "SELECT COUNT(*) AS sellCnt, " +
-                "  SUM(CASE WHEN realized_pnl > 0 THEN 1 ELSE 0 END) AS wins, " +
-                "  COALESCE(SUM(realized_pnl), 0) AS totalPnl, " +
-                "  COALESCE(SUM(fee), 0) AS totalFee, " +
-                "  COALESCE(AVG(CASE WHEN total_amount > 0 THEN (realized_pnl / total_amount) * 100 END), 0) AS avgRet " +
+                "SELECT " +
+                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' THEN 1 ELSE 0 END) AS sellCnt, " +
+                "  SUM(CASE WHEN COALESCE(reason,'') LIKE '%접수대기%' OR COALESCE(reason,'') LIKE '%체결확인중%' THEN 1 ELSE 0 END) AS pendingSellCnt, " +
+                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS wins, " +
+                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' THEN realized_pnl ELSE 0 END), 0) AS totalPnl, " +
+                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' THEN fee ELSE 0 END), 0) AS totalFee, " +
+                "  COALESCE(AVG(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND total_amount > 0 THEN (realized_pnl / total_amount) * 100 END), 0) AS avgRet " +
                 "FROM ai_paper_trades " +
                 "WHERE usr_id LIKE '%KIS%' AND side='SELL' AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY)",
                 windowDays);
@@ -688,7 +695,9 @@ public class StockAnalyticsController {
                 "  SUM(realized_pnl) AS pnl, " +
                 "  ROUND(AVG(CASE WHEN total_amount > 0 THEN (realized_pnl/total_amount)*100 ELSE 0 END), 2) AS actualAvgRet " +
                 "FROM ai_paper_trades " +
-                "WHERE usr_id LIKE '%KIS%' AND side='SELL' AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
+                "WHERE usr_id LIKE '%KIS%' AND side='SELL' " +
+                "  AND COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' " +
+                "  AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
                 "GROUP BY DATE_FORMAT(traded_at, '%m.%d') ORDER BY MIN(traded_at) ASC",
                 windowDays);
 
@@ -725,6 +734,7 @@ public class StockAnalyticsController {
 
         Map<String, Object> actualOut = new LinkedHashMap<>();
         actualOut.put("sellCount", aCnt);
+        actualOut.put("pendingSellCount", toLong(actualSum.get("pendingSellCnt")));
         actualOut.put("wins", aWins);
         actualOut.put("hitRate", aCnt > 0 ? round1((aWins * 100.0) / aCnt) : 0.0);
         actualOut.put("totalPnl", toLong(actualSum.get("totalPnl")));

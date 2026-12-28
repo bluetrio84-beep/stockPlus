@@ -1,6 +1,27 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.1) - `Market Intelligence` 가짜/임시 지표 전면 교체 (실제 채점 적중률 · 시장 체온계 · 79개 업종 수급 로테이션) 🧹 📊
+## 🚀 최신 업데이트 현황 (v57.2) - Codex Sol 보강포인트 5건 전면 반영 (성적표 정확도 · 이력 보존 · 날짜 무결성) 🎯 🛡️
+
+### 1. T+3 확정 종가 채점 고정 + 밀린 건 자동 재처리 ([DailyInvestorMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/DailyInvestorMapper.xml), [DailyInvestorScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DailyInvestorScheduler.java))
+- 기존 `OFFSET 2` 단일 날짜 조회 제거 → 각 추천일(`captured_at`) 이후 **3번째 실제 거래일(T+3)**의 `daily_stock_investor.close_price`(확정 종가)와 직접 조인해 누락된 `PENDING` 건도 자동 재처리.
+- `20:50` 채점 스케줄러에서 KIS 현재가(`fetchCurrentPrice`) 호출을 제거하고 확정 종가(`t3Close`)로 즉시 채점.
+
+### 2. 장중 추천 이력 보존 ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py))
+- `ai_next_leaders_history` 테이블 자동 생성(`CREATE TABLE IF NOT EXISTS`) 및 매 실행 append-only 기록 (`run_at`, `rank_no`, `model_version='QLTX-v56.4'`, 모델별·3축 가중치, 각 축 점수).
+- 기존 `ai_next_leaders`는 최신 스냅샷 용도로 그대로 유지.
+
+### 3. 실체결 성적에서 접수대기 제외 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java))
+- `reco-vs-actual` 집계에서 `접수대기`/`체결확인중` 태그 매도 건 제외 및 `pendingSellCount` 별도 반환.
+
+### 4. 날짜별 Cross-Sectional IC & 일별 TOP 10 평가 ([train_model.py](file:///Projects/stockPlus/collector/train_model.py))
+- `eval_predictions()`에 `dates` 인자 추가 → 기존 pooled 지표와 함께 **날짜별 Rank IC 평균(`DailyIC`) · 일별 TOP 10 평균 수익률(`Top10/d`)** 출력, 앙상블 평가 비중도 `15/10/25/50`으로 동기화.
+
+### 5. 연속 순매수 날짜 연속성 체크 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java))
+- `getConsecutiveBuy()`에서 `rows.get(ri).bsop_date`와 `recentDates.get(ri)` 일치 검증 → 최신일 누락 또는 중간 거래일 공백 시 즉시 중단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.1) - `Market Intelligence` 가짜/임시 지표 전면 교체 (실제 채점 적중률 · 시장 체온계 · 79개 업종 수급 로테이션) 🧹 📊
 
 ### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) `75.0%` 하드코딩 폴백 제거
 - `AI_HIT_RATE` 저장 시 `hit_rate if hit_rate > 0 else 75.0` 제거 → 실제 계산값만 기록 (`stockplus-collector-1` 동기화 및 `py_compile` 통과).

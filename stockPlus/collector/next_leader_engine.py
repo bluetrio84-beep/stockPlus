@@ -819,6 +819,37 @@ class NextLeaderEngine(AIEngine):
             final_list = sorted(merged_map.values(), key=lambda x: x['total'], reverse=True)
 
             with self.conn.cursor() as cursor:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_next_leaders_history (
+                        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        run_at DATETIME NOT NULL,
+                        stock_code VARCHAR(16) NOT NULL,
+                        stock_name VARCHAR(100),
+                        rank_no INT,
+                        is_top10 CHAR(1) DEFAULT 'N',
+                        total_score DOUBLE,
+                        algo_score DOUBLE,
+                        smart_money_score DOUBLE,
+                        ensemble_score DOUBLE,
+                        lstm_score DOUBLE,
+                        tcn_score DOUBLE,
+                        patchtst_score DOUBLE,
+                        xgb_score DOUBLE,
+                        price_at_recom DOUBLE,
+                        model_version VARCHAR(32) DEFAULT 'QLTX-v56.4',
+                        weight_lstm DOUBLE,
+                        weight_tcn DOUBLE,
+                        weight_patchtst DOUBLE,
+                        weight_xgb DOUBLE,
+                        weight_algo DOUBLE,
+                        weight_ai DOUBLE,
+                        weight_smart DOUBLE,
+                        reason TEXT,
+                        INDEX idx_nlh_run_at (run_at),
+                        INDEX idx_nlh_code_run (stock_code, run_at)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
+                run_at_str = datetime.now(self.tz).strftime('%Y-%m-%d %H:%M:%S')
                 cursor.execute("DELETE FROM ai_next_leaders WHERE DATE(captured_at) = CURDATE()")
                 for idx, item in enumerate(final_list):
                     is_top10 = 'Y' if idx < 10 else 'N'
@@ -832,8 +863,25 @@ class NextLeaderEngine(AIEngine):
                         item['lstm'], item['tcn'], item['xgb'], item['patchtst'], item['ensemble'],
                         item['reason'], item['price_at'], is_top10, item['smart_score']
                     ))
+                    hist_sql = """INSERT INTO ai_next_leaders_history
+                                  (run_at, stock_code, stock_name, rank_no, is_top10,
+                                   total_score, algo_score, smart_money_score, ensemble_score,
+                                   lstm_score, tcn_score, patchtst_score, xgb_score,
+                                   price_at_recom, model_version,
+                                   weight_lstm, weight_tcn, weight_patchtst, weight_xgb,
+                                   weight_algo, weight_ai, weight_smart, reason)
+                                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
+                    cursor.execute(hist_sql, (
+                        run_at_str, item['code'], item['name'], idx + 1, is_top10,
+                        item['total'], item['algo'], item['smart_score'], item['ensemble'],
+                        item['lstm'], item['tcn'], item['patchtst'], item['xgb'],
+                        item['price_at'], 'QLTX-v56.4',
+                        round(float(w_l), 4), round(float(w_t), 4), round(float(w_p), 4), round(float(w_x), 4),
+                        round(float(weight_algo), 4), round(float(weight_ai), 4), round(float(weight_smart), 4),
+                        item['reason']
+                    ))
             self.conn.commit()
-            print(f">>> [Success] QLTX v55.0 Sync Complete (saved={len(final_list)} / candidates={len(results)}).")
+            print(f">>> [Success] QLTX v56.4 Sync + History Saved (saved={len(final_list)} / candidates={len(results)} / run_at={run_at_str}).")
             return len(final_list)
         except Exception as e:
             print(f">>> [Error] {e}")
