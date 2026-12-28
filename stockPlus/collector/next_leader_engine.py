@@ -850,6 +850,15 @@ class NextLeaderEngine(AIEngine):
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """)
                 run_at_str = datetime.now(self.tz).strftime('%Y-%m-%d %H:%M:%S')
+                model_ver = 'QLTX-v56.4'
+                try:
+                    import os as _os
+                    xgb_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'stock_xgb_v1.json')
+                    if _os.path.exists(xgb_path):
+                        mt = datetime.fromtimestamp(_os.path.getmtime(xgb_path), tz=self.tz)
+                        model_ver = f"QLTX-v56.4@{mt.strftime('%Y%m%d-%H%M')}"
+                except Exception:
+                    pass
                 cursor.execute("DELETE FROM ai_next_leaders WHERE DATE(captured_at) = CURDATE()")
                 for idx, item in enumerate(final_list):
                     is_top10 = 'Y' if idx < 10 else 'N'
@@ -875,13 +884,13 @@ class NextLeaderEngine(AIEngine):
                         run_at_str, item['code'], item['name'], idx + 1, is_top10,
                         item['total'], item['algo'], item['smart_score'], item['ensemble'],
                         item['lstm'], item['tcn'], item['patchtst'], item['xgb'],
-                        item['price_at'], 'QLTX-v56.4',
+                        item['price_at'], model_ver,
                         round(float(w_l), 4), round(float(w_t), 4), round(float(w_p), 4), round(float(w_x), 4),
                         round(float(weight_algo), 4), round(float(weight_ai), 4), round(float(weight_smart), 4),
                         item['reason']
                     ))
             self.conn.commit()
-            print(f">>> [Success] QLTX v56.4 Sync + History Saved (saved={len(final_list)} / candidates={len(results)} / run_at={run_at_str}).")
+            print(f">>> [Success] {model_ver} Sync + History Saved (saved={len(final_list)} / candidates={len(results)} / run_at={run_at_str}).")
             return len(final_list)
         except Exception as e:
             print(f">>> [Error] {e}")

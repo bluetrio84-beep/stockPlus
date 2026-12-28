@@ -1,6 +1,23 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.3) - `AI 성과 리포트` 3탭 확장 (`장중 추천 이력` 뷰 신설 · 체결대기 배지 조건부 노출) 🕒 📊
+## 🚀 최신 업데이트 현황 (v57.4) - Codex 2차 리뷰 반영 (`07:00·11:30·14:00` 3회차 리플레이 · 동적 `model_version` · 수동주문 분리 · 비중 조회 버그 수정) 🔁 🎯
+
+### 1. 평일 3회차 자동 스냅샷 & 동적 모델 버전 ([main.py](file:///Projects/stockPlus/collector/main.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py))
+- `Next-Leaders` 자동 산출을 평일 **`07:00` (개장 전) · `11:30` (장중) · `14:00` (오후장 대응)** 3회차로 확장 (`stockplus-collector-1` 동기화·재시작 완료).
+- `model_version`을 고정값 대신 `stock_xgb_v1.json` 수정 시각 기반 **`QLTX-v56.4@YYYYMMDD-HHMM`** 형태로 자동 기록 (`import os as _os` 누락 수정 포함).
+- 첫 라이브 이력 스냅샷 적재 완료 (`2026-12-28 11:43:06`, `21종목`).
+
+### 2. 수동 주문 분리 & 추천 리플레이 API/UI ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java), [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx))
+- `reco-vs-actual`: AI 실체결 집계에서 `[수동주문]` 제외 및 `manualSellCount` 별도 반환.
+- `leader-history`: 각 회차 종목에 **T+3 확정 종가·수익률** 및 회차별 `evalSummary`(채점 완료/대기/승률/평균 수익률) 연결.
+- `GET /api/admin/intelligence/leader-replay?runA=...&runB=...` 신설 및 `장중 추천 이력` 탭 내 **`회차 상세` | `회차 비교 (리플레이)`** 전환 추가 (TOP 10 신규 진입·이탈, 순위/총점/규칙/AI/스마트머니 Δ, T+3 수익).
+
+### 3. `getCollectorConfig` 가중치 누락 버그 수정 ([AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml))
+- `weight_lstm, weight_tcn, weight_patchtst, weight_xgb, tuning_reason` SELECT 누락으로 UI에 기본값(`15/10/25/50`)만 보이던 버그 수정 → 실제 DB 값(`14/60/10/16` 등) 정확히 노출.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.3) - `AI 성과 리포트` 3탭 확장 (`장중 추천 이력` 뷰 신설 · 체결대기 배지 조건부 노출) 🕒 📊
 
 ### 1. 백엔드 이력 조회 API 신설 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java))
 - `GET /api/admin/intelligence/leader-history?runAt=...&limit=50`: `ai_next_leaders_history` 실행 시각 목록(모델 버전·AI 내부 비중·3축 비중 포함) 및 선택한 회차의 순위별 종목·점수 조회.

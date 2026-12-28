@@ -8,7 +8,8 @@
 
     <!-- 1. 수집기 설정 및 로그 -->
     <select id="getCollectorConfig" resultType="map">
-        SELECT id, collect_interval, ai_strategy_mode, collect_on_weekend, collect_on_holiday 
+        SELECT id, collect_interval, ai_strategy_mode, collect_on_weekend, collect_on_holiday,
+               weight_lstm, weight_tcn, weight_patchtst, weight_xgb, tuning_reason
         FROM collector_config WHERE id = 1
     </select>
 

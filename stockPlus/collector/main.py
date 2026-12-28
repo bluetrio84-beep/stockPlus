@@ -419,7 +419,9 @@ def main():
     mega = MegaCollector()
     next_engine = NextLeaderEngine() 
     last_sync_date = ""
-    last_next_leader_date = "" 
+    last_next_leader_date = ""
+    last_next_leader_mid_date = ""
+    last_next_leader_close_date = "" 
     last_magazine_date = ""
     last_snapshot_date = "" 
     last_re_tx_hour = -1
@@ -535,14 +537,32 @@ def main():
             #     run_subtask(["python3", "snapshot_engine.py", "--mode", "heatmap"], timeout_sec=180, label="히트맵스냅샷", mega=mega)
             #     last_snapshot_date = now_str
 
-            # 4. [07:00] 오늘의 바닥 탈출 분석
+            # 4. [07:00] 오늘의 바닥 탈출 분석 (개장 전)
             if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str:
                 try:
-                    mega.log_to_db("INFO", "[분석가동] Next Leaders 1,600개 전수조사 시작 (07시)")
+                    mega.log_to_db("INFO", "[분석가동] Next Leaders 전수조사 시작 (07:00 개장 전)")
                     next_engine.analyze_next_leaders()
                     last_next_leader_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
+
+            # 4-1. [11:30] 평일 장중 리플레이 스냅샷 산출
+            if now_weekday < 5 and now_hour == 11 and 30 <= now_min <= 35 and last_next_leader_mid_date != now_str:
+                try:
+                    mega.log_to_db("INFO", "[분석가동] Next Leaders 장중 스냅샷 산출 (11:30)")
+                    next_engine.analyze_next_leaders()
+                    last_next_leader_mid_date = now_str
+                except Exception as e:
+                    mega.log_to_db("ERROR", f"[장중분석실패] {str(e)}")
+
+            # 4-2. [14:00] 평일 오후장 리플레이 스냅샷 산출 (종가 배팅/추세이탈 대응)
+            if now_weekday < 5 and now_hour == 14 and 0 <= now_min <= 5 and last_next_leader_close_date != now_str:
+                try:
+                    mega.log_to_db("INFO", "[분석가동] Next Leaders 오후장 스냅샷 산출 (14:00)")
+                    next_engine.analyze_next_leaders()
+                    last_next_leader_close_date = now_str
+                except Exception as e:
+                    mega.log_to_db("ERROR", f"[오후장분석실패] {str(e)}")
 
             # 5. [07:20] 오늘의 유망주 랭킹 리스트 스냅샷 — [v54.4] 미사용 화면 정리로 비활성화
             # if now_hour == 7 and 20 <= now_min <= 25:

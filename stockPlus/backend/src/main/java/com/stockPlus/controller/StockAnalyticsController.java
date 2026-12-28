@@ -672,12 +672,13 @@ public class StockAnalyticsController {
 
         Map<String, Object> actualSum = jdbcTemplate.queryForMap(
                 "SELECT " +
-                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' THEN 1 ELSE 0 END) AS sellCnt, " +
+                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND COALESCE(reason,'') NOT LIKE '%수동주문%' THEN 1 ELSE 0 END) AS sellCnt, " +
                 "  SUM(CASE WHEN COALESCE(reason,'') LIKE '%접수대기%' OR COALESCE(reason,'') LIKE '%체결확인중%' THEN 1 ELSE 0 END) AS pendingSellCnt, " +
-                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS wins, " +
-                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' THEN realized_pnl ELSE 0 END), 0) AS totalPnl, " +
-                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' THEN fee ELSE 0 END), 0) AS totalFee, " +
-                "  COALESCE(AVG(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND total_amount > 0 THEN (realized_pnl / total_amount) * 100 END), 0) AS avgRet " +
+                "  SUM(CASE WHEN COALESCE(reason,'') LIKE '%수동주문%' THEN 1 ELSE 0 END) AS manualSellCnt, " +
+                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND COALESCE(reason,'') NOT LIKE '%수동주문%' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS wins, " +
+                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND COALESCE(reason,'') NOT LIKE '%수동주문%' THEN realized_pnl ELSE 0 END), 0) AS totalPnl, " +
+                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND COALESCE(reason,'') NOT LIKE '%수동주문%' THEN fee ELSE 0 END), 0) AS totalFee, " +
+                "  COALESCE(AVG(CASE WHEN COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND COALESCE(reason,'') NOT LIKE '%수동주문%' AND total_amount > 0 THEN (realized_pnl / total_amount) * 100 END), 0) AS avgRet " +
                 "FROM ai_paper_trades " +
                 "WHERE usr_id LIKE '%KIS%' AND side='SELL' AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY)",
                 windowDays);
@@ -696,7 +697,7 @@ public class StockAnalyticsController {
                 "  ROUND(AVG(CASE WHEN total_amount > 0 THEN (realized_pnl/total_amount)*100 ELSE 0 END), 2) AS actualAvgRet " +
                 "FROM ai_paper_trades " +
                 "WHERE usr_id LIKE '%KIS%' AND side='SELL' " +
-                "  AND COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' " +
+                "  AND COALESCE(reason,'') NOT LIKE '%접수대기%' AND COALESCE(reason,'') NOT LIKE '%체결확인중%' AND COALESCE(reason,'') NOT LIKE '%수동주문%' " +
                 "  AND traded_at >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
                 "GROUP BY DATE_FORMAT(traded_at, '%m.%d') ORDER BY MIN(traded_at) ASC",
                 windowDays);
@@ -735,6 +736,7 @@ public class StockAnalyticsController {
         Map<String, Object> actualOut = new LinkedHashMap<>();
         actualOut.put("sellCount", aCnt);
         actualOut.put("pendingSellCount", toLong(actualSum.get("pendingSellCnt")));
+        actualOut.put("manualSellCount", toLong(actualSum.get("manualSellCnt")));
         actualOut.put("wins", aWins);
         actualOut.put("hitRate", aCnt > 0 ? round1((aWins * 100.0) / aCnt) : 0.0);
         actualOut.put("totalPnl", toLong(actualSum.get("totalPnl")));
@@ -1083,24 +1085,182 @@ public class StockAnalyticsController {
                 return Map.of("runs", Collections.emptyList(), "selectedRunAt", "", "items", Collections.emptyList());
             }
             String target = (runAt != null && !runAt.isBlank()) ? runAt.trim() : String.valueOf(runs.get(0).get("runAt"));
-            List<Map<String, Object>> items = jdbcTemplate.queryForList(
-                    "SELECT rank_no AS rankNo, is_top10 AS isTop10, stock_code AS stockCode, stock_name AS stockName, " +
-                    "  total_score AS totalScore, algo_score AS algoScore, smart_money_score AS smartScore, " +
-                    "  ensemble_score AS ensembleScore, lstm_score AS lstmScore, tcn_score AS tcnScore, " +
-                    "  patchtst_score AS patchScore, xgb_score AS xgbScore, price_at_recom AS priceAtRecom, " +
-                    "  model_version AS modelVersion, reason " +
-                    "FROM ai_next_leaders_history " +
-                    "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? " +
-                    "ORDER BY rank_no ASC LIMIT ?",
-                    target, maxRows);
+            List<Map<String, Object>> items = loadHistoryRunWithT3(target, maxRows);
+            Map<String, Object> evalSummary = buildEvalSummary(items);
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("runs", runs);
             res.put("selectedRunAt", target);
+            res.put("evalSummary", evalSummary);
             res.put("items", items);
             return res;
         } catch (Exception e) {
             return Map.of("runs", Collections.emptyList(), "selectedRunAt", "", "items", Collections.emptyList(), "notice", "첫 실행 이후 이력이 생성됩니다.");
         }
+    }
+
+    /**
+     * [v57.4] 11) 추천 리플레이 (두 회차 TOP 10 신규 진입·이탈, 순위/점수 변화, T+3 확정 종가 비교)
+     */
+    @GetMapping("/leader-replay")
+    public Map<String, Object> getLeaderReplay(
+            Authentication authentication,
+            @RequestParam String runA,
+            @RequestParam String runB) {
+        validateAdmin(authentication);
+        try {
+            List<Map<String, Object>> listA = loadHistoryRunWithT3(runA.trim(), 50);
+            List<Map<String, Object>> listB = loadHistoryRunWithT3(runB.trim(), 50);
+
+            Map<String, Map<String, Object>> mapA = new LinkedHashMap<>();
+            for (Map<String, Object> x : listA) mapA.put(String.valueOf(x.get("stockCode")), x);
+            Map<String, Map<String, Object>> mapB = new LinkedHashMap<>();
+            for (Map<String, Object> x : listB) mapB.put(String.valueOf(x.get("stockCode")), x);
+
+            Set<String> top10A = new LinkedHashSet<>();
+            for (Map<String, Object> x : listA) if ("Y".equals(String.valueOf(x.get("isTop10")))) top10A.add(String.valueOf(x.get("stockCode")));
+            Set<String> top10B = new LinkedHashSet<>();
+            for (Map<String, Object> x : listB) if ("Y".equals(String.valueOf(x.get("isTop10")))) top10B.add(String.valueOf(x.get("stockCode")));
+
+            List<Map<String, Object>> entered = new ArrayList<>();
+            for (String c : top10B) {
+                if (!top10A.contains(c)) {
+                    Map<String, Object> b = mapB.get(c);
+                    entered.add(Map.of("stockCode", c, "stockName", b.get("stockName"), "rankB", b.get("rankNo"), "totalB", b.get("totalScore")));
+                }
+            }
+            List<Map<String, Object>> dropped = new ArrayList<>();
+            for (String c : top10A) {
+                if (!top10B.contains(c)) {
+                    Map<String, Object> a = mapA.get(c);
+                    dropped.add(Map.of("stockCode", c, "stockName", a.get("stockName"), "rankA", a.get("rankNo"), "totalA", a.get("totalScore")));
+                }
+            }
+
+            Set<String> allCodes = new LinkedHashSet<>();
+            allCodes.addAll(mapB.keySet());
+            allCodes.addAll(mapA.keySet());
+
+            List<Map<String, Object>> compared = new ArrayList<>();
+            for (String code : allCodes) {
+                Map<String, Object> a = mapA.get(code);
+                Map<String, Object> b = mapB.get(code);
+                Map<String, Object> ref = b != null ? b : a;
+
+                Integer rankA = a != null ? (int) toLong(a.get("rankNo")) : null;
+                Integer rankB = b != null ? (int) toLong(b.get("rankNo")) : null;
+                Integer rankDiff = (rankA != null && rankB != null) ? (rankA - rankB) : null;
+
+                String status = (a != null && b != null) ? "STAY" : (b != null ? "NEW" : "OUT");
+                if (top10B.contains(code) && !top10A.contains(code)) status = "ENTER_TOP10";
+                else if (top10A.contains(code) && !top10B.contains(code)) status = "DROP_TOP10";
+
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("stockCode", code);
+                row.put("stockName", ref.get("stockName"));
+                row.put("status", status);
+                row.put("rankA", rankA);
+                row.put("rankB", rankB);
+                row.put("rankDiff", rankDiff);
+                row.put("totalA", a != null ? round1(toDouble(a.get("totalScore"))) : null);
+                row.put("totalB", b != null ? round1(toDouble(b.get("totalScore"))) : null);
+                row.put("totalDiff", (a != null && b != null) ? round1(toDouble(b.get("totalScore")) - toDouble(a.get("totalScore"))) : null);
+                row.put("algoDiff", (a != null && b != null) ? round1(toDouble(b.get("algoScore")) - toDouble(a.get("algoScore"))) : null);
+                row.put("aiDiff", (a != null && b != null) ? round1(toDouble(b.get("ensembleScore")) - toDouble(a.get("ensembleScore"))) : null);
+                row.put("smartDiff", (a != null && b != null) ? round1(toDouble(b.get("smartScore")) - toDouble(a.get("smartScore"))) : null);
+                row.put("t3RetPct", b != null ? b.get("t3RetPct") : a.get("t3RetPct"));
+                compared.add(row);
+            }
+            compared.sort((x, y) -> {
+                int rx = x.get("rankB") != null ? ((Number) x.get("rankB")).intValue() : 999;
+                int ry = y.get("rankB") != null ? ((Number) y.get("rankB")).intValue() : 999;
+                if (rx != ry) return Integer.compare(rx, ry);
+                int ax = x.get("rankA") != null ? ((Number) x.get("rankA")).intValue() : 999;
+                int ay = y.get("rankA") != null ? ((Number) y.get("rankA")).intValue() : 999;
+                return Integer.compare(ax, ay);
+            });
+
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("runA", runA);
+            res.put("runB", runB);
+            res.put("summaryA", buildEvalSummary(listA));
+            res.put("summaryB", buildEvalSummary(listB));
+            res.put("entered", entered);
+            res.put("dropped", dropped);
+            res.put("compared", compared);
+            return res;
+        } catch (Exception e) {
+            return Map.of("entered", Collections.emptyList(), "dropped", Collections.emptyList(), "compared", Collections.emptyList(), "notice", e.getMessage());
+        }
+    }
+
+    private List<Map<String, Object>> loadHistoryRunWithT3(String runAt, int maxRows) {
+        String runDateCompact = runAt.length() >= 10 ? runAt.substring(0, 10).replace("-", "") : "";
+        String targetDate = null;
+        if (runDateCompact.length() == 8) {
+            List<String> t3 = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT bsop_date FROM daily_stock_investor WHERE bsop_date > ? ORDER BY bsop_date ASC LIMIT 1 OFFSET 2",
+                    String.class, runDateCompact);
+            if (!t3.isEmpty()) targetDate = t3.get(0);
+        }
+        Map<String, Double> t3PriceMap = new HashMap<>();
+        if (targetDate != null) {
+            List<Map<String, Object>> closes = jdbcTemplate.queryForList(
+                    "SELECT stock_code, close_price FROM daily_stock_investor WHERE bsop_date = ? AND close_price > 0",
+                    targetDate);
+            for (Map<String, Object> c : closes) {
+                t3PriceMap.put(String.valueOf(c.get("stock_code")), toDouble(c.get("close_price")));
+            }
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT rank_no AS rankNo, is_top10 AS isTop10, stock_code AS stockCode, stock_name AS stockName, " +
+                "  total_score AS totalScore, algo_score AS algoScore, smart_money_score AS smartScore, " +
+                "  ensemble_score AS ensembleScore, lstm_score AS lstmScore, tcn_score AS tcnScore, " +
+                "  patchtst_score AS patchScore, xgb_score AS xgbScore, price_at_recom AS priceAtRecom, " +
+                "  model_version AS modelVersion, reason " +
+                "FROM ai_next_leaders_history " +
+                "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? " +
+                "ORDER BY rank_no ASC LIMIT ?",
+                runAt, maxRows);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> item = new LinkedHashMap<>(r);
+            String code = String.valueOf(r.get("stockCode"));
+            double recom = toDouble(r.get("priceAtRecom"));
+            Double t3Close = t3PriceMap.get(code);
+            item.put("t3Date", targetDate);
+            if (t3Close != null && t3Close > 0 && recom > 0) {
+                item.put("t3Close", t3Close);
+                item.put("t3RetPct", round2(((t3Close - recom) / recom) * 100.0));
+            } else {
+                item.put("t3Close", null);
+                item.put("t3RetPct", null);
+            }
+            out.add(item);
+        }
+        return out;
+    }
+
+    private Map<String, Object> buildEvalSummary(List<Map<String, Object>> items) {
+        int evalCnt = 0, pendingCnt = 0, wins = 0;
+        double retSum = 0.0;
+        for (Map<String, Object> it : items) {
+            Object r = it.get("t3RetPct");
+            if (r == null) {
+                pendingCnt++;
+            } else {
+                double ret = toDouble(r);
+                evalCnt++;
+                retSum += ret;
+                if (ret > 0) wins++;
+            }
+        }
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("evalCount", evalCnt);
+        s.put("pendingCount", pendingCnt);
+        s.put("wins", wins);
+        s.put("hitRate", evalCnt > 0 ? round1((wins * 100.0) / evalCnt) : 0.0);
+        s.put("avgRet", evalCnt > 0 ? round2(retSum / evalCnt) : 0.0);
+        return s;
     }
 
     private double avgClose(List<Map<String, Object>> rows, int from, int to) {
