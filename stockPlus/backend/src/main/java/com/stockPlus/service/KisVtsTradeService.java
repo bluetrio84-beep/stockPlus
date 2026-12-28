@@ -1586,46 +1586,54 @@ public class KisVtsTradeService {
                     targetId = ((Number) existing.get(0).get("id")).longValue();
                 }
 
+                String ordTmd = o.path("ord_tmd").asText("").trim();
                 boolean hasCost = false;
                 long calcPnl = 0L;
                 if ("SELL".equals(side)) {
                     try {
-                        // 해당 주문 직전(id < targetId)의 거래만 재생해 이동평균 원가 계산
-                        List<Map<String, Object>> history = (targetId != null)
-                                ? jdbcTemplate.queryForList(
-                                        "SELECT side, quantity, price FROM ai_paper_trades " +
-                                        "WHERE usr_id = ? AND stock_code = ? AND id < ? AND quantity > 0 AND price > 0 " +
-                                        "ORDER BY id ASC",
-                                        KIS_LOG_USR_ID, code, targetId)
-                                : jdbcTemplate.queryForList(
-                                        "SELECT side, quantity, price FROM ai_paper_trades " +
-                                        "WHERE usr_id = ? AND stock_code = ? AND quantity > 0 AND price > 0 " +
-                                        "ORDER BY id ASC",
-                                        KIS_LOG_USR_ID, code);
-                        double posQty = 0.0;
-                        double posCost = 0.0;
-                        for (Map<String, Object> hr : history) {
-                            String hs = String.valueOf(hr.getOrDefault("side", ""));
-                            double hq = parseDouble(String.valueOf(hr.getOrDefault("quantity", 0)));
-                            double hp = parseDouble(String.valueOf(hr.getOrDefault("price", 0)));
-                            if ("BUY".equalsIgnoreCase(hs)) {
-                                posQty += hq;
-                                posCost += hq * hp;
-                            } else if ("SELL".equalsIgnoreCase(hs) && posQty > 0) {
-                                double avgPx = posCost / posQty;
-                                double sellQ = Math.min(hq, posQty);
-                                posQty -= sellQ;
-                                posCost -= sellQ * avgPx;
-                                if (posQty <= 0.0001) {
-                                    posQty = 0.0;
-                                    posCost = 0.0;
+                        // DB 존재 주문: id < targetId, 누락 주문(수동 HTS/MTS): KIS 체결시각(ord_tmd) 이전 거래만 재생
+                        List<Map<String, Object>> history = null;
+                        if (targetId != null) {
+                            history = jdbcTemplate.queryForList(
+                                    "SELECT side, quantity, price FROM ai_paper_trades " +
+                                    "WHERE usr_id = ? AND stock_code = ? AND id < ? AND quantity > 0 AND price > 0 " +
+                                    "ORDER BY id ASC",
+                                    KIS_LOG_USR_ID, code, targetId);
+                        } else if (ordTmd.matches("\\d{6}")) {
+                            String cutoffDt = LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
+                                    + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6);
+                            history = jdbcTemplate.queryForList(
+                                    "SELECT side, quantity, price FROM ai_paper_trades " +
+                                    "WHERE usr_id = ? AND stock_code = ? AND traded_at <= ? AND quantity > 0 AND price > 0 " +
+                                    "ORDER BY traded_at ASC, id ASC",
+                                    KIS_LOG_USR_ID, code, cutoffDt);
+                        }
+                        if (history != null) {
+                            double posQty = 0.0;
+                            double posCost = 0.0;
+                            for (Map<String, Object> hr : history) {
+                                String hs = String.valueOf(hr.getOrDefault("side", ""));
+                                double hq = parseDouble(String.valueOf(hr.getOrDefault("quantity", 0)));
+                                double hp = parseDouble(String.valueOf(hr.getOrDefault("price", 0)));
+                                if ("BUY".equalsIgnoreCase(hs)) {
+                                    posQty += hq;
+                                    posCost += hq * hp;
+                                } else if ("SELL".equalsIgnoreCase(hs) && posQty > 0) {
+                                    double avgPx = posCost / posQty;
+                                    double sellQ = Math.min(hq, posQty);
+                                    posQty -= sellQ;
+                                    posCost -= sellQ * avgPx;
+                                    if (posQty <= 0.0001) {
+                                        posQty = 0.0;
+                                        posCost = 0.0;
+                                    }
                                 }
                             }
-                        }
-                        if (posQty > 0 && posCost > 0) {
-                            double avgBuyPx = posCost / posQty;
-                            calcPnl = Math.round((execPrice - avgBuyPx) * execQty);
-                            hasCost = true;
+                            if (posQty > 0 && posCost > 0) {
+                                double avgBuyPx = posCost / posQty;
+                                calcPnl = Math.round((execPrice - avgBuyPx) * execQty);
+                                hasCost = true;
+                            }
                         }
                     } catch (Exception ignored) {}
                 }

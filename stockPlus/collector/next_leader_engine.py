@@ -844,6 +844,16 @@ class NextLeaderEngine(AIEngine):
 
             with self.conn.cursor() as cursor:
                 cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log (
+                        run_date VARCHAR(10) NOT NULL,
+                        slot VARCHAR(20) NOT NULL,
+                        saved_count INT DEFAULT 0,
+                        status VARCHAR(16) DEFAULT 'SUCCESS',
+                        ran_at DATETIME NOT NULL,
+                        PRIMARY KEY (run_date, slot)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
+                cursor.execute("""
                     CREATE TABLE IF NOT EXISTS ai_next_leaders_rule_top10 (
                         id BIGINT AUTO_INCREMENT PRIMARY KEY,
                         run_at DATETIME NOT NULL,
@@ -945,16 +955,6 @@ class NextLeaderEngine(AIEngine):
                 if slot:
                     run_date_str = run_at_str[:10]
                     st_val = 'SUCCESS' if len(final_list) > 0 else 'EMPTY'
-                    cursor.execute("""
-                        CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log (
-                            run_date VARCHAR(10) NOT NULL,
-                            slot VARCHAR(20) NOT NULL,
-                            saved_count INT DEFAULT 0,
-                            status VARCHAR(16) DEFAULT 'SUCCESS',
-                            ran_at DATETIME NOT NULL,
-                            PRIMARY KEY (run_date, slot)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-                    """)
                     cursor.execute("""
                         INSERT INTO ai_next_leaders_run_log (run_date, slot, saved_count, status, ran_at)
                         VALUES (%s, %s, %s, %s, %s)

@@ -1,6 +1,16 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.9) - Codex 6차 리뷰 반영 (매도 직전 원가 재생 · 단일 트랜잭션 로그 · 하드코딩 DB 비밀번호 전면 제거) 🔒 🛡️
+## 🚀 최신 업데이트 현황 (v58.0) - Codex 7차 리뷰 최종 마무리 (DDL 암묵적 커밋 제거 · 누락 수동매도 체결시각 원가 기준) ✅ 🏁
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) DDL 암묵적 커밋 제거
+- `CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log`를 `DELETE FROM ai_next_leaders` 이전으로 이동 → 4개 테이블(`ai_next_leaders`, `ai_next_leaders_history`, `ai_next_leaders_rule_top10`, `ai_next_leaders_run_log`) 쓰기가 중간 DDL 없이 **진짜 단일 트랜잭션(`self.conn.commit()`)**으로 커밋 (`stockplus-collector-1` 동기화·재시작 완료).
+
+### 2. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java) 누락 수동매도 체결시각 기준 원가 재생
+- `targetId == null`(HTS/MTS 누락 체결)일 때 KIS 체결시각(`ord_tmd`, `HHmmss`) 기준 `traded_at <= cutoffDt` 거래만 재생하도록 제한 → 이후 재매수 물량 혼입 차단 (`ord_tmd` 미확인 시 원가 미확인 처리).
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.9) - Codex 6차 리뷰 반영 (매도 직전 원가 재생 · 단일 트랜잭션 로그 · 하드코딩 DB 비밀번호 전면 제거) 🔒 🛡️
 
 ### 1. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java) 매도 직전(`id < targetId`) 거래만 재생
 - 보정 대상 매도 주문 자체와 이후 매수 건이 이동평균 원가 계산에 섞이지 않도록 `id < targetId` 조건 추가.
