@@ -1,6 +1,17 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.2) - Codex Sol 보강포인트 5건 전면 반영 (성적표 정확도 · 이력 보존 · 날짜 무결성) 🎯 🛡️
+## 🚀 최신 업데이트 현황 (v57.3) - `AI 성과 리포트` 3탭 확장 (`장중 추천 이력` 뷰 신설 · 체결대기 배지 조건부 노출) 🕒 📊
+
+### 1. 백엔드 이력 조회 API 신설 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java))
+- `GET /api/admin/intelligence/leader-history?runAt=...&limit=50`: `ai_next_leaders_history` 실행 시각 목록(모델 버전·AI 내부 비중·3축 비중 포함) 및 선택한 회차의 순위별 종목·점수 조회.
+
+### 2. 프론트엔드 UI 추가
+- [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx) 신설 및 [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx) (`/admin/ai-report`) 3번 탭 **`장중 추천 이력`** 연결.
+- [RecoVsActualPanel.jsx](file:///Projects/stockPlus/frontend/src/components/RecoVsActualPanel.jsx): `(T+2)` → **`(T+3 확정 종가)`** 문구 수정, `pendingSellCount > 0`일 때만 `체결대기 제외 N건` 노란색 배지 노출.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.2) - Codex Sol 보강포인트 5건 전면 반영 (성적표 정확도 · 이력 보존 · 날짜 무결성) 🎯 🛡️
 
 ### 1. T+3 확정 종가 채점 고정 + 밀린 건 자동 재처리 ([DailyInvestorMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/DailyInvestorMapper.xml), [DailyInvestorScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DailyInvestorScheduler.java))
 - 기존 `OFFSET 2` 단일 날짜 조회 제거 → 각 추천일(`captured_at`) 이후 **3번째 실제 거래일(T+3)**의 `daily_stock_investor.close_price`(확정 종가)와 직접 조인해 누락된 `PENDING` 건도 자동 재처리.

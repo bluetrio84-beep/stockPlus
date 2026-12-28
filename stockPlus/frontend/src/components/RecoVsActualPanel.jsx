@@ -58,7 +58,7 @@ export default function RecoVsActualPanel() {
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bg-[var(--theme-bg)] border border-indigo-500/30 rounded-xl p-4 space-y-2">
-              <div className="text-[11px] font-black text-indigo-400 uppercase">Next-Leaders 추천 자체 성과 (T+2)</div>
+              <div className="text-[11px] font-black text-indigo-400 uppercase">Next-Leaders 추천 자체 성과 (T+3 확정 종가)</div>
               <div className="grid grid-cols-3 gap-3 pt-1">
                 <div>
                   <div className="text-[10px] text-slate-500 font-bold">검증 건수</div>
@@ -102,6 +102,11 @@ export default function RecoVsActualPanel() {
                 실현 손익: <span className={classNames('font-black font-mono', (actual.totalPnl || 0) >= 0 ? 'text-rose-400' : 'text-blue-400')}>
                   {(actual.totalPnl || 0) >= 0 ? '+' : ''}{Number(actual.totalPnl || 0).toLocaleString()}원
                 </span> · 수수료/세금 {Number(actual.totalFee || 0).toLocaleString()}원
+                {Number(actual.pendingSellCount || 0) > 0 && (
+                  <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]">
+                    체결대기 제외 {actual.pendingSellCount}건
+                  </span>
+                )}
               </div>
             </div>
           </div>

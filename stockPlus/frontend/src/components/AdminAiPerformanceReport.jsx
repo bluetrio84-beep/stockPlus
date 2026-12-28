@@ -3,6 +3,7 @@ import { Award, Bot, Brain, RefreshCw, TrendingUp, BarChart3, CheckCircle2, XCir
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from 'recharts';
 import { fetchAiPerformanceReport, fetchKisDailyHistory } from '../api/stockApi';
 import RecoVsActualPanel from './RecoVsActualPanel';
+import LeaderHistoryPanel from './LeaderHistoryPanel';
 import classNames from 'classnames';
 
 const fmtWon = (v) => `${Math.round(Number(v) || 0).toLocaleString()}원`;
@@ -110,17 +111,18 @@ const AdminAiPerformanceReport = () => {
                     </button>
                 </div>
 
-                {/* 탭 전환: 기본 리포트 / 추천 vs 실체결 대조 */}
-                <div className="flex bg-[var(--theme-header)] p-1 rounded-xl border border-[var(--theme-border)] shadow-sm w-fit">
+                {/* 탭 전환: 기본 리포트 / 추천 vs 실체결 대조 / 장중 추천 이력 */}
+                <div className="flex bg-[var(--theme-header)] p-1 rounded-xl border border-[var(--theme-border)] shadow-sm w-fit overflow-x-auto max-w-full">
                     {[
                         { id: 'report', label: '모델 · 모의투자 리포트' },
                         { id: 'compare', label: '추천 vs 실체결 대조' },
+                        { id: 'history', label: '장중 추천 이력' },
                     ].map((t) => (
                         <button
                             key={t.id}
                             onClick={() => setActiveTab(t.id)}
                             className={classNames(
-                                'px-4 py-2 rounded-lg text-xs font-black transition-all',
+                                'px-4 py-2 rounded-lg text-xs font-black transition-all whitespace-nowrap',
                                 activeTab === t.id ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-[var(--theme-text)]'
                             )}
                         >
@@ -131,6 +133,8 @@ const AdminAiPerformanceReport = () => {
 
                 {activeTab === 'compare' ? (
                     <RecoVsActualPanel />
+                ) : activeTab === 'history' ? (
+                    <LeaderHistoryPanel />
                 ) : (
                 <>
                 {/* 상단 KPI 4종 */}

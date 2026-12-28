@@ -1059,6 +1059,50 @@ public class StockAnalyticsController {
         return res;
     }
 
+    /**
+     * [v57.3] 10) 장중 추천 이력 조회 (ai_next_leaders_history append-only)
+     */
+    @GetMapping("/leader-history")
+    public Map<String, Object> getLeaderHistory(
+            Authentication authentication,
+            @RequestParam(required = false, defaultValue = "") String runAt,
+            @RequestParam(defaultValue = "30") int limit) {
+        validateAdmin(authentication);
+        int maxRows = Math.max(5, Math.min(100, limit));
+        try {
+            List<Map<String, Object>> runs = jdbcTemplate.queryForList(
+                    "SELECT DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') AS runAt, " +
+                    "  COUNT(*) AS cnt, " +
+                    "  MAX(model_version) AS modelVersion, " +
+                    "  MAX(weight_lstm) AS wLstm, MAX(weight_tcn) AS wTcn, " +
+                    "  MAX(weight_patchtst) AS wPatch, MAX(weight_xgb) AS wXgb, " +
+                    "  MAX(weight_algo) AS wAlgo, MAX(weight_ai) AS wAi, MAX(weight_smart) AS wSmart " +
+                    "FROM ai_next_leaders_history " +
+                    "GROUP BY run_at ORDER BY run_at DESC LIMIT 60");
+            if (runs.isEmpty()) {
+                return Map.of("runs", Collections.emptyList(), "selectedRunAt", "", "items", Collections.emptyList());
+            }
+            String target = (runAt != null && !runAt.isBlank()) ? runAt.trim() : String.valueOf(runs.get(0).get("runAt"));
+            List<Map<String, Object>> items = jdbcTemplate.queryForList(
+                    "SELECT rank_no AS rankNo, is_top10 AS isTop10, stock_code AS stockCode, stock_name AS stockName, " +
+                    "  total_score AS totalScore, algo_score AS algoScore, smart_money_score AS smartScore, " +
+                    "  ensemble_score AS ensembleScore, lstm_score AS lstmScore, tcn_score AS tcnScore, " +
+                    "  patchtst_score AS patchScore, xgb_score AS xgbScore, price_at_recom AS priceAtRecom, " +
+                    "  model_version AS modelVersion, reason " +
+                    "FROM ai_next_leaders_history " +
+                    "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? " +
+                    "ORDER BY rank_no ASC LIMIT ?",
+                    target, maxRows);
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("runs", runs);
+            res.put("selectedRunAt", target);
+            res.put("items", items);
+            return res;
+        } catch (Exception e) {
+            return Map.of("runs", Collections.emptyList(), "selectedRunAt", "", "items", Collections.emptyList(), "notice", "첫 실행 이후 이력이 생성됩니다.");
+        }
+    }
+
     private double avgClose(List<Map<String, Object>> rows, int from, int to) {
         double sum = 0.0;
         int cnt = 0;
