@@ -741,6 +741,7 @@ class NextLeaderEngine(AIEngine):
                         SELECT stock_code, SUM(CASE WHEN side='BUY' THEN quantity ELSE -quantity END) AS net_qty
                         FROM ai_paper_trades
                         WHERE usr_id LIKE '%KIS%'
+                          AND traded_at >= '2026-12-28 12:00:00'
                         GROUP BY stock_code
                         HAVING net_qty > 0
                     """)
