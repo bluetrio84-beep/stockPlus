@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.6) - Codex 3차 리뷰 반영 (회차 누락 방지 · `VTTC8001R` 손익 보정 · `AI 기여도 비교` UI 신설) 🧠 🛡️
+## 🚀 최신 업데이트 현황 (v57.7) - Codex 4차 리뷰 반영 (사전 후보군 `RULE_TOP10` · 동적 정규화 · 가중 평균원가 · DB 회차 실행 로그) 🧠 📐
+
+### 1. AI 필터 전 전체 후보군 기준 `RULE_TOP10` 동시 저장 ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py), [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java), [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx))
+- `ai_next_leaders_rule_top10` 테이블 신설 → AI 총점 필터링 **전** 전체 비위험 후보군에서 **실제 3축 가중치 기준 동적 정규화**(`weight_algo/(weight_algo+weight_smart)` : `weight_smart/(weight_algo+weight_smart)`)로 TOP 10 동시 저장 (생존자 편향 제거).
+- `leader-ai-contrib` API가 저장된 `RULE_TOP10`을 우선 조회(구 회차는 저장된 `weight_algo`/`weight_smart` 정규화 비율 폴백)하고 UI에 `AI 필터 전 전체 후보군 기준` 및 실제 비율 표시.
+
+### 2. `VTTC8001R` 가중 평균원가 & `0원` 본전 손익 반영 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
+- 최근 1건 매수가 대신 `SUM(quantity * price) / SUM(quantity)` **가중 평균원가** 적용 + `hasCost` 플래그로 실제 `0원` 본전 체결도 `realized_pnl` 정상 갱신.
+
+### 3. 회차 실행 성공 여부 DB 기록 ([main.py](file:///Projects/stockPlus/collector/main.py))
+- `ai_next_leaders_run_log (run_date, slot, saved_count, status, ran_at)` 신설 → 컨테이너 재시작 시 중복 실행 방지 및 `saved > 0` 성공 시에만 완료 마킹(실패 시 자동 재시도).
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.6) - Codex 3차 리뷰 반영 (회차 누락 방지 · `VTTC8001R` 손익 보정 · `AI 기여도 비교` UI 신설) 🧠 🛡️
 
 ### 1. 장중 리플레이 회차 누락 방지 ([main.py](file:///Projects/stockPlus/collector/main.py))
 - `11:30`/`14:00` 실행 창을 6분 제한 → **`11:30~13:59`**, **`14:00~15:29`** 일 1회 보장으로 확장 (수집 지연 시에도 회차 누락 없음, 예정/실제 시각 로그 출력, `stockplus-collector-1` 동기화·재시작 완료).

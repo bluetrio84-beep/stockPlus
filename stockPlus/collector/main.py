@@ -537,30 +537,70 @@ def main():
             #     run_subtask(["python3", "snapshot_engine.py", "--mode", "heatmap"], timeout_sec=180, label="히트맵스냅샷", mega=mega)
             #     last_snapshot_date = now_str
 
+            def _slot_done(slot_name, date_str):
+                try:
+                    c = mega.get_conn()
+                    with c.cursor() as cur:
+                        cur.execute("""
+                            CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log (
+                                run_date VARCHAR(10) NOT NULL,
+                                slot VARCHAR(20) NOT NULL,
+                                saved_count INT DEFAULT 0,
+                                status VARCHAR(16) DEFAULT 'SUCCESS',
+                                ran_at DATETIME NOT NULL,
+                                PRIMARY KEY (run_date, slot)
+                            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                        """)
+                        cur.execute("SELECT COUNT(*) FROM ai_next_leaders_run_log WHERE run_date=%s AND slot=%s AND status='SUCCESS'", (date_str, slot_name))
+                        row = cur.fetchone()
+                        return bool(row and row[0] > 0)
+                except Exception:
+                    return False
+
+            def _mark_slot(slot_name, date_str, saved_cnt):
+                try:
+                    c = mega.get_conn()
+                    st = 'SUCCESS' if saved_cnt > 0 else 'EMPTY'
+                    with c.cursor() as cur:
+                        cur.execute("""
+                            INSERT INTO ai_next_leaders_run_log (run_date, slot, saved_count, status, ran_at)
+                            VALUES (%s, %s, %s, %s, NOW())
+                            ON DUPLICATE KEY UPDATE saved_count=VALUES(saved_count), status=VALUES(status), ran_at=NOW()
+                        """, (date_str, slot_name, int(saved_cnt), st))
+                    c.commit()
+                except Exception as le:
+                    print(f">>> [RunLog Warn] {le}")
+
             # 4. [07:00] 오늘의 바닥 탈출 분석 (개장 전)
-            if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str:
+            if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str and not _slot_done('PRE_0700', now_str):
                 try:
                     mega.log_to_db("INFO", "[분석가동] Next Leaders 전수조사 시작 (07:00 개장 전)")
-                    next_engine.analyze_next_leaders()
-                    last_next_leader_date = now_str
+                    saved = next_engine.analyze_next_leaders()
+                    _mark_slot('PRE_0700', now_str, saved)
+                    if saved > 0:
+                        last_next_leader_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
 
-            # 4-1. [11:30 ~ 13:59] 평일 장중 리플레이 스냅샷 산출 (수집 지연 시에도 누락 방지, 일 1회 보장)
-            if now_weekday < 5 and ((now_hour == 11 and now_min >= 30) or (12 <= now_hour <= 13)) and last_next_leader_mid_date != now_str:
+            # 4-1. [11:30 ~ 13:59] 평일 장중 리플레이 스냅샷 산출 (DB 중복방지 + 성공 시에만 완료 마킹)
+            if now_weekday < 5 and ((now_hour == 11 and now_min >= 30) or (12 <= now_hour <= 13)) and last_next_leader_mid_date != now_str and not _slot_done('MID_1130', now_str):
                 try:
                     mega.log_to_db("INFO", f"[분석가동] Next Leaders 장중 스냅샷 산출 (예정 11:30 / 실제 {now_hour:02d}:{now_min:02d})")
-                    next_engine.analyze_next_leaders()
-                    last_next_leader_mid_date = now_str
+                    saved = next_engine.analyze_next_leaders()
+                    _mark_slot('MID_1130', now_str, saved)
+                    if saved > 0:
+                        last_next_leader_mid_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[장중분석실패] {str(e)}")
 
-            # 4-2. [14:00 ~ 15:29] 평일 오후장 리플레이 스냅샷 산출 (수집 지연 시에도 누락 방지, 일 1회 보장)
-            if now_weekday < 5 and ((now_hour == 14) or (now_hour == 15 and now_min < 30)) and last_next_leader_close_date != now_str:
+            # 4-2. [14:00 ~ 15:29] 평일 오후장 리플레이 스냅샷 산출 (DB 중복방지 + 성공 시에만 완료 마킹)
+            if now_weekday < 5 and ((now_hour == 14) or (now_hour == 15 and now_min < 30)) and last_next_leader_close_date != now_str and not _slot_done('AFT_1400', now_str):
                 try:
                     mega.log_to_db("INFO", f"[분석가동] Next Leaders 오후장 스냅샷 산출 (예정 14:00 / 실제 {now_hour:02d}:{now_min:02d})")
-                    next_engine.analyze_next_leaders()
-                    last_next_leader_close_date = now_str
+                    saved = next_engine.analyze_next_leaders()
+                    _mark_slot('AFT_1400', now_str, saved)
+                    if saved > 0:
+                        last_next_leader_close_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[오후장분석실패] {str(e)}")
 

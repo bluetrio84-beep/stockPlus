@@ -1285,18 +1285,78 @@ public class StockAnalyticsController {
                 return Map.of("runAt", target, "ruleTop10", Collections.emptyList(), "aiTop10", Collections.emptyList(), "lifted", Collections.emptyList(), "pushedOut", Collections.emptyList());
             }
 
-            // AI 제외 점수 = 규칙(Q) 65% + 스마트머니(S) 35% (동일 후보군 내 정규 비교)
-            List<Map<String, Object>> byRule = new ArrayList<>();
-            for (Map<String, Object> p : pool) {
-                Map<String, Object> copy = new LinkedHashMap<>(p);
-                double ruleScore = toDouble(p.get("algoScore")) * 0.65 + toDouble(p.get("smartScore")) * 0.35;
-                copy.put("ruleScore", round1(ruleScore));
-                byRule.add(copy);
-            }
-            byRule.sort((a, b) -> Double.compare(toDouble(b.get("ruleScore")), toDouble(a.get("ruleScore"))));
-            for (int i = 0; i < byRule.size(); i++) byRule.get(i).put("ruleRank", i + 1);
+            // [v57.7] 동일 원본 후보군(AI 필터 전)에서 저장된 ai_next_leaders_rule_top10 우선 사용
+            List<Map<String, Object>> ruleTop10 = new ArrayList<>();
+            boolean exactPreFilter = false;
+            double wAlgoNorm = 0.667, wSmartNorm = 0.333;
+            try {
+                List<Map<String, Object>> savedRule = jdbcTemplate.queryForList(
+                        "SELECT rule_rank AS ruleRank, stock_code AS stockCode, stock_name AS stockName, " +
+                        "  rule_score AS ruleScore, algo_score AS algoScore, smart_money_score AS smartScore, " +
+                        "  ensemble_score AS ensembleScore, total_score AS totalScore, price_at_recom AS priceAtRecom, " +
+                        "  w_algo_norm AS wAlgoNorm, w_smart_norm AS wSmartNorm, model_version AS modelVersion " +
+                        "FROM ai_next_leaders_rule_top10 " +
+                        "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? ORDER BY rule_rank ASC LIMIT 10",
+                        target);
+                if (!savedRule.isEmpty()) {
+                    exactPreFilter = true;
+                    wAlgoNorm = toDouble(savedRule.get(0).get("wAlgoNorm"));
+                    wSmartNorm = toDouble(savedRule.get(0).get("wSmartNorm"));
+                    String runDateCompact = target.length() >= 10 ? target.substring(0, 10).replace("-", "") : "";
+                    String t3Date = null;
+                    if (runDateCompact.length() == 8) {
+                        List<String> t3 = jdbcTemplate.queryForList(
+                                "SELECT DISTINCT bsop_date FROM daily_stock_investor WHERE bsop_date > ? ORDER BY bsop_date ASC LIMIT 1 OFFSET 2",
+                                String.class, runDateCompact);
+                        if (!t3.isEmpty()) t3Date = t3.get(0);
+                    }
+                    Map<String, Double> t3Map = new HashMap<>();
+                    if (t3Date != null) {
+                        List<Map<String, Object>> cs = jdbcTemplate.queryForList(
+                                "SELECT stock_code, close_price FROM daily_stock_investor WHERE bsop_date = ? AND close_price > 0", t3Date);
+                        for (Map<String, Object> c : cs) t3Map.put(String.valueOf(c.get("stock_code")), toDouble(c.get("close_price")));
+                    }
+                    for (Map<String, Object> sr : savedRule) {
+                        Map<String, Object> row = new LinkedHashMap<>(sr);
+                        Double t3Close = t3Map.get(String.valueOf(sr.get("stockCode")));
+                        double recom = toDouble(sr.get("priceAtRecom"));
+                        row.put("t3Date", t3Date);
+                        if (t3Close != null && t3Close > 0 && recom > 0) {
+                            row.put("t3Close", t3Close);
+                            row.put("t3RetPct", round2(((t3Close - recom) / recom) * 100.0));
+                        } else {
+                            row.put("t3Close", null);
+                            row.put("t3RetPct", null);
+                        }
+                        ruleTop10.add(row);
+                    }
+                }
+            } catch (Exception ignored) {}
 
-            List<Map<String, Object>> ruleTop10 = byRule.subList(0, Math.min(10, byRule.size()));
+            if (!exactPreFilter) {
+                // 레거시 회차 폴백: 실제 저장된 weight_algo/weight_smart 정규화 비율 적용
+                try {
+                    Map<String, Object> wMeta = jdbcTemplate.queryForMap(
+                            "SELECT MAX(weight_algo) AS wa, MAX(weight_smart) AS ws FROM ai_next_leaders_history WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ?",
+                            target);
+                    double wa = toDouble(wMeta.get("wa")), ws = toDouble(wMeta.get("ws"));
+                    if (wa + ws > 0) {
+                        wAlgoNorm = wa / (wa + ws);
+                        wSmartNorm = ws / (wa + ws);
+                    }
+                } catch (Exception ignored) {}
+                List<Map<String, Object>> byRule = new ArrayList<>();
+                for (Map<String, Object> p : pool) {
+                    Map<String, Object> copy = new LinkedHashMap<>(p);
+                    double ruleScore = toDouble(p.get("algoScore")) * wAlgoNorm + toDouble(p.get("smartScore")) * wSmartNorm;
+                    copy.put("ruleScore", round1(ruleScore));
+                    byRule.add(copy);
+                }
+                byRule.sort((a, b) -> Double.compare(toDouble(b.get("ruleScore")), toDouble(a.get("ruleScore"))));
+                for (int i = 0; i < byRule.size(); i++) byRule.get(i).put("ruleRank", i + 1);
+                ruleTop10 = byRule.subList(0, Math.min(10, byRule.size()));
+            }
+
             List<Map<String, Object>> aiTop10 = new ArrayList<>(pool);
             aiTop10.sort((a, b) -> Integer.compare((int) toLong(a.get("rankNo")), (int) toLong(b.get("rankNo"))));
             aiTop10 = aiTop10.subList(0, Math.min(10, aiTop10.size()));
@@ -1318,6 +1378,9 @@ public class StockAnalyticsController {
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("runAt", target);
             res.put("poolSize", pool.size());
+            res.put("exactPreFilter", exactPreFilter);
+            res.put("wAlgoNormPct", round1(wAlgoNorm * 100.0));
+            res.put("wSmartNormPct", round1(wSmartNorm * 100.0));
             res.put("ruleTop10", ruleTop10);
             res.put("aiTop10", aiTop10);
             res.put("lifted", lifted);

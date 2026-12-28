@@ -750,6 +750,11 @@ class NextLeaderEngine(AIEngine):
                 print(f">>> [Warn] Failed to load held KIS stocks: {he}")
 
             held_forced = []
+            rule_candidates = []
+            non_ai_sum = (weight_algo + weight_smart) if (weight_algo + weight_smart) > 0 else 1.0
+            w_algo_norm = weight_algo / non_ai_sum
+            w_smart_norm = weight_smart / non_ai_sum
+
             for i, cand in enumerate(raw_candidates):
                 code = cand['code']
                 algo_score = cand['algo_score']
@@ -782,6 +787,17 @@ class NextLeaderEngine(AIEngine):
                         reason = f"⚠️추세주의, {reason}"
 
                 is_dangerous = "⚠️심각과열" in reason
+                if not is_dangerous:
+                    rule_only_score = (algo_score * w_algo_norm) + (s_score * w_smart_norm)
+                    rule_candidates.append({
+                        'code': code, 'name': cand['name'],
+                        'rule_score': round(rule_only_score, 1),
+                        'algo': round(algo_score, 1),
+                        'smart_score': round(s_score, 1),
+                        'ensemble': round(e_score, 1),
+                        'total': round(total_score, 1),
+                        'price_at': price,
+                    })
                 if (total_score >= min_threshold or s_score >= 85.0 or code in held_codes) and not is_dangerous:
                     if s_score >= 85: reason = f"🔥스마트머니({int(s_score)}%), {reason}"
                     if code in held_codes and "[보유]" not in reason: reason = f"[보유], {reason}"
@@ -819,7 +835,29 @@ class NextLeaderEngine(AIEngine):
             merged_map = {item['code']: item for item in (top_by_total + high_smart_money + held_forced)}
             final_list = sorted(merged_map.values(), key=lambda x: x['total'], reverse=True)
 
+            # [v57.7] 동일 원본 후보군(동일 위험필터 적용)에서 AI 제외 순위 TOP 10 산출
+            rule_top10 = sorted(rule_candidates, key=lambda x: x['rule_score'], reverse=True)[:10]
+
             with self.conn.cursor() as cursor:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_next_leaders_rule_top10 (
+                        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        run_at DATETIME NOT NULL,
+                        rule_rank INT NOT NULL,
+                        stock_code VARCHAR(16) NOT NULL,
+                        stock_name VARCHAR(100),
+                        rule_score DOUBLE,
+                        algo_score DOUBLE,
+                        smart_money_score DOUBLE,
+                        ensemble_score DOUBLE,
+                        total_score DOUBLE,
+                        price_at_recom DOUBLE,
+                        w_algo_norm DOUBLE,
+                        w_smart_norm DOUBLE,
+                        model_version VARCHAR(32),
+                        INDEX idx_nlrt_run_at (run_at)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS ai_next_leaders_history (
                         id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -890,8 +928,18 @@ class NextLeaderEngine(AIEngine):
                         round(float(weight_algo), 4), round(float(weight_ai), 4), round(float(weight_smart), 4),
                         item['reason']
                     ))
+                for r_idx, r_item in enumerate(rule_top10):
+                    cursor.execute("""INSERT INTO ai_next_leaders_rule_top10
+                                      (run_at, rule_rank, stock_code, stock_name, rule_score,
+                                       algo_score, smart_money_score, ensemble_score, total_score,
+                                       price_at_recom, w_algo_norm, w_smart_norm, model_version)
+                                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", (
+                        run_at_str, r_idx + 1, r_item['code'], r_item['name'], r_item['rule_score'],
+                        r_item['algo'], r_item['smart_score'], r_item['ensemble'], r_item['total'],
+                        r_item['price_at'], round(float(w_algo_norm), 4), round(float(w_smart_norm), 4), model_ver
+                    ))
             self.conn.commit()
-            print(f">>> [Success] {model_ver} Sync + History Saved (saved={len(final_list)} / candidates={len(results)} / run_at={run_at_str}).")
+            print(f">>> [Success] {model_ver} Sync + History + RuleTop10 Saved (saved={len(final_list)} / rule_pool={len(rule_candidates)} / candidates={len(results)} / run_at={run_at_str}).")
             return len(final_list)
         except Exception as e:
             print(f">>> [Error] {e}")

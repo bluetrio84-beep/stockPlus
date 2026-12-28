@@ -354,7 +354,9 @@ export default function LeaderHistoryPanel() {
                 {(data.runs || []).map((r) => <option key={r.runAt} value={r.runAt}>{r.runAt} ({r.modelVersion})</option>)}
               </select>
             </div>
-            <span className="text-[11px] text-slate-400">동일 후보군 {contrib.poolSize || 0}종목 기준 · AI 제외 점수 = 규칙 65% + 스마트머니 35%</span>
+            <span className="text-[11px] text-slate-400">
+              {contrib.exactPreFilter ? 'AI 필터 전 전체 후보군 기준' : '저장 목록 기반(구 회차)'} · 규칙 {contrib.wAlgoNormPct ?? 66.7}% : 스마트머니 {contrib.wSmartNormPct ?? 33.3}%
+            </span>
           </div>
 
           {contribLoading ? (
