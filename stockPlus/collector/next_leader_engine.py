@@ -412,7 +412,7 @@ class NextLeaderEngine(AIEngine):
             return 1.0
         return max(0.08, min(1.0, (cur_min - open_min) / float(close_min - open_min)))
 
-    def analyze_next_leaders(self):
+    def analyze_next_leaders(self, slot=None):
         if not self.conn or not self.conn.open: self.connect()
         try:
             # [v55.0] 재학습된 모델 자동 핫리로드
@@ -942,6 +942,24 @@ class NextLeaderEngine(AIEngine):
                         r_item['algo'], r_item['smart_score'], r_item['ensemble'], r_item['total'],
                         r_item['price_at'], round(float(w_algo_norm), 4), round(float(w_smart_norm), 4), model_ver
                     ))
+                if slot:
+                    run_date_str = run_at_str[:10]
+                    st_val = 'SUCCESS' if len(final_list) > 0 else 'EMPTY'
+                    cursor.execute("""
+                        CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log (
+                            run_date VARCHAR(10) NOT NULL,
+                            slot VARCHAR(20) NOT NULL,
+                            saved_count INT DEFAULT 0,
+                            status VARCHAR(16) DEFAULT 'SUCCESS',
+                            ran_at DATETIME NOT NULL,
+                            PRIMARY KEY (run_date, slot)
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    """)
+                    cursor.execute("""
+                        INSERT INTO ai_next_leaders_run_log (run_date, slot, saved_count, status, ran_at)
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON DUPLICATE KEY UPDATE saved_count=VALUES(saved_count), status=VALUES(status), ran_at=VALUES(ran_at)
+                    """, (run_date_str, slot, len(final_list), st_val, run_at_str))
             self.conn.commit()
             print(f">>> [Success] {model_ver} Sync + History + RuleTop10 Saved (saved={len(final_list)} / rule_pool={len(rule_candidates)} / candidates={len(results)} / run_at={run_at_str}).")
             return len(final_list)

@@ -29,7 +29,7 @@ class MegaCollector:
 
     def get_db_connection(self):
         try: return pymysql.connect(**DB_CONFIG)
-        except: return pymysql.connect(host='127.0.0.1', port=3306, user='lms', password='cnbas.2015', database='stockplus')
+        except: return pymysql.connect(host=os.getenv('DB_HOST', '127.0.0.1'), port=int(os.getenv('DB_PORT', '3306')), user=os.getenv('MYSQL_USER', 'lms'), password=os.getenv('MYSQL_PASSWORD', ''), database=os.getenv('MYSQL_DATABASE', 'stockplus'))
 
     def log_to_db(self, level, message):
         conn = self.get_db_connection()
@@ -278,7 +278,7 @@ class DaumTraderScraper:
 
     def get_db_connection(self):
         try: return pymysql.connect(**DB_CONFIG)
-        except: return pymysql.connect(host='127.0.0.1', port=3306, user='lms', password='cnbas.2015', database='stockplus')
+        except: return pymysql.connect(host=os.getenv('DB_HOST', '127.0.0.1'), port=int(os.getenv('DB_PORT', '3306')), user=os.getenv('MYSQL_USER', 'lms'), password=os.getenv('MYSQL_PASSWORD', ''), database=os.getenv('MYSQL_DATABASE', 'stockplus'))
 
     def fetch_price_and_volume(self, code):
         try:
@@ -584,34 +584,31 @@ def main():
                     except Exception:
                         pass
 
-            # 4. [07:00] 오늘의 바닥 탈출 분석 (개장 전)
+            # 4. [07:00] 오늘의 바닥 탈출 분석 (개장 전, 동일 트랜잭션 로그 커밋)
             if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str and not _slot_done('PRE_0700', now_str):
                 try:
                     mega.log_to_db("INFO", "[분석가동] Next Leaders 전수조사 시작 (07:00 개장 전)")
-                    saved = next_engine.analyze_next_leaders()
-                    _mark_slot('PRE_0700', now_str, saved)
+                    saved = next_engine.analyze_next_leaders(slot='PRE_0700')
                     if saved > 0:
                         last_next_leader_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
 
-            # 4-1. [11:30 ~ 13:59] 평일 장중 리플레이 스냅샷 산출 (DB 중복방지 + 성공 시에만 완료 마킹)
+            # 4-1. [11:30 ~ 13:59] 평일 장중 리플레이 스냅샷 산출 (동일 트랜잭션 로그 커밋)
             if now_weekday < 5 and ((now_hour == 11 and now_min >= 30) or (12 <= now_hour <= 13)) and last_next_leader_mid_date != now_str and not _slot_done('MID_1130', now_str):
                 try:
                     mega.log_to_db("INFO", f"[분석가동] Next Leaders 장중 스냅샷 산출 (예정 11:30 / 실제 {now_hour:02d}:{now_min:02d})")
-                    saved = next_engine.analyze_next_leaders()
-                    _mark_slot('MID_1130', now_str, saved)
+                    saved = next_engine.analyze_next_leaders(slot='MID_1130')
                     if saved > 0:
                         last_next_leader_mid_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[장중분석실패] {str(e)}")
 
-            # 4-2. [14:00 ~ 15:29] 평일 오후장 리플레이 스냅샷 산출 (DB 중복방지 + 성공 시에만 완료 마킹)
+            # 4-2. [14:00 ~ 15:29] 평일 오후장 리플레이 스냅샷 산출 (동일 트랜잭션 로그 커밋)
             if now_weekday < 5 and ((now_hour == 14) or (now_hour == 15 and now_min < 30)) and last_next_leader_close_date != now_str and not _slot_done('AFT_1400', now_str):
                 try:
                     mega.log_to_db("INFO", f"[분석가동] Next Leaders 오후장 스냅샷 산출 (예정 14:00 / 실제 {now_hour:02d}:{now_min:02d})")
-                    saved = next_engine.analyze_next_leaders()
-                    _mark_slot('AFT_1400', now_str, saved)
+                    saved = next_engine.analyze_next_leaders(slot='AFT_1400')
                     if saved > 0:
                         last_next_leader_close_date = now_str
                 except Exception as e:

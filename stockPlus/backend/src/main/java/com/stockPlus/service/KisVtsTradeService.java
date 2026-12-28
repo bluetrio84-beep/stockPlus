@@ -1581,16 +1581,27 @@ public class KisVtsTradeService {
                         "ORDER BY id DESC LIMIT 1",
                         KIS_LOG_USR_ID, p1, p2, p3, p4);
 
+                Long targetId = null;
+                if (!existing.isEmpty()) {
+                    targetId = ((Number) existing.get(0).get("id")).longValue();
+                }
+
                 boolean hasCost = false;
                 long calcPnl = 0L;
                 if ("SELL".equals(side)) {
                     try {
-                        // 현재 보유분 기준 이동평균 원가 계산 (과거 전량 매도 사이클 제외)
-                        List<Map<String, Object>> history = jdbcTemplate.queryForList(
-                                "SELECT side, quantity, price FROM ai_paper_trades " +
-                                "WHERE usr_id = ? AND stock_code = ? AND quantity > 0 AND price > 0 " +
-                                "ORDER BY id ASC",
-                                KIS_LOG_USR_ID, code);
+                        // 해당 주문 직전(id < targetId)의 거래만 재생해 이동평균 원가 계산
+                        List<Map<String, Object>> history = (targetId != null)
+                                ? jdbcTemplate.queryForList(
+                                        "SELECT side, quantity, price FROM ai_paper_trades " +
+                                        "WHERE usr_id = ? AND stock_code = ? AND id < ? AND quantity > 0 AND price > 0 " +
+                                        "ORDER BY id ASC",
+                                        KIS_LOG_USR_ID, code, targetId)
+                                : jdbcTemplate.queryForList(
+                                        "SELECT side, quantity, price FROM ai_paper_trades " +
+                                        "WHERE usr_id = ? AND stock_code = ? AND quantity > 0 AND price > 0 " +
+                                        "ORDER BY id ASC",
+                                        KIS_LOG_USR_ID, code);
                         double posQty = 0.0;
                         double posCost = 0.0;
                         for (Map<String, Object> hr : history) {
@@ -1622,7 +1633,7 @@ public class KisVtsTradeService {
                 if (!existing.isEmpty()) {
                     String r = String.valueOf(existing.get(0).getOrDefault("reason", ""));
                     if (r.contains("접수대기") || r.contains("체결확인중")) {
-                        Long id = ((Number) existing.get(0).get("id")).longValue();
+                        Long id = targetId;
                         String newReason = r.replace("접수대기·체결확인중", "실체결동기화");
                         if ("SELL".equals(side) && hasCost) {
                             jdbcTemplate.update(

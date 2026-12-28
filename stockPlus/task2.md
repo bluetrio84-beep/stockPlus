@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.8) - Codex 5차 리뷰 반영 (`get_db_connection()` 수정 · `RULE_TOP10` 동일 RSI 감점 · 이동평균 원가 계산) 🔧 🛡️
+## 🚀 최신 업데이트 현황 (v57.9) - Codex 6차 리뷰 반영 (매도 직전 원가 재생 · 단일 트랜잭션 로그 · 하드코딩 DB 비밀번호 전면 제거) 🔒 🛡️
+
+### 1. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java) 매도 직전(`id < targetId`) 거래만 재생
+- 보정 대상 매도 주문 자체와 이후 매수 건이 이동평균 원가 계산에 섞이지 않도록 `id < targetId` 조건 추가.
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [main.py](file:///Projects/stockPlus/collector/main.py) 단일 트랜잭션 회차 로그 커밋
+- `analyze_next_leaders(slot=...)` 내부에서 `ai_next_leaders`, `ai_next_leaders_history`, `ai_next_leaders_rule_top10`, `ai_next_leaders_run_log`를 **동일 `self.conn.commit()`**으로 원자적 저장.
+
+### 3. 하드코딩 DB 비밀번호 전면 제거 (5곳 → 0곳)
+- [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [main.py](file:///Projects/stockPlus/collector/main.py)(2곳), [snapshot_engine.py](file:///Projects/stockPlus/collector/snapshot_engine.py): 로컬 폴백 하드코딩 제거 → `os.getenv('MYSQL_PASSWORD', '')` 전환.
+- [application.yml](file:///Projects/stockPlus/backend/src/main/resources/application.yml): `datasource.username`/`password` → `${MYSQL_USER}` / `${MYSQL_PASSWORD}` 전환.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.8) - Codex 5차 리뷰 반영 (`get_db_connection()` 수정 · `RULE_TOP10` 동일 RSI 감점 · 이동평균 원가 계산) 🔧 🛡️
 
 ### 1. [main.py](file:///Projects/stockPlus/collector/main.py) 회차 로그 DB 연결 버그 수정
 - `_slot_done()` / `_mark_slot()`의 `mega.get_conn()` → **`mega.get_db_connection()`** 수정 + `finally` 연결 정리 및 경고 로그 출력 (`stockplus-collector-1` 동기화·재시작 완료).

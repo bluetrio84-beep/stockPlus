@@ -10,8 +10,8 @@ spring:
     name: myStockPlusBackend
   datasource:
     url: jdbc:mysql://mysql:3306/stockplus?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&serverTimezone=Asia/Seoul&useUnicode=true&connectionCollation=utf8mb4_unicode_ci&sessionVariables=collation_connection=utf8mb4_unicode_ci
-    username: lms
-    password: cnbas.2015
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
   sql:
     init:

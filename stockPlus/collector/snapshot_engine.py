@@ -27,7 +27,7 @@ class SnapshotEngine:
 
     def get_db_connection(self):
         try: return pymysql.connect(**DB_CONFIG)
-        except: return pymysql.connect(host='127.0.0.1', port=3306, user='lms', password='cnbas.2015', database='stockplus')
+        except: return pymysql.connect(host=os.getenv('DB_HOST', '127.0.0.1'), port=int(os.getenv('DB_PORT', '3306')), user=os.getenv('MYSQL_USER', 'lms'), password=os.getenv('MYSQL_PASSWORD', ''), database=os.getenv('MYSQL_DATABASE', 'stockplus'))
 
     def log_to_db(self, message):
         print(f">>> [SnapshotEngine] {message}", flush=True)
