@@ -538,8 +538,9 @@ def main():
             #     last_snapshot_date = now_str
 
             def _slot_done(slot_name, date_str):
+                c = None
                 try:
-                    c = mega.get_conn()
+                    c = mega.get_db_connection()
                     with c.cursor() as cur:
                         cur.execute("""
                             CREATE TABLE IF NOT EXISTS ai_next_leaders_run_log (
@@ -554,12 +555,19 @@ def main():
                         cur.execute("SELECT COUNT(*) FROM ai_next_leaders_run_log WHERE run_date=%s AND slot=%s AND status='SUCCESS'", (date_str, slot_name))
                         row = cur.fetchone()
                         return bool(row and row[0] > 0)
-                except Exception:
+                except Exception as le:
+                    print(f">>> [RunLog Read Warn] {le}")
                     return False
+                finally:
+                    try:
+                        if c and c.open: c.close()
+                    except Exception:
+                        pass
 
             def _mark_slot(slot_name, date_str, saved_cnt):
+                c = None
                 try:
-                    c = mega.get_conn()
+                    c = mega.get_db_connection()
                     st = 'SUCCESS' if saved_cnt > 0 else 'EMPTY'
                     with c.cursor() as cur:
                         cur.execute("""
@@ -569,7 +577,12 @@ def main():
                         """, (date_str, slot_name, int(saved_cnt), st))
                     c.commit()
                 except Exception as le:
-                    print(f">>> [RunLog Warn] {le}")
+                    print(f">>> [RunLog Write Warn] {le}")
+                finally:
+                    try:
+                        if c and c.open: c.close()
+                    except Exception:
+                        pass
 
             # 4. [07:00] 오늘의 바닥 탈출 분석 (개장 전)
             if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str and not _slot_done('PRE_0700', now_str):

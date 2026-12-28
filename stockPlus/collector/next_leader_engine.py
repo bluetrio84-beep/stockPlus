@@ -775,20 +775,24 @@ class NextLeaderEngine(AIEngine):
 
                 h52 = h52_map.get(code, price)
                 is_pullback = (price < h52 * 0.85)
+                rsi_mult = 1.0
                 if not is_pullback:
                     if rsi >= 75:
-                        total_score *= 0.70
+                        rsi_mult = 0.70
+                        total_score *= rsi_mult
                         reason = f"⚠️심각과열, {reason}"
                     elif rsi >= 65:
-                        total_score *= 0.90
+                        rsi_mult = 0.90
+                        total_score *= rsi_mult
                         reason = f"⚠️고점경계, {reason}"
                     elif rsi >= 60:
-                        total_score *= 0.96
+                        rsi_mult = 0.96
+                        total_score *= rsi_mult
                         reason = f"⚠️추세주의, {reason}"
 
                 is_dangerous = "⚠️심각과열" in reason
                 if not is_dangerous:
-                    rule_only_score = (algo_score * w_algo_norm) + (s_score * w_smart_norm)
+                    rule_only_score = ((algo_score * w_algo_norm) + (s_score * w_smart_norm)) * rsi_mult
                     rule_candidates.append({
                         'code': code, 'name': cand['name'],
                         'rule_score': round(rule_only_score, 1),

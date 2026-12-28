@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.7) - Codex 4차 리뷰 반영 (사전 후보군 `RULE_TOP10` · 동적 정규화 · 가중 평균원가 · DB 회차 실행 로그) 🧠 📐
+## 🚀 최신 업데이트 현황 (v57.8) - Codex 5차 리뷰 반영 (`get_db_connection()` 수정 · `RULE_TOP10` 동일 RSI 감점 · 이동평균 원가 계산) 🔧 🛡️
+
+### 1. [main.py](file:///Projects/stockPlus/collector/main.py) 회차 로그 DB 연결 버그 수정
+- `_slot_done()` / `_mark_slot()`의 `mega.get_conn()` → **`mega.get_db_connection()`** 수정 + `finally` 연결 정리 및 경고 로그 출력 (`stockplus-collector-1` 동기화·재시작 완료).
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) `AI 기여도 비교` 공정화
+- AI 포함 총점과 **`RULE_TOP10` 점수 양쪽에 동일한 `rsi_mult` (`0.70 / 0.90 / 0.96 / 1.0`)** 감점 적용 → RSI 감점으로 인한 순위 착시 제거.
+
+### 3. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java) 현재 보유분 기준 이동평균 원가
+- `id ASC` 순서로 매수/매도를 재생하여 과거 전량 매도 사이클은 리셋(`posQty=0, posCost=0`)하고, **현재 보유 수량 원가 기준**으로만 `realized_pnl` 계산.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.7) - Codex 4차 리뷰 반영 (사전 후보군 `RULE_TOP10` · 동적 정규화 · 가중 평균원가 · DB 회차 실행 로그) 🧠 📐
 
 ### 1. AI 필터 전 전체 후보군 기준 `RULE_TOP10` 동시 저장 ([next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py), [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java), [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx))
 - `ai_next_leaders_rule_top10` 테이블 신설 → AI 총점 필터링 **전** 전체 비위험 후보군에서 **실제 3축 가중치 기준 동적 정규화**(`weight_algo/(weight_algo+weight_smart)` : `weight_smart/(weight_algo+weight_smart)`)로 TOP 10 동시 저장 (생존자 편향 제거).

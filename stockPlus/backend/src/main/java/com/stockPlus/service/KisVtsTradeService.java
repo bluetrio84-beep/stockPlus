@@ -1585,14 +1585,34 @@ public class KisVtsTradeService {
                 long calcPnl = 0L;
                 if ("SELL".equals(side)) {
                     try {
-                        Map<String, Object> avgBuy = jdbcTemplate.queryForMap(
-                                "SELECT COALESCE(SUM(quantity), 0) AS totalQty, COALESCE(SUM(quantity * price), 0) AS totalCost " +
-                                "FROM ai_paper_trades WHERE usr_id = ? AND stock_code = ? AND side = 'BUY' AND quantity > 0 AND price > 0",
+                        // 현재 보유분 기준 이동평균 원가 계산 (과거 전량 매도 사이클 제외)
+                        List<Map<String, Object>> history = jdbcTemplate.queryForList(
+                                "SELECT side, quantity, price FROM ai_paper_trades " +
+                                "WHERE usr_id = ? AND stock_code = ? AND quantity > 0 AND price > 0 " +
+                                "ORDER BY id ASC",
                                 KIS_LOG_USR_ID, code);
-                        double totalQty = parseDouble(String.valueOf(avgBuy.getOrDefault("totalQty", 0)));
-                        double totalCost = parseDouble(String.valueOf(avgBuy.getOrDefault("totalCost", 0)));
-                        if (totalQty > 0 && totalCost > 0) {
-                            double avgBuyPx = totalCost / totalQty;
+                        double posQty = 0.0;
+                        double posCost = 0.0;
+                        for (Map<String, Object> hr : history) {
+                            String hs = String.valueOf(hr.getOrDefault("side", ""));
+                            double hq = parseDouble(String.valueOf(hr.getOrDefault("quantity", 0)));
+                            double hp = parseDouble(String.valueOf(hr.getOrDefault("price", 0)));
+                            if ("BUY".equalsIgnoreCase(hs)) {
+                                posQty += hq;
+                                posCost += hq * hp;
+                            } else if ("SELL".equalsIgnoreCase(hs) && posQty > 0) {
+                                double avgPx = posCost / posQty;
+                                double sellQ = Math.min(hq, posQty);
+                                posQty -= sellQ;
+                                posCost -= sellQ * avgPx;
+                                if (posQty <= 0.0001) {
+                                    posQty = 0.0;
+                                    posCost = 0.0;
+                                }
+                            }
+                        }
+                        if (posQty > 0 && posCost > 0) {
+                            double avgBuyPx = posCost / posQty;
                             calcPnl = Math.round((execPrice - avgBuyPx) * execQty);
                             hasCost = true;
                         }
