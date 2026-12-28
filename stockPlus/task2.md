@@ -1,6 +1,19 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.1) - 누락 체결 동기화 실제 `traded_at` 시각 저장 & `/원가미확인` 태그 구분 🏁
+## 🚀 최신 업데이트 현황 (v58.2) - 장중 시세 신선도 필터 · `traded_at` 기준 원가 재생 · `원가미확인` 성과 집계 분리 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) 장중 오래된 시세 제외
+- `MID_1130` / `AFT_1400` 장중 회차는 **`DATE(captured_at) = CURDATE()` 당일 시세만 사용** (`PRE_0700` 개장 전만 기존 7일 허용, `stockplus-collector-1` 동기화·재시작 완료).
+
+### 2. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java) `traded_at` 기준 원가 재생
+- 기존 매도 보정 경로도 `id < targetId` 대신 **`(traded_at < cutoffDt OR (traded_at = cutoffDt AND id < targetId)) ORDER BY traded_at ASC, id ASC`** 기준으로 변경해 뒤늦게 보충된 매수까지 순서대로 반영.
+
+### 3. [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java) `원가미확인` 분리 집계
+- `kisTradeStats` · `kisStrategyStats`에서 `sellCount`는 유지하되 `winCount`/`lossCount`/`totalRealizedPnl`에서 `원가미확인` 건을 제외하고 `unknownCostCount` 별도 반환.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.1) - 누락 체결 동기화 실제 `traded_at` 시각 저장 & `/원가미확인` 태그 구분 🏁
 
 ### 1. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java)
 - `syncTodayExecutedOrdersToDb()`에서 DB 누락 체결 보충 시 `NOW()` 대신 **실제 KIS 체결시각(`ord_tmd`, `HH:mm:ss`)**을 `traded_at`에 저장 → 이후 원가 재생 순서 정확도 보장.

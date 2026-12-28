@@ -91,9 +91,10 @@ public class AdminController {
                 "SELECT " +
                 "SUM(CASE WHEN side = 'BUY' THEN 1 ELSE 0 END) AS buyCount, " +
                 "SUM(CASE WHEN side = 'SELL' THEN 1 ELSE 0 END) AS sellCount, " +
-                "SUM(CASE WHEN side = 'SELL' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS winCount, " +
-                "SUM(CASE WHEN side = 'SELL' AND realized_pnl < 0 THEN 1 ELSE 0 END) AS lossCount, " +
-                "COALESCE(SUM(CASE WHEN side = 'SELL' THEN realized_pnl ELSE 0 END), 0) AS totalRealizedPnl " +
+                "SUM(CASE WHEN side = 'SELL' AND COALESCE(reason,'') LIKE '%원가미확인%' THEN 1 ELSE 0 END) AS unknownCostCount, " +
+                "SUM(CASE WHEN side = 'SELL' AND COALESCE(reason,'') NOT LIKE '%원가미확인%' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS winCount, " +
+                "SUM(CASE WHEN side = 'SELL' AND COALESCE(reason,'') NOT LIKE '%원가미확인%' AND realized_pnl < 0 THEN 1 ELSE 0 END) AS lossCount, " +
+                "COALESCE(SUM(CASE WHEN side = 'SELL' AND COALESCE(reason,'') NOT LIKE '%원가미확인%' THEN realized_pnl ELSE 0 END), 0) AS totalRealizedPnl " +
                 "FROM ai_paper_trades WHERE usr_id = 'KIS_VTS'"
             );
             res.put("kisTradeStats", kisSummary);
@@ -128,8 +129,9 @@ public class AdminController {
                 "    ELSE '수동매도' " +
                 "  END AS strategy, " +
                 "  COUNT(*) AS sellCount, " +
-                "  SUM(CASE WHEN realized_pnl > 0 THEN 1 ELSE 0 END) AS winCount, " +
-                "  COALESCE(SUM(realized_pnl), 0) AS realizedPnl " +
+                "  SUM(CASE WHEN COALESCE(reason,'') LIKE '%원가미확인%' THEN 1 ELSE 0 END) AS unknownCostCount, " +
+                "  SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%원가미확인%' AND realized_pnl > 0 THEN 1 ELSE 0 END) AS winCount, " +
+                "  COALESCE(SUM(CASE WHEN COALESCE(reason,'') NOT LIKE '%원가미확인%' THEN realized_pnl ELSE 0 END), 0) AS realizedPnl " +
                 "FROM ai_paper_trades " +
                 "WHERE usr_id = 'KIS_VTS' AND side = 'SELL' " +
                 "GROUP BY strategy ORDER BY realizedPnl DESC"

@@ -1591,17 +1591,27 @@ public class KisVtsTradeService {
                 long calcPnl = 0L;
                 if ("SELL".equals(side)) {
                     try {
-                        // DB 존재 주문: id < targetId, 누락 주문(수동 HTS/MTS): KIS 체결시각(ord_tmd) 이전 거래만 재생
+                        // 거래 시각(traded_at) 기준 순서로 재생하고 id는 동일 시각 정렬 보조로 사용
                         List<Map<String, Object>> history = null;
-                        if (targetId != null) {
+                        String cutoffDt = ordTmd.matches("\\d{6}")
+                                ? LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
+                                    + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6)
+                                : null;
+                        if (targetId != null && cutoffDt != null) {
+                            history = jdbcTemplate.queryForList(
+                                    "SELECT side, quantity, price FROM ai_paper_trades " +
+                                    "WHERE usr_id = ? AND stock_code = ? AND id <> ? " +
+                                    "  AND (traded_at < ? OR (traded_at = ? AND id < ?)) " +
+                                    "  AND quantity > 0 AND price > 0 " +
+                                    "ORDER BY traded_at ASC, id ASC",
+                                    KIS_LOG_USR_ID, code, targetId, cutoffDt, cutoffDt, targetId);
+                        } else if (targetId != null) {
                             history = jdbcTemplate.queryForList(
                                     "SELECT side, quantity, price FROM ai_paper_trades " +
                                     "WHERE usr_id = ? AND stock_code = ? AND id < ? AND quantity > 0 AND price > 0 " +
-                                    "ORDER BY id ASC",
+                                    "ORDER BY traded_at ASC, id ASC",
                                     KIS_LOG_USR_ID, code, targetId);
-                        } else if (ordTmd.matches("\\d{6}")) {
-                            String cutoffDt = LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
-                                    + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6);
+                        } else if (cutoffDt != null) {
                             history = jdbcTemplate.queryForList(
                                     "SELECT side, quantity, price FROM ai_paper_trades " +
                                     "WHERE usr_id = ? AND stock_code = ? AND traded_at <= ? AND quantity > 0 AND price > 0 " +

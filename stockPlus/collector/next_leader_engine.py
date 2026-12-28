@@ -418,15 +418,17 @@ class NextLeaderEngine(AIEngine):
             # [v55.0] 재학습된 모델 자동 핫리로드
             self.reload_models_if_updated()
 
-            # 1. 최신 스냅샷(당일 포함) + 진짜 직전 거래일 마감 스냅샷 분리 로드 (1틱 전 비교 버그 제거)
-            query_curr = """
+            # 1. 최신 스냅샷(장중 회차는 당일 시세만 허용, 개장 전 PRE_0700은 최근 7일 허용) + 직전 거래일 마감 스냅샷
+            is_intraday_slot = slot in ('MID_1130', 'AFT_1400')
+            curr_filter = "DATE(captured_at) = CURDATE()" if is_intraday_slot else "captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)"
+            query_curr = f"""
                 SELECT h1.*, m.stock_name
                 FROM stock_intraday_history h1
                 JOIN stock_master m ON h1.stock_code COLLATE utf8mb4_unicode_ci = m.stock_code COLLATE utf8mb4_unicode_ci
                 JOIN (
                     SELECT stock_code, MAX(id) AS max_id
                     FROM stock_intraday_history
-                    WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+                    WHERE {curr_filter}
                     GROUP BY stock_code
                 ) t ON h1.id = t.max_id
                 WHERE h1.price > 0 AND h1.volume > 0
