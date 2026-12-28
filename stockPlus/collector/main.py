@@ -546,19 +546,19 @@ def main():
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
 
-            # 4-1. [11:30] 평일 장중 리플레이 스냅샷 산출
-            if now_weekday < 5 and now_hour == 11 and 30 <= now_min <= 35 and last_next_leader_mid_date != now_str:
+            # 4-1. [11:30 ~ 13:59] 평일 장중 리플레이 스냅샷 산출 (수집 지연 시에도 누락 방지, 일 1회 보장)
+            if now_weekday < 5 and ((now_hour == 11 and now_min >= 30) or (12 <= now_hour <= 13)) and last_next_leader_mid_date != now_str:
                 try:
-                    mega.log_to_db("INFO", "[분석가동] Next Leaders 장중 스냅샷 산출 (11:30)")
+                    mega.log_to_db("INFO", f"[분석가동] Next Leaders 장중 스냅샷 산출 (예정 11:30 / 실제 {now_hour:02d}:{now_min:02d})")
                     next_engine.analyze_next_leaders()
                     last_next_leader_mid_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[장중분석실패] {str(e)}")
 
-            # 4-2. [14:00] 평일 오후장 리플레이 스냅샷 산출 (종가 배팅/추세이탈 대응)
-            if now_weekday < 5 and now_hour == 14 and 0 <= now_min <= 5 and last_next_leader_close_date != now_str:
+            # 4-2. [14:00 ~ 15:29] 평일 오후장 리플레이 스냅샷 산출 (수집 지연 시에도 누락 방지, 일 1회 보장)
+            if now_weekday < 5 and ((now_hour == 14) or (now_hour == 15 and now_min < 30)) and last_next_leader_close_date != now_str:
                 try:
-                    mega.log_to_db("INFO", "[분석가동] Next Leaders 오후장 스냅샷 산출 (14:00)")
+                    mega.log_to_db("INFO", f"[분석가동] Next Leaders 오후장 스냅샷 산출 (예정 14:00 / 실제 {now_hour:02d}:{now_min:02d})")
                     next_engine.analyze_next_leaders()
                     last_next_leader_close_date = now_str
                 except Exception as e:

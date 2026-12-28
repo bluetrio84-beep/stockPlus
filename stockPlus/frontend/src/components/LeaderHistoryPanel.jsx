@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getAuthHeader } from '../api/stockApi';
 import { useNavigate } from 'react-router-dom';
-import { History, Loader2, RefreshCw, GitCompare, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { History, Loader2, RefreshCw, GitCompare, ArrowUpRight, ArrowDownRight, Brain } from 'lucide-react';
 import classNames from 'classnames';
 
 const fmtSigned = (v, suffix = '') => {
@@ -12,7 +12,7 @@ const fmtSigned = (v, suffix = '') => {
 
 export default function LeaderHistoryPanel() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState('detail'); // 'detail' | 'replay'
+  const [mode, setMode] = useState('detail'); // 'detail' | 'replay' | 'contrib'
   const [data, setData] = useState({ runs: [], selectedRunAt: '', evalSummary: null, items: [], notice: '' });
   const [selectedRun, setSelectedRun] = useState('');
   const [loading, setLoading] = useState(true);
@@ -22,6 +22,10 @@ export default function LeaderHistoryPanel() {
   const [runB, setRunB] = useState('');
   const [replay, setReplay] = useState({ entered: [], dropped: [], compared: [], summaryA: null, summaryB: null });
   const [replayLoading, setReplayLoading] = useState(false);
+
+  // AI 기여도 비교
+  const [contrib, setContrib] = useState({ poolSize: 0, ruleTop10: [], aiTop10: [], lifted: [], pushedOut: [], liftedSummary: null, pushedSummary: null });
+  const [contribLoading, setContribLoading] = useState(false);
 
   const loadHistory = async (runAt = '') => {
     setLoading(true);
@@ -57,6 +61,17 @@ export default function LeaderHistoryPanel() {
     }
   };
 
+  const loadContrib = async (r = selectedRun || data.selectedRunAt) => {
+    setContribLoading(true);
+    try {
+      const qs = r ? `?runAt=${encodeURIComponent(r)}` : '';
+      const res = await fetch(`/api/admin/intelligence/leader-ai-contrib${qs}`, { headers: getAuthHeader() });
+      if (res.ok) setContrib(await res.json());
+    } finally {
+      setContribLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadHistory(selectedRun);
   }, [selectedRun]);
@@ -64,6 +79,10 @@ export default function LeaderHistoryPanel() {
   useEffect(() => {
     if (mode === 'replay' && runA && runB) loadReplay(runA, runB);
   }, [mode, runA, runB]);
+
+  useEffect(() => {
+    if (mode === 'contrib') loadContrib(selectedRun || data.selectedRunAt);
+  }, [mode, selectedRun]);
 
   const activeMeta = (data.runs || []).find((r) => r.runAt === (selectedRun || data.selectedRunAt));
   const pct = (v) => (v != null ? Math.round(Number(v) * 100) : '-');
@@ -101,6 +120,12 @@ export default function LeaderHistoryPanel() {
             className={classNames('px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1', mode === 'replay' ? 'bg-cyan-600 text-white' : 'text-slate-400')}
           >
             <GitCompare size={13} /> 회차 비교 (리플레이)
+          </button>
+          <button
+            onClick={() => setMode('contrib')}
+            className={classNames('px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1', mode === 'contrib' ? 'bg-rose-600 text-white' : 'text-slate-400')}
+          >
+            <Brain size={13} /> AI 기여도 비교
           </button>
         </div>
       </div>
@@ -218,7 +243,7 @@ export default function LeaderHistoryPanel() {
             </div>
           )}
         </>
-      ) : (
+      ) : mode === 'replay' ? (
         /* 회차 비교 (리플레이) */
         <div className="space-y-4">
           {(data.runs || []).length < 2 ? (
@@ -316,6 +341,96 @@ export default function LeaderHistoryPanel() {
                   </div>
                 </>
               )}
+            </>
+          )}
+        </div>
+      ) : (
+        /* AI 기여도 비교 (같은 회차·후보군: 규칙+스마트머니 vs 현재 AI포함) */
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">분석 회차</span>
+              <select value={selectedRun || data.selectedRunAt || ''} onChange={(e) => setSelectedRun(e.target.value)} className="bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[var(--theme-text)] text-xs font-black rounded-xl px-3 py-1.5">
+                {(data.runs || []).map((r) => <option key={r.runAt} value={r.runAt}>{r.runAt} ({r.modelVersion})</option>)}
+              </select>
+            </div>
+            <span className="text-[11px] text-slate-400">동일 후보군 {contrib.poolSize || 0}종목 기준 · AI 제외 점수 = 규칙 65% + 스마트머니 35%</span>
+          </div>
+
+          {contribLoading ? (
+            <div className="py-12 flex items-center justify-center gap-2 text-slate-400 text-xs font-black"><Loader2 className="animate-spin" size={16} /> AI 기여도 비교 중...</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-rose-500/10 border border-rose-500/25 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-black text-rose-300">
+                    <span>AI가 끌어올린 TOP 10 ({(contrib.lifted || []).length}종목)</span>
+                    {contrib.liftedSummary?.evalCount > 0 && <span>T+3 평균 {fmtSigned(contrib.liftedSummary.avgRet, '%')}</span>}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(contrib.lifted || []).length === 0 ? <span className="text-[11px] text-slate-500">변동 없음 (두 순위 TOP 10 일치)</span> : contrib.lifted.map((x) => (
+                      <span key={x.stockCode} className="px-2 py-0.5 rounded bg-[var(--theme-bg)] border border-rose-500/30 text-[10px] font-black text-rose-200">
+                        #{x.rankNo} {x.stockName} (AI {Number(x.ensembleScore || 0).toFixed(0)})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-sky-500/10 border border-sky-500/25 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-black text-sky-300">
+                    <span>AI가 밀어낸 TOP 10 ({(contrib.pushedOut || []).length}종목)</span>
+                    {contrib.pushedSummary?.evalCount > 0 && <span>T+3 평균 {fmtSigned(contrib.pushedSummary.avgRet, '%')}</span>}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(contrib.pushedOut || []).length === 0 ? <span className="text-[11px] text-slate-500">변동 없음 (두 순위 TOP 10 일치)</span> : contrib.pushedOut.map((x) => (
+                      <span key={x.stockCode} className="px-2 py-0.5 rounded bg-[var(--theme-bg)] border border-sky-500/30 text-[10px] font-black text-sky-200">
+                        규칙#{x.ruleRank} {x.stockName} (AI {Number(x.ensembleScore || 0).toFixed(0)})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-[var(--theme-header)] text-xs font-black text-slate-300">규칙 + 스마트머니 TOP 10 (AI 제외)</div>
+                  <table className="w-full text-right text-xs font-bold">
+                    <thead className="text-[10px] text-slate-500 border-b border-[var(--theme-border)]/40">
+                      <tr><th className="px-2.5 py-2 text-center">#</th><th className="px-2.5 py-2 text-left">종목</th><th className="px-2.5 py-2">규칙+S</th><th className="px-2.5 py-2">AI</th><th className="px-2.5 py-2">T+3</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--theme-border)]/30">
+                      {(contrib.ruleTop10 || []).map((r) => (
+                        <tr key={r.stockCode} className={contrib.pushedOut?.some((p) => p.stockCode === r.stockCode) ? 'bg-sky-500/10' : ''}>
+                          <td className="px-2.5 py-1.5 text-center font-mono text-slate-400">{r.ruleRank}</td>
+                          <td className="px-2.5 py-1.5 text-left font-black text-[var(--theme-text)]">{r.stockName}</td>
+                          <td className="px-2.5 py-1.5 font-mono text-slate-300">{r.ruleScore}</td>
+                          <td className="px-2.5 py-1.5 font-mono text-indigo-300">{Number(r.ensembleScore || 0).toFixed(1)}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{r.t3RetPct == null ? '-' : `${Number(r.t3RetPct) >= 0 ? '+' : ''}${r.t3RetPct}%`}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-xl overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-[var(--theme-header)] text-xs font-black text-rose-300">현재 AI 포함 TOP 10 (실전 기준)</div>
+                  <table className="w-full text-right text-xs font-bold">
+                    <thead className="text-[10px] text-slate-500 border-b border-[var(--theme-border)]/40">
+                      <tr><th className="px-2.5 py-2 text-center">#</th><th className="px-2.5 py-2 text-left">종목</th><th className="px-2.5 py-2">총점</th><th className="px-2.5 py-2">AI</th><th className="px-2.5 py-2">T+3</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--theme-border)]/30">
+                      {(contrib.aiTop10 || []).map((a) => (
+                        <tr key={a.stockCode} className={contrib.lifted?.some((l) => l.stockCode === a.stockCode) ? 'bg-rose-500/10' : ''}>
+                          <td className="px-2.5 py-1.5 text-center font-mono text-slate-400">{a.rankNo}</td>
+                          <td className="px-2.5 py-1.5 text-left font-black text-[var(--theme-text)]">{a.stockName}</td>
+                          <td className="px-2.5 py-1.5 font-mono text-rose-300">{Number(a.totalScore || 0).toFixed(1)}</td>
+                          <td className="px-2.5 py-1.5 font-mono text-indigo-300">{Number(a.ensembleScore || 0).toFixed(1)}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{a.t3RetPct == null ? '-' : `${Number(a.t3RetPct) >= 0 ? '+' : ''}${a.t3RetPct}%`}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </>
           )}
         </div>

@@ -1,6 +1,22 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v57.5) - KIS `VTTC8001R` 실체결 자동 동기화 & `AI 성과 리포트` 실제 계좌 손익 표시 💰 🔄
+## 🚀 최신 업데이트 현황 (v57.6) - Codex 3차 리뷰 반영 (회차 누락 방지 · `VTTC8001R` 손익 보정 · `AI 기여도 비교` UI 신설) 🧠 🛡️
+
+### 1. 장중 리플레이 회차 누락 방지 ([main.py](file:///Projects/stockPlus/collector/main.py))
+- `11:30`/`14:00` 실행 창을 6분 제한 → **`11:30~13:59`**, **`14:00~15:29`** 일 1회 보장으로 확장 (수집 지연 시에도 회차 누락 없음, 예정/실제 시각 로그 출력, `stockplus-collector-1` 동기화·재시작 완료).
+
+### 2. `VTTC8001R` 실체결 보정 강화 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
+- `LIKE '%odno%'` 부분일치 위험 제거 → `#odno)` / `#odno ` / `#odno` / `(odno)` 경계 매칭 적용.
+- 매도 체결 보정 및 누락 동기화 시 최근 매입가 기준 **`realized_pnl` 재계산 반영**.
+
+### 3. 실체결 0건 오판정 수정 & `AI 기여도 비교` 신설 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java), [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx))
+- `reco-vs-actual`: 실체결 0건(`aCnt == 0`) 또는 추천 채점 0건(`rCnt == 0`)일 때 **`비교 대기`** 문구 반환 (`추천·실체결 모두 양수` 오판정 제거).
+- `GET /api/admin/intelligence/leader-ai-contrib`: 같은 회차·동일 후보군에서 **`규칙+스마트머니 TOP 10 (AI 제외)`** vs **`현재 AI포함 TOP 10`** 나란히 비교 (`AI가 끌어올린 종목` vs `AI가 밀어낸 종목` 및 T+3 평균 수익률).
+- `장중 추천 이력` 탭에 3번째 모드 **`AI 기여도 비교`** 추가.
+
+---
+
+## 🚀 이전 업데이트 현황 (v57.5) - KIS `VTTC8001R` 실체결 자동 동기화 & `AI 성과 리포트` 실제 계좌 손익 표시 💰 🔄
 
 ### 1. 평일 `15:45 KST` 실체결 자동 동기화 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
 - `syncTodayExecutedOrdersToDb()` 신설 (`17:00` VTS 일마감 전 실행, `CCLD_DVSN=01` 체결 완료 건만 조회).

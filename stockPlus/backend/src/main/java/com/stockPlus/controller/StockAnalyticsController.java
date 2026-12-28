@@ -745,6 +745,8 @@ public class StockAnalyticsController {
 
         String verdict;
         if (rCnt == 0 && aCnt == 0) verdict = "비교할 검증 데이터가 아직 없습니다.";
+        else if (aCnt == 0) verdict = "비교 대기: KIS 실체결 매도 표본이 아직 없습니다. (추천 검증 " + rCnt + "건)";
+        else if (rCnt == 0) verdict = "비교 대기: 추천 T+3 채점 표본이 아직 없습니다. (실체결 " + aCnt + "건)";
         else if (toDouble(recoOut.get("avgRet")) > 0 && toDouble(actualOut.get("avgRet")) < 0)
             verdict = "추천 자체는 양수이나 실체결이 음수 → 진입 타이밍 또는 손절 규칙 점검 필요";
         else if (toDouble(recoOut.get("avgRet")) < 0 && toDouble(actualOut.get("avgRet")) < 0)
@@ -1261,6 +1263,71 @@ public class StockAnalyticsController {
         s.put("hitRate", evalCnt > 0 ? round1((wins * 100.0) / evalCnt) : 0.0);
         s.put("avgRet", evalCnt > 0 ? round2(retSum / evalCnt) : 0.0);
         return s;
+    }
+
+    /**
+     * [v57.6] 12) AI 기여도 비교: 같은 회차 내 '규칙+스마트머니' vs '현재 AI포함' TOP 10 나란히 비교
+     */
+    @GetMapping("/leader-ai-contrib")
+    public Map<String, Object> getLeaderAiContrib(
+            Authentication authentication,
+            @RequestParam(required = false, defaultValue = "") String runAt) {
+        validateAdmin(authentication);
+        try {
+            List<Map<String, Object>> runs = jdbcTemplate.queryForList(
+                    "SELECT DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') AS runAt FROM ai_next_leaders_history GROUP BY run_at ORDER BY run_at DESC LIMIT 1");
+            if (runs.isEmpty()) {
+                return Map.of("runAt", "", "ruleTop10", Collections.emptyList(), "aiTop10", Collections.emptyList(), "lifted", Collections.emptyList(), "pushedOut", Collections.emptyList());
+            }
+            String target = (runAt != null && !runAt.isBlank()) ? runAt.trim() : String.valueOf(runs.get(0).get("runAt"));
+            List<Map<String, Object>> pool = loadHistoryRunWithT3(target, 100);
+            if (pool.isEmpty()) {
+                return Map.of("runAt", target, "ruleTop10", Collections.emptyList(), "aiTop10", Collections.emptyList(), "lifted", Collections.emptyList(), "pushedOut", Collections.emptyList());
+            }
+
+            // AI 제외 점수 = 규칙(Q) 65% + 스마트머니(S) 35% (동일 후보군 내 정규 비교)
+            List<Map<String, Object>> byRule = new ArrayList<>();
+            for (Map<String, Object> p : pool) {
+                Map<String, Object> copy = new LinkedHashMap<>(p);
+                double ruleScore = toDouble(p.get("algoScore")) * 0.65 + toDouble(p.get("smartScore")) * 0.35;
+                copy.put("ruleScore", round1(ruleScore));
+                byRule.add(copy);
+            }
+            byRule.sort((a, b) -> Double.compare(toDouble(b.get("ruleScore")), toDouble(a.get("ruleScore"))));
+            for (int i = 0; i < byRule.size(); i++) byRule.get(i).put("ruleRank", i + 1);
+
+            List<Map<String, Object>> ruleTop10 = byRule.subList(0, Math.min(10, byRule.size()));
+            List<Map<String, Object>> aiTop10 = new ArrayList<>(pool);
+            aiTop10.sort((a, b) -> Integer.compare((int) toLong(a.get("rankNo")), (int) toLong(b.get("rankNo"))));
+            aiTop10 = aiTop10.subList(0, Math.min(10, aiTop10.size()));
+
+            Set<String> ruleCodes = new LinkedHashSet<>();
+            for (Map<String, Object> r : ruleTop10) ruleCodes.add(String.valueOf(r.get("stockCode")));
+            Set<String> aiCodes = new LinkedHashSet<>();
+            for (Map<String, Object> a : aiTop10) aiCodes.add(String.valueOf(a.get("stockCode")));
+
+            List<Map<String, Object>> lifted = new ArrayList<>();
+            for (Map<String, Object> a : aiTop10) {
+                if (!ruleCodes.contains(String.valueOf(a.get("stockCode")))) lifted.add(a);
+            }
+            List<Map<String, Object>> pushedOut = new ArrayList<>();
+            for (Map<String, Object> r : ruleTop10) {
+                if (!aiCodes.contains(String.valueOf(r.get("stockCode")))) pushedOut.add(r);
+            }
+
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("runAt", target);
+            res.put("poolSize", pool.size());
+            res.put("ruleTop10", ruleTop10);
+            res.put("aiTop10", aiTop10);
+            res.put("lifted", lifted);
+            res.put("pushedOut", pushedOut);
+            res.put("liftedSummary", buildEvalSummary(lifted));
+            res.put("pushedSummary", buildEvalSummary(pushedOut));
+            return res;
+        } catch (Exception e) {
+            return Map.of("runAt", "", "ruleTop10", Collections.emptyList(), "aiTop10", Collections.emptyList(), "lifted", Collections.emptyList(), "pushedOut", Collections.emptyList());
+        }
     }
 
     private double avgClose(List<Map<String, Object>> rows, int from, int to) {

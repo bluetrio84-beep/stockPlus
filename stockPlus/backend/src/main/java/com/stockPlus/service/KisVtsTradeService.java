@@ -1571,24 +1571,47 @@ public class KisVtsTradeService {
                 if (odno.isEmpty() || code.isEmpty() || execQty <= 0 || execPrice <= 0) continue;
 
                 long amt = Math.round(execPrice * execQty);
-                String likeOdno = "%" + odno + "%";
+                String p1 = "%#" + odno + ")%";
+                String p2 = "%#" + odno + " %";
+                String p3 = "%#" + odno;
+                String p4 = "%(" + odno + ")%";
                 List<Map<String, Object>> existing = jdbcTemplate.queryForList(
-                        "SELECT id, reason FROM ai_paper_trades WHERE usr_id = ? AND reason LIKE ? ORDER BY id DESC LIMIT 1",
-                        KIS_LOG_USR_ID, likeOdno);
+                        "SELECT id, reason, realized_pnl FROM ai_paper_trades " +
+                        "WHERE usr_id = ? AND (reason LIKE ? OR reason LIKE ? OR reason LIKE ? OR reason LIKE ?) " +
+                        "ORDER BY id DESC LIMIT 1",
+                        KIS_LOG_USR_ID, p1, p2, p3, p4);
+
+                long calcPnl = 0L;
+                if ("SELL".equals(side)) {
+                    try {
+                        Double lastBuyPx = jdbcTemplate.queryForObject(
+                                "SELECT price FROM ai_paper_trades WHERE usr_id = ? AND stock_code = ? AND side = 'BUY' AND price > 0 ORDER BY id DESC LIMIT 1",
+                                Double.class, KIS_LOG_USR_ID, code);
+                        if (lastBuyPx != null && lastBuyPx > 0) {
+                            calcPnl = Math.round((execPrice - lastBuyPx) * execQty);
+                        }
+                    } catch (Exception ignored) {}
+                }
 
                 if (!existing.isEmpty()) {
                     String r = String.valueOf(existing.get(0).getOrDefault("reason", ""));
                     if (r.contains("접수대기") || r.contains("체결확인중")) {
                         Long id = ((Number) existing.get(0).get("id")).longValue();
                         String newReason = r.replace("접수대기·체결확인중", "실체결동기화");
-                        jdbcTemplate.update(
-                                "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, reason = ? WHERE id = ?",
-                                execQty, execPrice, amt, newReason, id);
+                        if ("SELL".equals(side) && calcPnl != 0L) {
+                            jdbcTemplate.update(
+                                    "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, realized_pnl = ?, reason = ? WHERE id = ?",
+                                    execQty, execPrice, amt, calcPnl, newReason, id);
+                        } else {
+                            jdbcTemplate.update(
+                                    "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, reason = ? WHERE id = ?",
+                                    execQty, execPrice, amt, newReason, id);
+                        }
                         updated++;
                     }
                 } else {
                     String reason = String.format("[KIS체결동기화/수동주문] %s %d주 @%,.0f원 (#%s)", name, execQty, execPrice, odno);
-                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, 0L, 0L, reason);
+                    paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, 0L, calcPnl, reason);
                     inserted++;
                 }
             }
