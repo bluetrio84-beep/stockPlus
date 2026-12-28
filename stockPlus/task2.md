@@ -1,6 +1,13 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.3) - 거래소 휴장일(`market_holidays`) 기준 정확한 T+3 채점 & 체결 대기 추정손익 제외 ✅
+## 🚀 최신 업데이트 현황 (v58.4) - 자동 채점 · 리플레이 · AI 기여도 3개 경로 거래소 T+3 계산 완전 통일 🏁
+
+### 1. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) `resolveT3ExchangeDate()` 공통화
+- `loadHistoryRunWithT3()`와 `getLeaderAiContrib()` 모두 `daily_stock_investor` 수집 날짜 조회 제거 → [DailyInvestorMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/DailyInvestorMapper.xml)과 동일한 **`WITH RECURSIVE` + 주말/휴장일(`market_holidays`) 제외** T+3 거래일 계산으로 완전 통일.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.3) - 거래소 휴장일(`market_holidays`) 기준 정확한 T+3 채점 & 체결 대기 추정손익 제외 ✅
 
 ### 1. [DailyInvestorMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/DailyInvestorMapper.xml) 거래소 T+3 거래일 고정
 - `daily_stock_investor` 수집 날짜 기준 대신 **`WITH RECURSIVE` + 주말 제외 + `market_holidays` 제외**로 정확한 거래소 T+3 거래일 산출 (수집 누락일이 있어도 T+4로 밀리지 않음, `12/23 → 12/29`, `12/24 → 12/30`, `12/28 → 2027-01-04` 검증 완료).

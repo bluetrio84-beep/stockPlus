@@ -1195,15 +1195,26 @@ public class StockAnalyticsController {
         }
     }
 
-    private List<Map<String, Object>> loadHistoryRunWithT3(String runAt, int maxRows) {
-        String runDateCompact = runAt.length() >= 10 ? runAt.substring(0, 10).replace("-", "") : "";
-        String targetDate = null;
-        if (runDateCompact.length() == 8) {
+    private String resolveT3ExchangeDate(String runAt) {
+        String runDate = (runAt != null && runAt.length() >= 10) ? runAt.substring(0, 10) : "";
+        if (!runDate.matches("\\d{4}-\\d{2}-\\d{2}")) return null;
+        try {
             List<String> t3 = jdbcTemplate.queryForList(
-                    "SELECT DISTINCT bsop_date FROM daily_stock_investor WHERE bsop_date > ? ORDER BY bsop_date ASC LIMIT 1 OFFSET 2",
-                    String.class, runDateCompact);
-            if (!t3.isEmpty()) targetDate = t3.get(0);
+                    "WITH RECURSIVE offsets AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM offsets WHERE n < 20) " +
+                    "SELECT DATE_FORMAT(DATE_ADD(DATE(?), INTERVAL o.n DAY), '%Y%m%d') " +
+                    "FROM offsets o " +
+                    "WHERE DAYOFWEEK(DATE_ADD(DATE(?), INTERVAL o.n DAY)) NOT IN (1, 7) " +
+                    "  AND DATE_ADD(DATE(?), INTERVAL o.n DAY) NOT IN (SELECT holiday_date FROM market_holidays) " +
+                    "ORDER BY o.n ASC LIMIT 1 OFFSET 2",
+                    String.class, runDate, runDate, runDate);
+            return t3.isEmpty() ? null : t3.get(0);
+        } catch (Exception e) {
+            return null;
         }
+    }
+
+    private List<Map<String, Object>> loadHistoryRunWithT3(String runAt, int maxRows) {
+        String targetDate = resolveT3ExchangeDate(runAt);
         Map<String, Double> t3PriceMap = new HashMap<>();
         if (targetDate != null) {
             List<Map<String, Object>> closes = jdbcTemplate.queryForList(
@@ -1302,14 +1313,7 @@ public class StockAnalyticsController {
                     exactPreFilter = true;
                     wAlgoNorm = toDouble(savedRule.get(0).get("wAlgoNorm"));
                     wSmartNorm = toDouble(savedRule.get(0).get("wSmartNorm"));
-                    String runDateCompact = target.length() >= 10 ? target.substring(0, 10).replace("-", "") : "";
-                    String t3Date = null;
-                    if (runDateCompact.length() == 8) {
-                        List<String> t3 = jdbcTemplate.queryForList(
-                                "SELECT DISTINCT bsop_date FROM daily_stock_investor WHERE bsop_date > ? ORDER BY bsop_date ASC LIMIT 1 OFFSET 2",
-                                String.class, runDateCompact);
-                        if (!t3.isEmpty()) t3Date = t3.get(0);
-                    }
+                    String t3Date = resolveT3ExchangeDate(target);
                     Map<String, Double> t3Map = new HashMap<>();
                     if (t3Date != null) {
                         List<Map<String, Object>> cs = jdbcTemplate.queryForList(
