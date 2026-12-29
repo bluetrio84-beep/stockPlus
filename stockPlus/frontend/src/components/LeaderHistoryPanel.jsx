@@ -27,6 +27,29 @@ export default function LeaderHistoryPanel() {
   const [contrib, setContrib] = useState({ poolSize: 0, ruleTop10: [], aiTop10: [], lifted: [], pushedOut: [], liftedSummary: null, pushedSummary: null });
   const [contribLoading, setContribLoading] = useState(false);
 
+  // 사유 전체 보기 풍선/모달
+  const [reasonModal, setReasonModal] = useState(null);
+  const [hoverTip, setHoverTip] = useState(null);
+
+  const showReasonTip = (e, row) => {
+    if (!row?.reason) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const tipWidth = Math.min(360, window.innerWidth - 32);
+    // 오른쪽 잘림 방지를 위해 셀 오른쪽보다 살짝 왼쪽으로 배치하고 화면 경계 내로 보정
+    let left = rect.right - tipWidth - 24;
+    if (left < 16) left = 16;
+    if (left + tipWidth > window.innerWidth - 16) {
+      left = window.innerWidth - tipWidth - 16;
+    }
+    const openAbove = rect.bottom + 150 > window.innerHeight;
+    setHoverTip({
+      row,
+      left,
+      top: openAbove ? rect.top - 8 : rect.bottom + 8,
+      openAbove,
+    });
+  };
+
   const loadHistory = async (runAt = '') => {
     setLoading(true);
     try {
@@ -71,6 +94,17 @@ export default function LeaderHistoryPanel() {
       setContribLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!hoverTip) return undefined;
+    const clearTip = () => setHoverTip(null);
+    window.addEventListener('scroll', clearTip, true);
+    window.addEventListener('resize', clearTip);
+    return () => {
+      window.removeEventListener('scroll', clearTip, true);
+      window.removeEventListener('resize', clearTip);
+    };
+  }, [hoverTip]);
 
   useEffect(() => {
     loadHistory(selectedRun);
@@ -234,7 +268,18 @@ export default function LeaderHistoryPanel() {
                         <td className={classNames('px-3 py-2 font-mono font-black', row.t3RetPct == null ? 'text-slate-500' : Number(row.t3RetPct) >= 0 ? 'text-rose-400' : 'text-blue-400')}>
                           {row.t3RetPct == null ? '-' : `${Number(row.t3RetPct) >= 0 ? '+' : ''}${row.t3RetPct}%`}
                         </td>
-                        <td className="px-3 py-2 text-left text-[10px] text-slate-400 max-w-[220px] truncate">{row.reason}</td>
+                        <td
+                          onMouseEnter={(e) => showReasonTip(e, row)}
+                          onMouseLeave={() => setHoverTip(null)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHoverTip(null);
+                            setReasonModal(row);
+                          }}
+                          className="px-3 py-2 text-left text-[10px] text-slate-400 max-w-[220px] xl:max-w-[420px] truncate hover:text-indigo-300 underline decoration-dotted decoration-slate-600 cursor-pointer"
+                        >
+                          {row.reason || '-'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -435,6 +480,75 @@ export default function LeaderHistoryPanel() {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {hoverTip && (
+        <div
+          style={{
+            left: `${hoverTip.left}px`,
+            top: `${hoverTip.top}px`,
+            transform: hoverTip.openAbove ? 'translateY(-100%)' : 'none',
+          }}
+          className="fixed z-[110] pointer-events-none w-[360px] max-w-[calc(100vw-32px)] rounded-xl border border-indigo-400/35 bg-slate-900/95 backdrop-blur-md p-3 shadow-[0_14px_36px_rgba(0,0,0,0.6)] space-y-2 transition-opacity duration-150"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-slate-700/60 pb-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                #{hoverTip.row.rankNo}
+              </span>
+              <span className="text-xs font-black text-white truncate">
+                {hoverTip.row.stockName}
+              </span>
+              <span className="text-[10px] font-mono font-black text-rose-400">
+                {Number(hoverTip.row.totalScore || 0).toFixed(1)}점
+              </span>
+            </div>
+            <span className="text-[9px] font-bold text-slate-400 whitespace-nowrap">클릭 시 고정</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {String(hoverTip.row.reason || '-')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((tag, idx) => (
+                <span
+                  key={idx}
+                  className="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-400/25 text-[10px] font-bold text-indigo-100 leading-relaxed"
+                >
+                  {tag}
+                </span>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {reasonModal && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" onClick={() => setReasonModal(null)}>
+          <div className="w-full max-w-md bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 shadow-2xl space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-black text-sm text-[var(--theme-text)]">
+                #{reasonModal.rankNo} {reasonModal.stockName}
+                <span className="ml-1.5 text-[11px] font-mono text-slate-500">{reasonModal.stockCode}</span>
+                <span className="ml-2 text-xs font-mono text-rose-400">{Number(reasonModal.totalScore || 0).toFixed(1)}점</span>
+              </div>
+              <button onClick={() => setReasonModal(null)} className="px-2 py-0.5 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border)] text-[11px] font-black text-slate-400 hover:text-white">
+                닫기
+              </button>
+            </div>
+            <div className="text-[11px] font-bold text-slate-400">추천 사유 전체</div>
+            <div className="flex flex-wrap gap-1.5 bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-xl p-3">
+              {String(reasonModal.reason || '-')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .map((tag, idx) => (
+                  <span key={idx} className="px-2 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/25 text-[11px] font-bold text-indigo-200">
+                    {tag}
+                  </span>
+                ))}
+            </div>
+          </div>
         </div>
       )}
     </section>

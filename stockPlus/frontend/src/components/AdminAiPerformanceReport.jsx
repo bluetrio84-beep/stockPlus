@@ -97,7 +97,7 @@ const AdminAiPerformanceReport = () => {
 
     return (
         <div className="h-full overflow-y-auto custom-scrollbar bg-[var(--theme-bg)] text-[var(--theme-text)] p-4 sm:p-6">
-            <div className="max-w-7xl mx-auto space-y-6">
+            <div className="w-full max-w-[1720px] mx-auto space-y-6">
                 {/* 헤더 */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 shadow-lg">
                     <div>

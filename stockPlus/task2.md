@@ -1,6 +1,18 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.6) - 데일리 리포트 자동 발행 `self.tz` 누락 버그 수정 📰 ✅
+## 🚀 최신 업데이트 현황 (v58.7) - `AI 성과 리포트` 웹 너비 확장 & `장중 추천 이력` 사유 플로팅 태그 툴팁 적용 🎨 ✅
+
+### 1. [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx) 웹 레이아웃 너비 확장
+- 메인 컨테이너 최대 너비를 `max-w-7xl` → **`w-full max-w-[1720px]`**로 확장해 좌우 여백 개선.
+
+### 2. [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx) `사유` 컬럼 플로팅 태그 툴팁 & 모달
+- `사유` 셀 너비를 `max-w-[220px] xl:max-w-[420px]`로 확장하고, 기본 브라우저 `title` 대신 **`position: fixed` 다크 글래스 플로팅 태그 툴팁** 적용 (`rect.right - tipWidth - 24` 좌측 보정으로 오른쪽 잘림 방지, 하단 행 상단 표시, 스크롤/리사이즈 자동 닫힘).
+- 클릭 시 전체 추천 사유 태그를 고정 표시하는 팝업 모달 유지.
+- `stockplus-frontend-1` 빌드 및 재배포 완료 (exit code 0, 35s).
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.6) - 데일리 리포트 자동 발행 `self.tz` 누락 버그 수정 📰 ✅
 
 ### 1. [snapshot_engine.py](file:///Projects/stockPlus/collector/snapshot_engine.py) `SnapshotEngine.tz` 초기화 누락 수정
 - `08:25 KST` 자동 발행 트리거 시 `'SnapshotEngine' object has no attribute 'tz'` 예외로 중단되던 버그 수정 (`self.tz = timezone(timedelta(hours=9))` 추가, 주석 `07:00 → 08:25` 정리).
