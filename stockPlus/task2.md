@@ -1,6 +1,14 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.5) - MySQL `lms` 비밀번호 교체 · 14개 파일 환경변수 통일 · `.pyc` 추적 해제 · `.env` 권한 강화(`600`) 🔒 ✅
+## 🚀 최신 업데이트 현황 (v58.6) - 데일리 리포트 자동 발행 `self.tz` 누락 버그 수정 📰 ✅
+
+### 1. [snapshot_engine.py](file:///Projects/stockPlus/collector/snapshot_engine.py) `SnapshotEngine.tz` 초기화 누락 수정
+- `08:25 KST` 자동 발행 트리거 시 `'SnapshotEngine' object has no attribute 'tz'` 예외로 중단되던 버그 수정 (`self.tz = timezone(timedelta(hours=9))` 추가, 주석 `07:00 → 08:25` 정리).
+- `stockplus-collector-1` 동기화, `py_compile` 통과 및 `TZ_OK: 2026-12-29 10:44:34` 검증 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.5) - MySQL `lms` 비밀번호 교체 · 14개 파일 환경변수 통일 · `.pyc` 추적 해제 · `.env` 권한 강화(`600`) 🔒 ✅
 
 ### 1. 운영 DB 비밀번호 교체 & 환경변수 통일
 - `projects-mysql-1`의 `lms` 계정 비밀번호를 `stockPlus/.env`의 새 값으로 라이브 교체 (데이터 볼륨/컨테이너 무중단).

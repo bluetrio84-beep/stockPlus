@@ -3,7 +3,7 @@ import time
 import argparse
 import pymysql
 import sys
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from playwright.sync_api import sync_playwright
 import requests
 from bs4 import BeautifulSoup
@@ -21,6 +21,7 @@ SAVE_DIR = "/app/snapshots"
 
 class SnapshotEngine:
     def __init__(self):
+        self.tz = timezone(timedelta(hours=9))
         self.save_path = SAVE_DIR
         if not os.path.exists(self.save_path):
             os.makedirs(self.save_path, exist_ok=True)
@@ -163,7 +164,7 @@ class SnapshotEngine:
             finally: browser.close()
 
     def trigger_magazine_generation(self):
-        """[v20.0] 네이버 증권 리서치 기반 데일리 매거진 생성 (07:00 최적화)"""
+        """[v20.0] 네이버 증권 리서치 기반 데일리 매거진 생성 (08:25)"""
         self.log_to_db("데일리 매거진 생성 시작")
         try:
             today_str = datetime.now(self.tz).strftime("%Y-%m-%d")
