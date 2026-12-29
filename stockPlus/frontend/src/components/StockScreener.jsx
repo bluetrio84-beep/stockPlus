@@ -44,7 +44,7 @@ export default function StockScreener() {
   const [sortBy, setSortBy] = useState('tradeAmtBil');
   const [sortDir, setSortDir] = useState('desc');
   const [showHelp, setShowHelp] = useState(false);
-  const [data, setData] = useState({ asOfDate: '', universeCount: 0, totalMatched: 0, items: [] });
+  const [data, setData] = useState({ asOfDate: '', liveCount: 0, liveAsOfAt: '', universeCount: 0, totalMatched: 0, items: [] });
   const [loading, setLoading] = useState(true);
   const PRESET_KEY = 'stockplus_screener_presets_v1';
   const [presets, setPresets] = useState(() => {
@@ -138,11 +138,15 @@ export default function StockScreener() {
     return list;
   }, [data.items, sortBy, sortDir]);
 
-  const SortTh = ({ label, col, align = 'right', isText = false, className = '' }) => {
+  const hasLiveOverlay = Number(data.liveCount || 0) > 0;
+  const liveTimeLabel = data.liveAsOfAt ? String(data.liveAsOfAt).slice(11, 16) : '';
+
+  const SortTh = ({ label, col, align = 'right', isText = false, className = '', title = '' }) => {
     const active = sortBy === col;
     return (
       <th
         onClick={() => toggleSort(col, isText)}
+        title={title}
         className={classNames(
           'px-3 py-3 cursor-pointer select-none hover:text-indigo-300 transition-colors whitespace-nowrap',
           align === 'left' ? 'text-left' : 'text-right',
@@ -173,8 +177,21 @@ export default function StockScreener() {
             <h1 className="text-xl lg:text-3xl font-black text-[var(--theme-text)] tracking-tight uppercase italic">
               조건검색 <span className="text-indigo-500 not-italic font-sans">Screener</span>
             </h1>
-            <p className="text-[11px] font-bold text-slate-500 mt-0.5">
-              전체 {Number(data.universeCount || 0).toLocaleString()}종목 확정 일봉 기준 · 기준일 {data.asOfDate || '-'} · 매칭 <span className="text-indigo-400 font-black">{Number(data.totalMatched || 0).toLocaleString()}</span>건
+            <p className="text-[11px] font-bold text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span>전체 {Number(data.universeCount || 0).toLocaleString()}종목</span>
+              <span>· 확정 수급 기준일 {data.asOfDate || '-'}</span>
+              {hasLiveOverlay && (
+                <>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-black">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    장중 시세 {Number(data.liveCount).toLocaleString()}건 반영{liveTimeLabel ? ` (${liveTimeLabel})` : ''}
+                  </span>
+                  <span className="text-amber-400/90 text-[10.5px] font-black">
+                    · 거래대금·거래량배수·외인·기관·고점대비·조건필터는 전일 확정 기준
+                  </span>
+                </>
+              )}
+              <span>· 매칭 <span className="text-indigo-400 font-black">{Number(data.totalMatched || 0).toLocaleString()}</span>건</span>
             </p>
           </div>
         </div>
@@ -297,7 +314,7 @@ export default function StockScreener() {
               { k: 'foreignAmtBil', l: '외인순매수' },
               { k: 'instAmtBil', l: '기관순매수' },
               { k: 'volSurge', l: '거래량배수' },
-              { k: 'changeRate', l: '등락률' },
+              { k: hasLiveOverlay ? 'displayChangeRate' : 'changeRate', l: hasLiveOverlay ? '장중등락률' : '등락률' },
             ].map((s) => (
               <button
                 key={s.k}
@@ -332,13 +349,21 @@ export default function StockScreener() {
               <thead className="bg-[var(--theme-bg)] text-slate-500 text-[10px] uppercase sticky top-0 z-10">
                 <tr>
                   <SortTh label="종목" col="stockName" align="left" isText />
-                  <SortTh label="종가" col="closePrice" />
-                  <SortTh label="등락률" col="changeRate" />
-                  <SortTh label="거래대금(억)" col="tradeAmtBil" />
-                  <SortTh label="거래량배수" col="volSurge" />
-                  <SortTh label="외인(억)" col="foreignAmtBil" />
-                  <SortTh label="기관(억)" col="instAmtBil" />
-                  <SortTh label="고점대비" col="highGapPct" className="hidden md:table-cell" />
+                  <SortTh
+                    label={hasLiveOverlay ? '현재가' : '종가'}
+                    col={hasLiveOverlay ? 'displayPrice' : 'closePrice'}
+                    title={hasLiveOverlay ? '장중 최신 수집가 (아래 작은 글씨는 전일 확정 종가)' : '확정 종가'}
+                  />
+                  <SortTh
+                    label={hasLiveOverlay ? '장중등락' : '등락률'}
+                    col={hasLiveOverlay ? 'displayChangeRate' : 'changeRate'}
+                    title={hasLiveOverlay ? '전일 확정 종가 대비 장중 등락률' : '전일 대비 등락률'}
+                  />
+                  <SortTh label={hasLiveOverlay ? '거래대금(억)·전일' : '거래대금(억)'} col="tradeAmtBil" title={hasLiveOverlay ? '전일 확정 기준' : ''} />
+                  <SortTh label={hasLiveOverlay ? '거래량배수·전일' : '거래량배수'} col="volSurge" title={hasLiveOverlay ? '전일 확정 기준' : ''} />
+                  <SortTh label={hasLiveOverlay ? '외인(억)·전일' : '외인(억)'} col="foreignAmtBil" title={hasLiveOverlay ? '전일 확정 수급 기준' : ''} />
+                  <SortTh label={hasLiveOverlay ? '기관(억)·전일' : '기관(억)'} col="instAmtBil" title={hasLiveOverlay ? '전일 확정 수급 기준' : ''} />
+                  <SortTh label={hasLiveOverlay ? '고점대비·전일' : '고점대비'} col="highGapPct" className="hidden md:table-cell" title={hasLiveOverlay ? '전일 확정 기준' : ''} />
                   <th className="px-3 py-3 text-left hidden lg:table-cell">충족 태그</th>
                   <th className="px-3 py-3 text-center">수급</th>
                 </tr>
@@ -356,9 +381,31 @@ export default function StockScreener() {
                       </div>
                       <div className="text-[10px] text-slate-500">{item.stockCode}</div>
                     </td>
-                    <td className="px-3 py-2.5 text-[var(--theme-text)] whitespace-nowrap">{Number(item.closePrice).toLocaleString()}</td>
-                    <td className={classNames('px-3 py-2.5 whitespace-nowrap', item.changeRate > 0 ? 'text-rose-500' : item.changeRate < 0 ? 'text-blue-500' : 'text-slate-400')}>
-                      {item.changeRate > 0 ? '+' : ''}{Number(item.changeRate).toFixed(2)}%
+                    <td className="px-3 py-2.5 text-[var(--theme-text)] whitespace-nowrap">
+                      {item.hasLive ? (
+                        <div>
+                          <div className="font-black text-[var(--theme-text)]">{Number(item.livePrice).toLocaleString()}</div>
+                          <div className="text-[9.5px] font-bold text-slate-500">전일 {Number(item.closePrice).toLocaleString()}</div>
+                        </div>
+                      ) : (
+                        Number(item.closePrice).toLocaleString()
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {item.hasLive ? (
+                        <div>
+                          <div className={classNames('font-black', item.liveChangeRate > 0 ? 'text-rose-500' : item.liveChangeRate < 0 ? 'text-blue-500' : 'text-slate-400')}>
+                            {item.liveChangeRate > 0 ? '+' : ''}{Number(item.liveChangeRate).toFixed(2)}%
+                          </div>
+                          <div className="text-[9.5px] font-bold text-slate-500">
+                            전일 {item.changeRate > 0 ? '+' : ''}{Number(item.changeRate).toFixed(2)}%
+                          </div>
+                        </div>
+                      ) : (
+                        <span className={classNames(item.changeRate > 0 ? 'text-rose-500' : item.changeRate < 0 ? 'text-blue-500' : 'text-slate-400')}>
+                          {item.changeRate > 0 ? '+' : ''}{Number(item.changeRate).toFixed(2)}%
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-[var(--theme-text)] whitespace-nowrap">{Number(item.tradeAmtBil).toLocaleString()}</td>
                     <td className={classNames('px-3 py-2.5 whitespace-nowrap', item.volSurge >= 2 ? 'text-orange-500 font-black' : 'text-slate-400')}>

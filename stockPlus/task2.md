@@ -1,6 +1,20 @@
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.7) - `AI 성과 리포트` 웹 너비 확장 & `장중 추천 이력` 사유 플로팅 태그 툴팁 적용 🎨 ✅
+## 🚀 최신 업데이트 현황 (v58.8) - `조건검색 스크리너` 장중 시세 오버레이 & 전일 확정 기준 명시 📊 ✅
+
+### 1. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) 장중 시세 오버레이 추가
+- `daily_stock_investor` 최신 확정일(`screenerAsOfDate`)이 오늘(KST) 이전일 때만 `stock_intraday_history` 당일 최신 수집가를 **30초 캐시**로 병합.
+- 기존 조건 필터·수급·거래대금·거래량배수·고점대비는 전일 확정 기준으로 유지하고, 응답에 `liveCount`, `liveAsOfAt`, 종목별 `hasLive`, `livePrice`, `liveChangeRate`, `liveCapturedAt`, `displayPrice`, `displayChangeRate` 필드 추가.
+
+### 2. [StockScreener.jsx](file:///Projects/stockPlus/frontend/src/components/StockScreener.jsx) UI 구분 표시
+- 장중 시세 반영 시 상단에 **`장중 시세 N건 반영 (HH:mm)`** 배지 및 **`· 거래대금·거래량배수·외인·기관·고점대비·조건필터는 전일 확정 기준`** 문구 표시.
+- **현재가 / 장중등락** 컬럼에 당일 최신가·전일 확정 종가 대비 등락률을 크게 표시하고, 아래 작은 글씨로 전일 종가·등락률 병기.
+- 전일 확정 컬럼 헤더에 **`·전일`** 표기 추가 및 **`장중등락률`** 정렬 연동.
+- `stockplus-backend-1`, `stockplus-frontend-1` 빌드 및 재배포 완료 (exit code 0).
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.7) - `AI 성과 리포트` 웹 너비 확장 & `장중 추천 이력` 사유 플로팅 태그 툴팁 적용 🎨 ✅
 
 ### 1. [AdminAiPerformanceReport.jsx](file:///Projects/stockPlus/frontend/src/components/AdminAiPerformanceReport.jsx) 웹 레이아웃 너비 확장
 - 메인 컨테이너 최대 너비를 `max-w-7xl` → **`w-full max-w-[1720px]`**로 확장해 좌우 여백 개선.

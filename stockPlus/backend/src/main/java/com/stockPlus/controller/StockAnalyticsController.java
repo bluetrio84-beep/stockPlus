@@ -31,6 +31,12 @@ public class StockAnalyticsController {
     private volatile List<Map<String, Object>> screenerCache = Collections.emptyList();
     private static final long SCREENER_CACHE_TTL_MS = 300_000L;
 
+    // 장중 시세 오버레이 캐시 (30초)
+    private volatile long liveOverlayCacheAtMs = 0L;
+    private volatile String liveOverlayMaxAt = "";
+    private volatile Map<String, Map<String, Object>> liveOverlayCache = Collections.emptyMap();
+    private static final long LIVE_OVERLAY_TTL_MS = 30_000L;
+
     private void validateAdmin(Authentication authentication) {
         if (authentication == null || authentication.getAuthorities().stream()
                 .noneMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ADMIN".equals(a.getAuthority()))) {
@@ -269,6 +275,14 @@ public class StockAnalyticsController {
             @RequestParam(defaultValue = "100") int limit) {
         validateAdmin(authentication);
         List<Map<String, Object>> universe = getOrBuildScreenerUniverse();
+        String todayYmd = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+        Map<String, Map<String, Object>> liveMap = Collections.emptyMap();
+        String liveMaxAt = "";
+        if (screenerAsOfDate != null && !screenerAsOfDate.isEmpty() && todayYmd.compareTo(screenerAsOfDate) > 0) {
+            liveMap = getOrLoadTodayIntradayMap();
+            liveMaxAt = liveOverlayMaxAt;
+        }
 
         Set<String> condSet = Arrays.stream(conditions.split(","))
                 .map(String::trim)
@@ -278,6 +292,7 @@ public class StockAnalyticsController {
         int maxRows = Math.max(10, Math.min(300, limit));
 
         List<Map<String, Object>> matched = new ArrayList<>();
+        int liveCount = 0;
         for (Map<String, Object> item : universe) {
             if (minAmountBil > 0 && toDouble(item.get("tradeAmtBil")) < minAmountBil) continue;
             if (!query.isEmpty()) {
@@ -297,6 +312,30 @@ public class StockAnalyticsController {
             if (ok) {
                 Map<String, Object> clean = new LinkedHashMap<>(item);
                 clean.remove("_flags");
+
+                String code = String.valueOf(clean.get("stockCode"));
+                String bsopDate = String.valueOf(clean.getOrDefault("bsopDate", ""));
+                double prevClose = toDouble(clean.get("closePrice"));
+                double prevChg = toDouble(clean.get("changeRate"));
+                Map<String, Object> live = (todayYmd.compareTo(bsopDate) > 0) ? liveMap.get(code) : null;
+                if (live != null) {
+                    double livePrice = toDouble(live.get("price"));
+                    double liveChg = prevClose > 0 ? round2(((livePrice - prevClose) / prevClose) * 100.0) : 0.0;
+                    clean.put("hasLive", true);
+                    clean.put("livePrice", livePrice);
+                    clean.put("liveChangeRate", liveChg);
+                    clean.put("liveCapturedAt", String.valueOf(live.getOrDefault("captured_at", "")));
+                    clean.put("displayPrice", livePrice);
+                    clean.put("displayChangeRate", liveChg);
+                    liveCount++;
+                } else {
+                    clean.put("hasLive", false);
+                    clean.put("livePrice", null);
+                    clean.put("liveChangeRate", null);
+                    clean.put("liveCapturedAt", null);
+                    clean.put("displayPrice", prevClose);
+                    clean.put("displayChangeRate", prevChg);
+                }
                 matched.add(clean);
             }
         }
@@ -306,10 +345,44 @@ public class StockAnalyticsController {
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("asOfDate", screenerAsOfDate);
+        res.put("liveCount", liveCount);
+        res.put("liveAsOfAt", liveMaxAt);
         res.put("universeCount", universe.size());
         res.put("totalMatched", matched.size());
         res.put("items", matched.size() > maxRows ? matched.subList(0, maxRows) : matched);
         return res;
+    }
+
+    private synchronized Map<String, Map<String, Object>> getOrLoadTodayIntradayMap() {
+        long now = System.currentTimeMillis();
+        if (!liveOverlayCache.isEmpty() && (now - liveOverlayCacheAtMs) < LIVE_OVERLAY_TTL_MS) {
+            return liveOverlayCache;
+        }
+        Map<String, Map<String, Object>> map = new HashMap<>();
+        String maxAt = "";
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT h.stock_code, h.price, DATE_FORMAT(h.captured_at, '%Y-%m-%d %H:%i:%s') AS captured_at " +
+                    "FROM stock_intraday_history h " +
+                    "INNER JOIN ( " +
+                    "    SELECT stock_code, MAX(id) AS max_id " +
+                    "    FROM stock_intraday_history " +
+                    "    WHERE captured_at >= CURDATE() AND price > 0 " +
+                    "    GROUP BY stock_code " +
+                    ") m ON h.id = m.max_id");
+            for (Map<String, Object> r : rows) {
+                String code = String.valueOf(r.get("stock_code"));
+                String capAt = String.valueOf(r.getOrDefault("captured_at", ""));
+                if (capAt.compareTo(maxAt) > 0) maxAt = capAt;
+                map.put(code, r);
+            }
+        } catch (Exception e) {
+            log.warn(">>> [StockAnalytics] Failed to load today intraday overlay: {}", e.getMessage());
+        }
+        liveOverlayCache = map;
+        liveOverlayMaxAt = maxAt;
+        liveOverlayCacheAtMs = now;
+        return map;
     }
 
     private synchronized List<Map<String, Object>> getOrBuildScreenerUniverse() {
