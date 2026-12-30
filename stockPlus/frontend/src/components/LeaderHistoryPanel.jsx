@@ -164,6 +164,17 @@ export default function LeaderHistoryPanel() {
         </div>
       </div>
 
+      {data.modelHealth && data.modelHealth.ok === false && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+          <span>
+            ⚠️ AI 모델 이상 감지: {data.modelHealth.flatModelWarning
+              ? `4대 모델 점수 동일 폴백 (${data.modelHealth.flatCount}/${data.modelHealth.totalCount}종목 · 버전 ${data.modelHealth.modelVersion || '-'})`
+              : (data.modelHealth.recentError || '모델 로드 오류 확인 필요')}
+          </span>
+          <span className="text-[10px] font-mono text-rose-300">수집기 로그 / /app/models 확인 권장</span>
+        </div>
+      )}
+
       {mode === 'detail' ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -392,6 +403,26 @@ export default function LeaderHistoryPanel() {
       ) : (
         /* AI 기여도 비교 (같은 회차·후보군: 규칙+스마트머니 vs 현재 AI포함) */
         <div className="space-y-4">
+          {contrib.rollingSummary && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--theme-bg)] border border-[var(--theme-border)] text-xs font-bold">
+              <span className="text-slate-300">
+                최근 누적 비교 ({contrib.rollingSummary.gradedRuns || 0} / {contrib.rollingSummary.sampleRuns || 0}회차 채점 완료)
+              </span>
+              {contrib.rollingSummary.ruleAvgRet != null && contrib.rollingSummary.aiAvgRet != null ? (
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  <span className="text-slate-300">규칙+S <b className={contrib.rollingSummary.ruleAvgRet >= 0 ? 'text-rose-400' : 'text-blue-400'}>{fmtSigned(contrib.rollingSummary.ruleAvgRet, '%')}</b> ({contrib.rollingSummary.gradedRuleCount}건)</span>
+                  <span className="text-slate-500">vs</span>
+                  <span className="text-indigo-300">AI포함 <b className={contrib.rollingSummary.aiAvgRet >= 0 ? 'text-rose-400' : 'text-blue-400'}>{fmtSigned(contrib.rollingSummary.aiAvgRet, '%')}</b> ({contrib.rollingSummary.gradedAiCount}건)</span>
+                  <span className={classNames('px-2 py-0.5 rounded-md border text-[10px]', contrib.rollingSummary.diffPct >= 0 ? 'bg-rose-500/15 border-rose-500/30 text-rose-300' : 'bg-sky-500/15 border-sky-500/30 text-sky-300')}>
+                    AI 기여 {fmtSigned(contrib.rollingSummary.diffPct, '%p')}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-[11px] text-amber-300">T+3 확정 채점 대기 중 (연말 휴장 후 1/4~1/5부터 자동 누적)</span>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
             <div className="flex items-center gap-2">
               <span className="text-slate-400">분석 회차</span>

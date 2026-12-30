@@ -44,7 +44,22 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.0) - `stock_intraday_history` 보관 주기 1년(`365일`) 확장 · Docker 캐시 27.2GB 정리 · XGB Walk-Forward 검증 🧹 💾
+## 🚀 최신 업데이트 현황 (v59.1) - 고도화 Top 4 일괄 반영 (체결 리니지 · 프로그램 수급 영구 아카이브 · 20거래일 AI 기여도 누적 · 모델 이상 경고 배지) 🚀 ✅
+
+### 1. 추천 → 주문 → 체결 → 청산 연결 추적 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
+- `ai_trade_lineage` 테이블 자동 생성(`CREATE TABLE IF NOT EXISTS`) 및 `recordTradeLineage()` 신설.
+- `BLOCKED`(차트보류/Gemini악재차단), `BUY`, `SELL`(자동/1분감시) 실행 시 **`run_at`, 점수, `ref_price`, `order_price`, `exec_price`, `slippage_pct`, `fill_status`, `order_date`, `order_no`, `reason`** 기록 및 `15:45` 동기화 시 실체결가/슬리피지/상태 자동 업데이트.
+
+### 2. 삭제 전 마감 `program_net_buy` 일봉 영구 백업 ([DataRetentionScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DataRetentionScheduler.java))
+- `365일` 이전 `stock_intraday_history` 삭제 직전에 `daily_program_archive` 테이블로 종목·일자별 마감 `program_net_buy`, `close_price`, `volume`, `obv` 자동 아카이빙.
+
+### 3. `AI 기여도 비교` 최근 누적 요약 & 모델 이상 감지 배지 ([StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java), [LeaderHistoryPanel.jsx](file:///Projects/stockPlus/frontend/src/components/LeaderHistoryPanel.jsx))
+- `leader-ai-contrib`: `rollingSummary`(최근 회차 누적 `규칙+S` vs `AI포함` 평균 T+3 수익률, `AI 기여 %p`, 채점 완료 회차/건수) 추가 및 탭 상단 요약 바 노출.
+- `leader-history`: `modelHealth`(`L=T=P=X` 동일 폴백 감지 + 최근 24시간 `collector_logs` `AI모델장애`/`AI모델경고` 조회) 추가 및 이상 시 상단 빨간 경고 배지 즉시 노출.
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.0) - `stock_intraday_history` 보관 주기 1년(`365일`) 확장 · Docker 캐시 27.2GB 정리 · XGB Walk-Forward 검증 🧹 💾
 
 ### 1. [DataRetentionScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DataRetentionScheduler.java) 장중 틱 보관 주기 확장
 - `stock_intraday_history` 자동 삭제 기준: **`180일 → 365일(1년)`** 변경 *(4.5개월치 1.04GB → 1년치 약 2.5~2.7GB 예상, 디스크 여유 148GB)*.

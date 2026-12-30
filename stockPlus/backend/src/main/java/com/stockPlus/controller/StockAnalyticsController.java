@@ -1162,15 +1162,52 @@ public class StockAnalyticsController {
             String target = (runAt != null && !runAt.isBlank()) ? runAt.trim() : String.valueOf(runs.get(0).get("runAt"));
             List<Map<String, Object>> items = loadHistoryRunWithT3(target, maxRows);
             Map<String, Object> evalSummary = buildEvalSummary(items);
+            Map<String, Object> modelHealth = buildModelHealth(runs.get(0), items);
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("runs", runs);
             res.put("selectedRunAt", target);
             res.put("evalSummary", evalSummary);
+            res.put("modelHealth", modelHealth);
             res.put("items", items);
             return res;
         } catch (Exception e) {
             return Map.of("runs", Collections.emptyList(), "selectedRunAt", "", "items", Collections.emptyList(), "notice", "첫 실행 이후 이력이 생성됩니다.");
         }
+    }
+
+    private Map<String, Object> buildModelHealth(Map<String, Object> latestRun, List<Map<String, Object>> items) {
+        Map<String, Object> h = new LinkedHashMap<>();
+        String mv = String.valueOf(latestRun.getOrDefault("modelVersion", ""));
+        int flatCnt = 0;
+        for (Map<String, Object> it : items) {
+            double l = toDouble(it.get("lstmScore"));
+            double t = toDouble(it.get("tcnScore"));
+            double p = toDouble(it.get("patchScore"));
+            double x = toDouble(it.get("xgbScore"));
+            if (Math.abs(l - t) < 0.01 && Math.abs(t - p) < 0.01 && Math.abs(p - x) < 0.01) {
+                flatCnt++;
+            }
+        }
+        boolean flatWarn = items.size() >= 3 && flatCnt * 2 >= items.size();
+        String recentErr = "";
+        try {
+            List<Map<String, Object>> errs = jdbcTemplate.queryForList(
+                    "SELECT message FROM collector_logs " +
+                    "WHERE log_level = 'ERROR' AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR) " +
+                    "  AND (message LIKE '%AI모델장애%' OR message LIKE '%AI모델경고%') " +
+                    "ORDER BY id DESC LIMIT 1");
+            if (!errs.isEmpty()) {
+                recentErr = String.valueOf(errs.get(0).getOrDefault("message", ""));
+            }
+        } catch (Exception ignored) {}
+        boolean ok = !flatWarn && recentErr.isEmpty();
+        h.put("ok", ok);
+        h.put("modelVersion", mv);
+        h.put("flatCount", flatCnt);
+        h.put("totalCount", items.size());
+        h.put("flatModelWarning", flatWarn);
+        h.put("recentError", recentErr);
+        return h;
     }
 
     /**
@@ -1464,10 +1501,83 @@ public class StockAnalyticsController {
             res.put("pushedOut", pushedOut);
             res.put("liftedSummary", buildEvalSummary(lifted));
             res.put("pushedSummary", buildEvalSummary(pushedOut));
+            res.put("rollingSummary", buildRollingContribSummary());
             return res;
         } catch (Exception e) {
             return Map.of("runAt", "", "ruleTop10", Collections.emptyList(), "aiTop10", Collections.emptyList(), "lifted", Collections.emptyList(), "pushedOut", Collections.emptyList());
         }
+    }
+
+    private Map<String, Object> buildRollingContribSummary() {
+        Map<String, Object> s = new LinkedHashMap<>();
+        try {
+            List<Map<String, Object>> recentRuns = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') AS runAt " +
+                    "FROM ai_next_leaders_rule_top10 " +
+                    "WHERE run_at >= DATE_SUB(CURDATE(), INTERVAL 35 DAY) " +
+                    "ORDER BY run_at DESC LIMIT 60");
+            int sampleRuns = recentRuns.size();
+            int gradedRuleCnt = 0, gradedAiCnt = 0, gradedRuns = 0;
+            double ruleSum = 0.0, aiSum = 0.0;
+            Map<String, Map<String, Double>> closeCache = new HashMap<>();
+
+            for (Map<String, Object> rr : recentRuns) {
+                String rAt = String.valueOf(rr.get("runAt"));
+                String t3Date = resolveT3ExchangeDate(rAt);
+                if (t3Date == null) continue;
+                Map<String, Double> cMap = closeCache.computeIfAbsent(t3Date, dt -> {
+                    Map<String, Double> m = new HashMap<>();
+                    List<Map<String, Object>> cs = jdbcTemplate.queryForList(
+                            "SELECT stock_code, close_price FROM daily_stock_investor WHERE bsop_date = ? AND close_price > 0", dt);
+                    for (Map<String, Object> c : cs) m.put(String.valueOf(c.get("stock_code")), toDouble(c.get("close_price")));
+                    return m;
+                });
+                if (cMap.isEmpty()) continue;
+                List<Map<String, Object>> rRows = jdbcTemplate.queryForList(
+                        "SELECT stock_code, price_at_recom FROM ai_next_leaders_rule_top10 WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ?", rAt);
+                List<Map<String, Object>> aRows = jdbcTemplate.queryForList(
+                        "SELECT stock_code, price_at_recom FROM ai_next_leaders_history WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? AND is_top10 = 'Y'", rAt);
+                int runRCnt = 0, runACnt = 0;
+                for (Map<String, Object> row : rRows) {
+                    Double cl = cMap.get(String.valueOf(row.get("stock_code")));
+                    double recom = toDouble(row.get("price_at_recom"));
+                    if (cl != null && cl > 0 && recom > 0) {
+                        ruleSum += ((cl - recom) / recom) * 100.0;
+                        gradedRuleCnt++;
+                        runRCnt++;
+                    }
+                }
+                for (Map<String, Object> row : aRows) {
+                    Double cl = cMap.get(String.valueOf(row.get("stock_code")));
+                    double recom = toDouble(row.get("price_at_recom"));
+                    if (cl != null && cl > 0 && recom > 0) {
+                        aiSum += ((cl - recom) / recom) * 100.0;
+                        gradedAiCnt++;
+                        runACnt++;
+                    }
+                }
+                if (runRCnt > 0 && runACnt > 0) gradedRuns++;
+            }
+            s.put("sampleRuns", sampleRuns);
+            s.put("gradedRuns", gradedRuns);
+            s.put("gradedRuleCount", gradedRuleCnt);
+            s.put("gradedAiCount", gradedAiCnt);
+            if (gradedRuleCnt > 0 && gradedAiCnt > 0) {
+                double rAvg = ruleSum / gradedRuleCnt;
+                double aAvg = aiSum / gradedAiCnt;
+                s.put("ruleAvgRet", round2(rAvg));
+                s.put("aiAvgRet", round2(aAvg));
+                s.put("diffPct", round2(aAvg - rAvg));
+            } else {
+                s.put("ruleAvgRet", null);
+                s.put("aiAvgRet", null);
+                s.put("diffPct", null);
+            }
+        } catch (Exception e) {
+            s.put("sampleRuns", 0);
+            s.put("gradedRuns", 0);
+        }
+        return s;
     }
 
     private double avgClose(List<Map<String, Object>> rows, int from, int to) {

@@ -1014,6 +1014,9 @@ public class KisVtsTradeService {
                     try {
                         paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", recQty, recPrice, recAmt, 0L, pnl, actionStr);
                     } catch (Exception ignored) {}
+                    recordTradeLineage("", code, name, "SELL", leaderScores.getOrDefault(code, 0.0), 0.0, 0.0,
+                            estPrice, estPrice, confirmedFill ? recPrice : 0.0, ordQty, confirmedFill ? recQty : 0,
+                            fillStatus, ordDate, odno, actionStr);
                     if (confirmedFill) {
                         purchaseTotal = Math.max(0L, purchaseTotal - Math.round(avgPrice * recQty));
                         cashBalance += recAmt;
@@ -1096,10 +1099,17 @@ public class KisVtsTradeService {
 
             if (heldCodes.contains(code) || score < 65.0 || refPrice <= 0) continue;
 
+            String candRunAt = String.valueOf(cand.getOrDefault("capturedAt", ""));
+            double candSm = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
+            double candPt = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 0)));
             // [v17.34] 실시간 캔들·이평선·거래량·윗꼬리 매매 기법 검증
             Map<String, Object> candleCheck = evaluateLiveCandleEntry(code, name, refPrice);
             if (Boolean.TRUE.equals(candleCheck.get("blocked"))) {
-                actions.add(String.format("[차트보류·관망] %s (%s)", name, candleCheck.get("reason")));
+                String blkReason = String.valueOf(candleCheck.get("reason"));
+                actions.add(String.format("[차트보류·관망] %s (%s)", name, blkReason));
+                recordTradeLineage(candRunAt, code, name, "BLOCKED", score, candPt, candSm,
+                        refPrice, 0.0, 0.0, 0, 0, "BLOCKED",
+                        todayKst.format(DateTimeFormatter.BASIC_ISO_DATE), "", "차트보류: " + blkReason);
                 continue;
             }
             double livePrice = parseDouble(String.valueOf(candleCheck.getOrDefault("livePrice", refPrice)));
@@ -1123,6 +1133,9 @@ public class KisVtsTradeService {
                 if (Boolean.TRUE.equals(risk.get("blocked"))) {
                     String riskReason = String.valueOf(risk.getOrDefault("reason", "돌발 악재 감지"));
                     actions.add(String.format("[Gemini악재차단·관망] %s (%s)", name, riskReason));
+                    recordTradeLineage(candRunAt, code, name, "BLOCKED", score, candPt, candSm,
+                            refPrice, livePrice, 0.0, qty, 0, "BLOCKED",
+                            todayKst.format(DateTimeFormatter.BASIC_ISO_DATE), "", "Gemini악재차단: " + riskReason);
                     continue;
                 }
                 newsCheckNote = String.valueOf(risk.getOrDefault("reason", "특이 악재 없음"));
@@ -1153,6 +1166,11 @@ public class KisVtsTradeService {
                 try {
                     paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "BUY", recQty, recPrice, recAmt, 0L, 0L, buyReason);
                 } catch (Exception ignored) {}
+                String buyFillStatus = String.valueOf(exec.getOrDefault("fillStatus", "PENDING"));
+                boolean buyConfirmed = "FILLED".equals(buyFillStatus) || "PARTIAL".equals(buyFillStatus);
+                recordTradeLineage(candRunAt, code, name, "BUY", score, ptScore, smScore,
+                        refPrice, livePrice, buyConfirmed ? recPrice : 0.0, qty, buyConfirmed ? recQty : 0,
+                        buyFillStatus, ordDate, odno, buyReason);
             }
         }
         }
@@ -1240,6 +1258,9 @@ public class KisVtsTradeService {
                                     String.format("1분 실시간 감시 트리거 · %s 현재 수익률 %+.2f%%", name, ret),
                                     actionStr);
                         } catch (Exception ignored) {}
+                        recordTradeLineage("", code, name, "SELL", 0.0, 0.0, 0.0,
+                                estPrice, estPrice, confirmedFill ? recPrice : 0.0, ordQty, confirmedFill ? recQty : 0,
+                                fillStatus, ordDate, odno, actionStr);
                     }
                 }
             }
@@ -1743,6 +1764,16 @@ public class KisVtsTradeService {
                             updated++;
                         }
                     }
+                    // [v59.1] 체결 리니지 상태/실체결가/슬리피지 동기화
+                    try {
+                        ensureLineageTable();
+                        String lStatus = isCancelled ? "CANCELLED" : (isFilled ? "FILLED" : (isPartial ? "PARTIAL" : "PENDING"));
+                        jdbcTemplate.update(
+                                "UPDATE ai_trade_lineage SET exec_price = ?, exec_qty = ?, fill_status = ?, " +
+                                "  slippage_pct = CASE WHEN order_price > 0 AND ? > 0 THEN ROUND(((? - order_price) / order_price) * 100, 2) ELSE slippage_pct END " +
+                                "WHERE order_date = ? AND order_no = ?",
+                                execPrice, execQty, lStatus, execPrice, execPrice, ordDt, odno);
+                    } catch (Exception ignored) {}
                 } else if ((isFilled || isPartial) && execQty > 0 && execPrice > 0) {
                     String statusTag = isFilled ? "실체결동기화" : String.format("부분체결(%d/%d주)", execQty, ordQty);
                     String costTag = ("SELL".equals(side) && !hasCost) ? "/원가미확인" : "";
@@ -1762,6 +1793,65 @@ public class KisVtsTradeService {
             log.info(">>> [KIS VTS Sync] 완료: 상태 보정 {}건 / 누락 체결 추가 {}건", updated, inserted);
         } catch (Exception e) {
             log.warn(">>> [KIS VTS Sync] 동기화 경고: {}", e.getMessage());
+        }
+    }
+
+    private volatile boolean lineageTableReady = false;
+
+    private void ensureLineageTable() {
+        if (lineageTableReady) return;
+        try {
+            jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS ai_trade_lineage (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    run_at VARCHAR(32) DEFAULT '',
+                    stock_code VARCHAR(16) NOT NULL,
+                    stock_name VARCHAR(64) DEFAULT '',
+                    action_type VARCHAR(16) NOT NULL,
+                    total_score DOUBLE DEFAULT 0,
+                    ai_score DOUBLE DEFAULT 0,
+                    smart_score DOUBLE DEFAULT 0,
+                    ref_price DOUBLE DEFAULT 0,
+                    order_price DOUBLE DEFAULT 0,
+                    exec_price DOUBLE DEFAULT 0,
+                    slippage_pct DOUBLE DEFAULT NULL,
+                    ord_qty INT DEFAULT 0,
+                    exec_qty INT DEFAULT 0,
+                    fill_status VARCHAR(24) DEFAULT '',
+                    order_date VARCHAR(8) DEFAULT '',
+                    order_no VARCHAR(32) DEFAULT '',
+                    reason VARCHAR(500) DEFAULT '',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    KEY idx_atl_ord (order_date, order_no),
+                    KEY idx_atl_code (stock_code, created_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """);
+            lineageTableReady = true;
+        } catch (Exception e) {
+            log.debug(">>> [Lineage] table init warn: {}", e.getMessage());
+        }
+    }
+
+    private void recordTradeLineage(String runAt, String code, String name, String actionType,
+                                    double totalScore, double aiScore, double smartScore,
+                                    double refPrice, double orderPrice, double execPrice,
+                                    int ordQty, int execQty, String fillStatus,
+                                    String orderDate, String orderNo, String reason) {
+        try {
+            ensureLineageTable();
+            Double slip = (orderPrice > 0 && execPrice > 0 && ("FILLED".equals(fillStatus) || "PARTIAL".equals(fillStatus)))
+                    ? Math.round(((execPrice - orderPrice) / orderPrice) * 10000.0) / 100.0
+                    : null;
+            String safeReason = (reason != null && reason.length() > 490) ? reason.substring(0, 490) : (reason == null ? "" : reason);
+            jdbcTemplate.update(
+                    "INSERT INTO ai_trade_lineage (run_at, stock_code, stock_name, action_type, total_score, ai_score, smart_score, " +
+                    "ref_price, order_price, exec_price, slippage_pct, ord_qty, exec_qty, fill_status, order_date, order_no, reason) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    runAt == null ? "" : runAt, code, name, actionType, totalScore, aiScore, smartScore,
+                    refPrice, orderPrice, execPrice, slip, ordQty, execQty, fillStatus == null ? "" : fillStatus,
+                    orderDate == null ? "" : orderDate, orderNo == null ? "" : orderNo, safeReason);
+        } catch (Exception e) {
+            log.debug(">>> [Lineage] insert warn: {}", e.getMessage());
         }
     }
 

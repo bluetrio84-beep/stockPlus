@@ -24,6 +24,7 @@ public class DataRetentionScheduler {
     @Scheduled(cron = "0 10 4 * * SUN", zone = "Asia/Seoul")
     public void cleanupOldData() {
         log.info(">>> [Retention] Weekly cleanup started (collector_logs 30d, stock_intraday_history 365d)...");
+        int archived = archiveClosingProgramFlowBeforeDelete();
         int logsDeleted = deleteInChunks(
                 "DELETE FROM collector_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL 30 DAY) LIMIT " + CHUNK_SIZE
         );
@@ -37,7 +38,48 @@ public class DataRetentionScheduler {
         } catch (Exception e) {
             log.warn(">>> [Retention] ANALYZE TABLE skipped: {}", e.getMessage());
         }
-        log.info(">>> [Retention] Weekly cleanup finished: collector_logs={} rows, stock_intraday_history={} rows", logsDeleted, histDeleted);
+        log.info(">>> [Retention] Weekly cleanup finished: archived={} rows, collector_logs={} rows, stock_intraday_history={} rows", archived, logsDeleted, histDeleted);
+    }
+
+    /**
+     * [v59.1] 365일 이전 장중 틱 삭제 전 일별 마감 program_net_buy/종가/거래량/OBV 영구 백업
+     */
+    private int archiveClosingProgramFlowBeforeDelete() {
+        try {
+            jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS daily_program_archive (
+                    stock_code VARCHAR(16) NOT NULL,
+                    bsop_date CHAR(8) NOT NULL,
+                    close_price DOUBLE DEFAULT 0,
+                    volume BIGINT DEFAULT 0,
+                    program_net_buy DOUBLE DEFAULT 0,
+                    obv DOUBLE DEFAULT 0,
+                    archived_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (stock_code, bsop_date),
+                    KEY idx_dpa_date (bsop_date)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """);
+            return jdbcTemplate.update("""
+                INSERT INTO daily_program_archive (stock_code, bsop_date, close_price, volume, program_net_buy, obv)
+                SELECT h.stock_code, DATE_FORMAT(h.captured_at, '%Y%m%d') AS bsop_date,
+                       COALESCE(h.price, 0), COALESCE(h.volume, 0), COALESCE(h.program_net_buy, 0), COALESCE(h.obv, 0)
+                FROM stock_intraday_history h
+                INNER JOIN (
+                    SELECT MAX(id) AS max_id
+                    FROM stock_intraday_history
+                    WHERE captured_at < DATE_SUB(NOW(), INTERVAL 365 DAY)
+                    GROUP BY stock_code, DATE(captured_at)
+                ) t ON h.id = t.max_id
+                ON DUPLICATE KEY UPDATE
+                    close_price = VALUES(close_price),
+                    volume = VALUES(volume),
+                    program_net_buy = VALUES(program_net_buy),
+                    obv = VALUES(obv)
+            """);
+        } catch (Exception e) {
+            log.warn(">>> [Retention] Program flow archive skipped: {}", e.getMessage());
+            return 0;
+        }
     }
 
     private int deleteInChunks(String sql) {
