@@ -44,7 +44,24 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.9) - AI 모델 영구 볼륨 복구·전면 재학습 · Codex KIS 4대 보안/체결 보강 · 비중 현실화(`20/25/15/40`) 🛡️ 🧠
+## 🚀 최신 업데이트 현황 (v59.0) - `stock_intraday_history` 보관 주기 1년(`365일`) 확장 · Docker 캐시 27.2GB 정리 · XGB Walk-Forward 검증 🧹 💾
+
+### 1. [DataRetentionScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DataRetentionScheduler.java) 장중 틱 보관 주기 확장
+- `stock_intraday_history` 자동 삭제 기준: **`180일 → 365일(1년)`** 변경 *(4.5개월치 1.04GB → 1년치 약 2.5~2.7GB 예상, 디스크 여유 148GB)*.
+- `collector_logs` `30일` 유지, `daily_stock_investor` 영구 보관 유지.
+
+### 2. Docker 빌드 캐시 정리 (볼륨 무손상)
+- `docker builder prune -f` + `docker image prune -f` 실행 → **`27.23GB` 회수**.
+- 디스크 사용률: `71G / 194G (37%)` → **`47G / 194G (24%)`** (`148GB` 여유).
+
+### 3. `2026-08~12` (99거래일) XGBoost 3-Fold Walk-Forward 오프라인 실험 결과
+- `XGB-Base16 (MSE)`: `DailyIC -0.0075 (-0.096 / +0.051 / +0.023) | Top10/일 +3.05%`
+- `XGB-Plus22 (MSE)`: `DailyIC -0.0089 (-0.044 / +0.011 / +0.007) | Top10/일 +3.77%`
+- `Rank:NDCG`: `-0.0336` / `Top30% Cls`: `-0.0601` → 기존 **`MSE` + `train_model.py` (`XGBoost-OOF`) 유지** 결정.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.9) - AI 모델 영구 볼륨 복구·전면 재학습 · Codex KIS 4대 보안/체결 보강 · 비중 현실화(`20/25/15/40`) 🛡️ 🧠
 
 ### 1. [P0] AI 4대 모델 증발(`12/29~12/30` 먹통) 근본 해결 & 재학습 완료
 - **원인**: `docker-compose.yml`에 모델 볼륨 마운트가 없어 `12/28` 컨테이너 재생성 시 `12/27` 재학습 모델이 증발하고 `12/21` 구 구조(`fc.2`) 이미지 모델로 롤백 → `StockLSTM` 로드 충돌(`fc.3` 불일치)로 이틀간 전 종목 `L=T=P=X=50.0` 폴백.

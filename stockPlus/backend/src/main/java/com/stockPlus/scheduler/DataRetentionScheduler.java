@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  * [v56.8] 대용량 시계열/로그 테이블 자동 보관(Retention) 스케줄러
  * - 매주 일요일 04:10 KST (완전 유휴 시간) 청크 단위 안전 삭제 (DB 락 최소화)
  *   1) collector_logs: 30일 이전 로그 삭제
- *   2) stock_intraday_history: 180일 이전 장중 틱 삭제 + ANALYZE TABLE
+ *   2) stock_intraday_history: 365일 이전 장중 틱 삭제 + ANALYZE TABLE
  */
 @Component
 @RequiredArgsConstructor
@@ -23,12 +23,12 @@ public class DataRetentionScheduler {
 
     @Scheduled(cron = "0 10 4 * * SUN", zone = "Asia/Seoul")
     public void cleanupOldData() {
-        log.info(">>> [Retention] Weekly cleanup started (collector_logs 30d, stock_intraday_history 180d)...");
+        log.info(">>> [Retention] Weekly cleanup started (collector_logs 30d, stock_intraday_history 365d)...");
         int logsDeleted = deleteInChunks(
                 "DELETE FROM collector_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL 30 DAY) LIMIT " + CHUNK_SIZE
         );
         int histDeleted = deleteInChunks(
-                "DELETE FROM stock_intraday_history WHERE captured_at < DATE_SUB(NOW(), INTERVAL 180 DAY) LIMIT " + CHUNK_SIZE
+                "DELETE FROM stock_intraday_history WHERE captured_at < DATE_SUB(NOW(), INTERVAL 365 DAY) LIMIT " + CHUNK_SIZE
         );
         try {
             if (histDeleted > 0) {
