@@ -24,13 +24,18 @@ public class DataRetentionScheduler {
     @Scheduled(cron = "0 10 4 * * SUN", zone = "Asia/Seoul")
     public void cleanupOldData() {
         log.info(">>> [Retention] Weekly cleanup started (collector_logs 30d, stock_intraday_history 365d)...");
-        int archived = archiveClosingProgramFlowBeforeDelete();
         int logsDeleted = deleteInChunks(
                 "DELETE FROM collector_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL 30 DAY) LIMIT " + CHUNK_SIZE
         );
-        int histDeleted = deleteInChunks(
-                "DELETE FROM stock_intraday_history WHERE captured_at < DATE_SUB(NOW(), INTERVAL 365 DAY) LIMIT " + CHUNK_SIZE
-        );
+        int archived = archiveClosingProgramFlowBeforeDelete();
+        int histDeleted = 0;
+        if (archived < 0) {
+            log.error(">>> [Retention] Aborting stock_intraday_history deletion because program flow archive failed!");
+        } else {
+            histDeleted = deleteInChunks(
+                    "DELETE FROM stock_intraday_history WHERE captured_at < DATE_SUB(NOW(), INTERVAL 365 DAY) LIMIT " + CHUNK_SIZE
+            );
+        }
         try {
             if (histDeleted > 0) {
                 jdbcTemplate.execute("ANALYZE TABLE stock_intraday_history, daily_stock_investor");
@@ -77,8 +82,8 @@ public class DataRetentionScheduler {
                     obv = VALUES(obv)
             """);
         } catch (Exception e) {
-            log.warn(">>> [Retention] Program flow archive skipped: {}", e.getMessage());
-            return 0;
+            log.error(">>> [Retention] Program flow archive failed: {}", e.getMessage());
+            return -1;
         }
     }
 

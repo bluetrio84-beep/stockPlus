@@ -131,14 +131,27 @@ class StockLSTM(nn.Module):
         return out
 
 
-# [v55.0] TCN (Temporal Convolutional Network) 모델 정의
+# [v59.3] 인과적(causal) TCN: 우측 패딩을 절단해 out[:, :, -1]이 전체 5거래일을 참조하도록 보장
+class Chomp1d(nn.Module):
+    def __init__(self, chomp_size):
+        super(Chomp1d, self).__init__()
+        self.chomp_size = chomp_size
+
+    def forward(self, x):
+        return x[:, :, :-self.chomp_size].contiguous() if self.chomp_size > 0 else x
+
+
+# [v55.0 / v59.3] TCN (Temporal Convolutional Network) 모델 정의
 class StockTCN(nn.Module):
     def __init__(self, input_size=12, num_channels=[32, 64], kernel_size=2, dropout=0.40):
         super(StockTCN, self).__init__()
         layers = []
         in_channels = input_size
+        pad = kernel_size - 1
         for out_channels in num_channels:
-            layers.append(nn.Conv1d(in_channels, out_channels, kernel_size, padding=kernel_size-1))
+            layers.append(nn.Conv1d(in_channels, out_channels, kernel_size, padding=pad))
+            if pad > 0:
+                layers.append(Chomp1d(pad))
             layers.append(nn.BatchNorm1d(out_channels))
             layers.append(nn.ReLU())
             layers.append(nn.Dropout(dropout))
@@ -314,7 +327,7 @@ class AIEngine:
 
     def get_ensemble_score_details(self, stock_code, curr_price, curr_f=0, curr_vol=0,
                                    curr_pgm=0, curr_inst=0, mkt_ret_1d=0.0,
-                                   inv_df=None, intra_df=None, mkt_ret_map=None):
+                                   inv_df=None, intra_df=None, mkt_ret_map=None, mkt_ret_5d_map=None):
         """
         [v55.0] QLTX 4대 앙상블 (LSTM, TCN, PatchTST, XGB) 초과수익률 예측 추론 엔진
         - 공용 compute_stock_features()로 학습/추론 100% 동일 12피처 적용
@@ -423,8 +436,8 @@ class AIEngine:
                 pad = pd.concat([past_df.iloc[[0]]] * (20 - len(past_df)), ignore_index=True)
                 past_df = pd.concat([pad, past_df], ignore_index=True)
 
-            # 2. 12개 공용 피처 계산 (학습과 100% 동일)
-            past_df = compute_stock_features(past_df, mkt_ret_map=mkt_ret_map, default_mkt_ret=mkt_ret_1d)
+            # 2. 16개 공용 피처 계산 (학습과 100% 동일: mkt_ret_5d_map 전달)
+            past_df = compute_stock_features(past_df, mkt_ret_map=mkt_ret_map, default_mkt_ret=mkt_ret_1d, mkt_ret_5d_map=mkt_ret_5d_map)
             if mkt_ret_1d != 0.0:
                 past_df.loc[past_df.index[-1], 'mkt_ret_1d'] = float(np.clip(mkt_ret_1d, -10.0, 10.0))
                 past_df.loc[past_df.index[-1], 'rs_1d'] = float(np.clip(past_df.iloc[-1]['ret_1d'] - past_df.iloc[-1]['mkt_ret_1d'], -15.0, 15.0))
@@ -464,12 +477,14 @@ class AIEngine:
                     print(f"> [AIEngine] PatchTST inference error ({stock_code}): {ex}")
                     patchtst_pred = lstm_pred
 
-            # 4. XGBoost Stacking Meta-Learner (15피처: L/T/P + 최근 12피처)
+            # 4. XGBoost (v59.3: 순수 16피처 단독 추론 우선, 구 19/15/8피처 스태킹 모델 하위 호환)
             xgb_pred = (lstm_pred + tcn_pred + patchtst_pred) / 3.0
             if self.xgb_model is not None:
                 try:
                     n_meta = int(getattr(self.xgb_model, 'n_features_in_', 0))
-                    if n_meta == 3 + len(seq_df.columns):
+                    if n_meta == len(seq_df.columns):
+                        xgb_pred = float(self.xgb_model.predict(np.array([scaled_seq[-1, :]], dtype=np.float32))[0])
+                    elif n_meta == 3 + len(seq_df.columns):
                         meta_features = [lstm_pred, tcn_pred, patchtst_pred] + list(scaled_seq[-1, :])
                         xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
                     elif n_meta == 15 and len(seq_df.columns) >= 12:

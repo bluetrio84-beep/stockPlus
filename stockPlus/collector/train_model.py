@@ -40,6 +40,35 @@ def atomic_xgb_save(model, path):
     os.replace(tmp, path)
 
 
+STAGING_DIR = os.path.join(MODEL_DIR, '.staging')
+
+
+def promote_staged_bundle(input_size):
+    """[v59.3] 스테이징된 5개 모델 파일을 로드 검증한 뒤 한 번에 운영 디렉터리로 원자적 교체"""
+    names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
+    for fname in names:
+        p = os.path.join(STAGING_DIR, fname)
+        if not os.path.exists(p) or os.path.getsize(p) <= 0:
+            raise RuntimeError(f"Missing or empty staged artifact: {p}")
+
+    # 로드 검증 (운영 파일 덮어쓰기 전 5개 전체 호환성 확인)
+    sc = joblib.load(os.path.join(STAGING_DIR, 'stock_scaler.gz'))
+    n_feat = int(getattr(sc, 'n_features_in_', input_size))
+    m_l = StockLSTM(input_size=n_feat)
+    m_l.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_lstm_v1.pth'), map_location='cpu'))
+    m_t = StockTCN(input_size=n_feat)
+    m_t.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_tcn_v1.pth'), map_location='cpu'))
+    m_p = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
+    m_p.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_patchtst_v1.pth'), map_location='cpu'))
+    m_x = xgb.XGBRegressor()
+    m_x.load_model(os.path.join(STAGING_DIR, 'stock_xgb_v1.json'))
+
+    # 모두 통과 시에만 한 번에 운영 경로로 교체
+    for fname in names:
+        os.replace(os.path.join(STAGING_DIR, fname), os.path.join(MODEL_DIR, fname))
+    print(f">>> [Bundle Promoted] All 5 artifacts verified & atomically promoted to {MODEL_DIR}")
+
+
 def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     """
     [v55.0] 누수 차단 · 피처 분리 · 정렬된 20D 시계열 데이터셋 생성
@@ -156,11 +185,12 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
 
     print(f">>> [Chrono Split] Total dates: {len(all_dates)} | Train <= {train_end_date} | Purge: {horizon}d | Val >= {val_start_date}")
 
-    # 5) StandardScaler는 반드시 Train 구간 데이터로만 적합 (누수 원천 차단)
+    # 5) StandardScaler는 반드시 Train 구간 데이터로만 적합 (누수 원천 차단, 스테이징 경로 저장)
+    os.makedirs(STAGING_DIR, exist_ok=True)
     train_rows_mask = all_df['bsop_date'] <= train_end_date
     scaler = StandardScaler()
     scaler.fit(all_df.loc[train_rows_mask, FEATURE_COLS].values.astype(np.float32))
-    atomic_joblib_dump(scaler, os.path.join(MODEL_DIR, 'stock_scaler.gz'))
+    atomic_joblib_dump(scaler, os.path.join(STAGING_DIR, 'stock_scaler.gz'))
     print(f">>> [Scaler Saved] features={len(FEATURE_COLS)} | foreign_std={scaler.scale_[FEATURE_COLS.index('foreign_ratio')]:.3f} | program_std={scaler.scale_[FEATURE_COLS.index('program_ratio')]:.3f}")
 
     # 6) 정렬된 20D 시퀀스 생성 (LSTM/TCN은 끝 5일 사용, PatchTST는 전체 20일 사용)
@@ -331,74 +361,36 @@ def train():
     nn_epochs = 24 if len(X20_tr) > 30000 else 45
     oof_epochs = 6 if len(X20_tr) > 30000 else 16
 
-    # --- [1/4] Strictly Expanding-Window OOF (4 Date Blocks: block 0 warm-up, blocks 1~3 past-only, Purge 3d) ---
-    print("\n--- [1/4] Building Expanding-Window Past-Only OOF Predictions for XGBoost Stacking ---")
-    unique_tr_d = np.sort(np.unique(d_tr))
-    folds = np.array_split(unique_tr_d, 4)
-    oof_l = np.zeros(len(X20_tr), dtype=np.float32)
-    oof_t = np.zeros(len(X20_tr), dtype=np.float32)
-    oof_p = np.zeros(len(X20_tr), dtype=np.float32)
-    oof_valid_mask = np.zeros(len(X20_tr), dtype=bool)
-
-    for fi in range(1, len(folds)):
-        val_days = folds[fi]
-        if len(val_days) == 0:
-            continue
-        val_min, val_max = int(val_days.min()), int(val_days.max())
-        val_mask = (d_tr >= val_min) & (d_tr <= val_max)
-        # [v59.2] 미래 데이터 누수 원천 차단: 엄격히 과거 날짜(3거래일 Purge Gap)만 학습에 사용
-        tr_mask = (d_tr < val_min - 3)
-        if val_mask.sum() == 0 or tr_mask.sum() < 500:
-            continue
-        f_x5_tr = X5_tr_t[tr_mask]
-        f_x20_tr = X20_tr_t[tr_mask]
-        f_y_tr = y_tr_t[tr_mask]
-        f_w_tr = w_tr_t[tr_mask]
-        f_x5_va = X5_tr_t[val_mask]
-        f_x20_va = X20_tr_t[val_mask]
-
-        m_l = train_torch_model(StockLSTM(input_size=input_size).to(device), f_x5_tr, f_y_tr, f_w_tr, None, None, oof_epochs, batch_size, 0.0006, device, f"OOF{fi}-LSTM")
-        m_t = train_torch_model(StockTCN(input_size=input_size).to(device), f_x5_tr, f_y_tr, f_w_tr, None, None, oof_epochs, batch_size, 0.0006, device, f"OOF{fi}-TCN")
-        m_p = train_torch_model(StockPatchTST(input_size=input_size, seq_len=20, patch_len=5).to(device), f_x20_tr, f_y_tr, f_w_tr, None, None, oof_epochs, batch_size, 0.0006, device, f"OOF{fi}-PATCH")
-
-        oof_l[val_mask] = predict_batched(m_l, f_x5_va)
-        oof_t[val_mask] = predict_batched(m_t, f_x5_va)
-        oof_p[val_mask] = predict_batched(m_p, f_x20_va)
-        oof_valid_mask[val_mask] = True
-    print(f">>> [Expanding OOF Ready] valid_meta_rows={int(oof_valid_mask.sum()):,} / {len(X20_tr):,}")
-
-    # --- [2/4] Final Base Models (v55.3 과적합 완화: 낮은 LR + 강한 Dropout/WD) ---
-    print("\n--- [2/4] Training Final LSTM / TCN / PatchTST (v55.3 regularized) ---")
+    # --- [1/3] Final Base Deep Models (v55.3 regularized, OOF stacking 제거 → 순수 16피처 XGB 분리) ---
+    os.makedirs(STAGING_DIR, exist_ok=True)
+    print("\n--- [1/3] Training Final LSTM / TCN / PatchTST (v55.3 regularized, staged) ---")
     lstm_model = train_torch_model(StockLSTM(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_va_t, y_va_t, nn_epochs, batch_size, 0.0005, device, "LSTM")
-    atomic_torch_save(lstm_model.state_dict(), os.path.join(MODEL_DIR, "stock_lstm_v1.pth"))
+    atomic_torch_save(lstm_model.state_dict(), os.path.join(STAGING_DIR, "stock_lstm_v1.pth"))
 
     tcn_model = train_torch_model(StockTCN(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_va_t, y_va_t, nn_epochs, batch_size, 0.0005, device, "TCN")
-    atomic_torch_save(tcn_model.state_dict(), os.path.join(MODEL_DIR, "stock_tcn_v1.pth"))
+    atomic_torch_save(tcn_model.state_dict(), os.path.join(STAGING_DIR, "stock_tcn_v1.pth"))
 
     patch_model = train_torch_model(StockPatchTST(input_size=input_size, seq_len=20, patch_len=5).to(device), X20_tr_t, y_tr_t, w_tr_t, X20_va_t, y_va_t, max(18, nn_epochs - 4), batch_size, 0.0005, device, "PatchTST")
-    atomic_torch_save(patch_model.state_dict(), os.path.join(MODEL_DIR, "stock_patchtst_v1.pth"))
+    atomic_torch_save(patch_model.state_dict(), os.path.join(STAGING_DIR, "stock_patchtst_v1.pth"))
 
     val_lstm_pred = predict_batched(lstm_model, X5_va_t)
     val_tcn_pred = predict_batched(tcn_model, X5_va_t)
     val_patch_pred = predict_batched(patch_model, X20_va_t)
 
-    # --- [3/4] XGBoost Meta-Learner (OOF 19피처: L, T, P + 최근 16피처, 과거->미래 유효 OOF만 학습) ---
-    print(f"\n--- [3/4] Training XGBoost Meta-Learner (Past-Only Expanding OOF, n_features={3 + X20_tr.shape[2]}) ---")
-    meta_mask = oof_valid_mask if oof_valid_mask.sum() >= 500 else np.ones(len(X20_tr), dtype=bool)
-    X_train_meta = np.column_stack([oof_l[meta_mask], oof_t[meta_mask], oof_p[meta_mask], X20_tr[meta_mask, -1, :]])
-    y_train_meta = y_tr[meta_mask]
-    w_train_meta = w_tr[meta_mask]
-    X_val_meta = np.column_stack([val_lstm_pred, val_tcn_pred, val_patch_pred, X20_va[:, -1, :]])
+    # --- [2/3] Standalone XGBoost (v59.3: 순수 16피처 단독, 딥러닝 OOF 누수/노이즈 완전 제거) ---
+    print(f"\n--- [2/3] Training Standalone XGBoost (Pure {X20_tr.shape[2]} features, leak-free, staged) ---")
+    X_train_xgb = X20_tr[:, -1, :]
+    X_val_xgb = X20_va[:, -1, :]
 
     xgb_meta = xgb.XGBRegressor(
         n_estimators=260,
-        max_depth=3,
+        max_depth=4,
         min_child_weight=25,
         learning_rate=0.03,
-        subsample=0.75,
+        subsample=0.80,
         colsample_bytree=0.75,
-        reg_alpha=2.0,
-        reg_lambda=10.0,
+        reg_alpha=1.5,
+        reg_lambda=8.0,
         n_jobs=2,
         objective='reg:pseudohubererror',
         huber_slope=1.5,
@@ -406,25 +398,28 @@ def train():
         random_state=42,
     )
     xgb_meta.fit(
-        X_train_meta,
-        y_train_meta,
-        sample_weight=w_train_meta,
-        eval_set=[(X_val_meta, y_va)],
+        X_train_xgb,
+        y_tr,
+        sample_weight=w_tr,
+        eval_set=[(X_val_xgb, y_va)],
         verbose=False,
     )
-    val_xgb_pred = xgb_meta.predict(X_val_meta)
-    atomic_xgb_save(xgb_meta, os.path.join(MODEL_DIR, "stock_xgb_v1.json"))
-    print(f">>> [Success] XGBoost Meta-Learner saved (best_iter={xgb_meta.best_iteration}, n_features={X_train_meta.shape[1]})")
+    val_xgb_pred = xgb_meta.predict(X_val_xgb)
+    atomic_xgb_save(xgb_meta, os.path.join(STAGING_DIR, "stock_xgb_v1.json"))
+    print(f">>> [Success] Standalone XGBoost staged (best_iter={xgb_meta.best_iteration}, n_features={X_train_xgb.shape[1]})")
 
-    # --- [4/4] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
-    print("\n=== [4/4] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")
+    # 5개 모델 세트 전체 로드 검증 통과 시에만 운영 디렉터리로 원자적 교체
+    promote_staged_bundle(input_size)
+
+    # --- [3/3] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
+    print("\n=== [3/3] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")
     eval_predictions("LSTM", val_lstm_pred, y_va, d_va)
     eval_predictions("TCN", val_tcn_pred, y_va, d_va)
     eval_predictions("PatchTST", val_patch_pred, y_va, d_va)
-    eval_predictions("XGBoost-OOF", val_xgb_pred, y_va, d_va)
-    ens_val = (val_lstm_pred * 0.20) + (val_tcn_pred * 0.25) + (val_patch_pred * 0.15) + (val_xgb_pred * 0.40)
+    eval_predictions("XGBoost-16F", val_xgb_pred, y_va, d_va)
+    ens_val = (val_lstm_pred * 0.15) + (val_tcn_pred * 0.40) + (val_patch_pred * 0.25) + (val_xgb_pred * 0.20)
     eval_predictions("4-Model Ens", ens_val, y_va, d_va)
-    print(">>> [Complete] QLTX v56.4 4-Model Ensemble Successfully Rebuilt!")
+    print(">>> [Complete] QLTX v59.3 4-Model Ensemble (Standalone XGBoost-16F) Successfully Rebuilt!")
 
 
 if __name__ == "__main__":

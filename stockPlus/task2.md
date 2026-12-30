@@ -1,3 +1,10 @@
+## 2026-12-30 | tMuxHub 안드로이드 v1.5.2 다운로드 교체
+
+- 관리자 다운로드에 v1.5.2 APK를 반영했다. 운영 백엔드에서 두 다운로드 파일을 읽어 배포본과 SHA-256 해시가 일치하는 것을 확인했다.
+- 관리자 버튼의 버전 표시는 v1.5.1이다. 새 통합 `/model` 전환은 운영 브리지 업데이트가 필요하다.
+
+---
+
 ## 2026-12-30 | tMuxHub v1.5.1 APK 배포
 
 - CLI 슬래시 메뉴의 `/model` 항목을 골라도 Codex·AGY 통합 모델 목록을 연다. 모델을 바꿀 때 기존 작업 화면과 이전 답변을 유지한다.
@@ -44,7 +51,30 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.2) - `train_model.py` OOF 미래 데이터 누수 제거(확장 윈도우) & 정직한 재학습 결과 📊 🔍
+## 🚀 최신 업데이트 현황 (v59.3) - `XGBoost-16F` 분리 · `TCN` 인과(`Chomp1d`) 수정 · `mkt_ret_5d_map` 동기화 · 원자적 세트 저장 · Codex 높음 3건 수정 ✅ 🛡️
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [train_model.py](file:///Projects/stockPlus/collector/train_model.py) AI 엔진 정밀 보강 & 재학습 완료
+- **단독 `XGBoost-16F`**: 딥러닝 3개 OOF 예측값 제거 → 순수 `16개` 피처 단독 학습 (`ai_engine.py` `n_meta == 16` 최우선 추론, 구 19/15/8피처 하위 호환).
+- **`StockTCN` 인과(`Chomp1d`) 수정**: 기존 양쪽 패딩으로 앞 4일이 출력에 단절되던 버그 수정 → 우측 패딩 절단(`Chomp1d`) 추가 및 직전 거래일 변경 테스트 통과 (`diff=0.1557 / 0.1403`).
+- **`mkt_ret_5d_map` 학습/운영 일치**: `next_leader_engine.py`에서 5일 시장 중앙값을 계산해 `get_ensemble_score_details()`로 전달.
+- **원자적 모델 세트 교체**: `models/.staging/`에 5개 파일 전부 저장 → 로드 검증 통과 시에만 일괄 `os.replace()` 교체 (`promote_staged_bundle()`).
+- **최종 OOF 검증 (8m09s, exit code 0, `/app/models` 정상 승격)**:
+  - `XGBoost-16F`: `Rank IC -0.0204 | DailyIC -0.0140 | Top10/d +1.01%` (vs `v59.2` 19F `+0.05%`)
+  - `PatchTST`: `Rank IC -0.0103 | DailyIC +0.0055 | Top20% +0.40%`
+  - `TCN` (Chomp1d): `Rank IC -0.0280 | DailyIC -0.0190 | Top10/d -0.18%`
+  - `LSTM`: `Rank IC -0.0435 | DailyIC -0.0282 | Top10/d -0.49%`
+  - `4-Model Ens`: `Rank IC -0.0234 | DailyIC -0.0052 | Top10/d -0.33%`
+
+### 2. Codex 높음 3건 전면 수정 (`stockplus-backend-1` 재배포 완료)
+- [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java):
+  1. `fetchExecutionByOrderNo` 기본 `execQty=0`, 수동/자동/1분감시 모두 **`PENDING` 미체결 시 `quantity=0, total_amount=0, realized_pnl=0`** 저장 (`reason`에 주문 수량 표기, 자동매수 예산 예약 `reserveAmt` 유지) → 미체결 보유/원가 오염 원천 차단.
+  2. `syncTodayExecutedOrdersToDb()` 치환 정규식에 **`부분체결\([^)]*\)`** 추가 → `부분체결(5/10주)` → 완전체결 시 `실체결동기화` 정상 갱신.
+- [DataRetentionScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/DataRetentionScheduler.java):
+  3. `archiveClosingProgramFlowBeforeDelete()` 실패 시 **`-1`** 반환 + `ERROR` 로그 → 실패 시 `stock_intraday_history` 삭제 즉시 중단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.2) - `train_model.py` OOF 미래 데이터 누수 제거(확장 윈도우) & 정직한 재학습 결과 📊 🔍
 
 ### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) 미래 누수 원천 차단
 - 기존 3-Fold 양방향 OOF(`d_tr < val_min - 3 | d_tr > val_max + 3`) → **4-블록 확장 윈도우 (`block 0` 워밍업, `block 1·2·3`만 엄격히 `d_tr < val_min - 3` 과거 데이터로만 학습)** 교체.

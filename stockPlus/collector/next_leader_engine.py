@@ -509,14 +509,18 @@ class NextLeaderEngine(AIEngine):
             """, self.conn)
             intra_groups = {c: g.reset_index(drop=True) for c, g in intra_bulk.groupby('stock_code', sort=False)} if not intra_bulk.empty else {}
 
-            # 일별 시장 레짐(mkt_ret_map) 산출
+            # 일별 시장 레짐(mkt_ret_map, mkt_ret_5d_map) 산출 (학습과 100% 동일 기준)
             mkt_ret_map = {}
+            mkt_ret_5d_map = {}
             if not intra_bulk.empty:
                 tmp_m = intra_bulk.copy()
                 tmp_m['close_price'] = pd.to_numeric(tmp_m['close_price'], errors='coerce')
                 tmp_m['raw_ret'] = tmp_m.groupby('stock_code')['close_price'].pct_change() * 100.0
                 tmp_m['raw_ret'] = tmp_m['raw_ret'].replace([np.inf, -np.inf], np.nan).clip(-15.0, 15.0)
                 mkt_ret_map = tmp_m.groupby('bsop_date')['raw_ret'].median().fillna(0.0).to_dict()
+                tmp_m['raw_ret_5d'] = tmp_m.groupby('stock_code')['close_price'].pct_change(5) * 100.0
+                tmp_m['raw_ret_5d'] = tmp_m['raw_ret_5d'].replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
+                mkt_ret_5d_map = tmp_m.groupby('bsop_date')['raw_ret_5d'].median().fillna(0.0).to_dict()
 
             # 2. [v20.1] AI 전략 및 동적 가중치 로드 (4각 앙상블)
             strategy_mode = 'BALANCED'
@@ -673,12 +677,12 @@ class NextLeaderEngine(AIEngine):
                 # A. 퀀트 점수 (Q) - 진짜 직전 거래일 대비 + 중기 MA60 골크/완전정배열
                 algo_score, reason = self.calculate_turnaround_score(curr, prev, ma60_info=ma60_map.get(code))
 
-                # B. AI 모델 점수 (L, T, P, X) - 당일 프로그램 수급 & 시장 레짐 반영
+                # B. AI 모델 점수 (L, T, P, X) - 당일 프로그램 수급 & 시장 레짐(1d/5d) 반영
                 e_data = self.get_ensemble_score_details(
                     code, curr_price, curr_f=0, curr_vol=curr_vol,
                     curr_pgm=curr_pgm, curr_inst=0, mkt_ret_1d=curr_mkt_ret_1d,
                     inv_df=inv_groups.get(code), intra_df=intra_groups.get(code),
-                    mkt_ret_map=mkt_ret_map
+                    mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map
                 )
 
                 # C. 실적 가점 (F-Boost)
