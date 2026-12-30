@@ -778,17 +778,19 @@ class NextLeaderEngine(AIEngine):
                 ok_t = bool(ed.get('ok_tcn', True))
                 ok_p = bool(ed.get('ok_patchtst', True))
                 ok_x = bool(ed.get('ok_xgb', True))
-                lstm_f = max(0.0, min(100.0, cal_l[i] + f_boost)) if ok_l else 50.0
-                tcn_f = max(0.0, min(100.0, cal_t[i] + f_boost)) if ok_t else 50.0
-                patch_f = max(0.0, min(100.0, cal_p[i] + f_boost)) if ok_p else 50.0
-                xgb_f = max(0.0, min(100.0, cal_x[i] + f_boost)) if ok_x else 50.0
+                # [v59.5] 순수 AI 예측 점수 분리 + F-Boost는 규칙/AI 양쪽에 동일 공통 가점으로 반영
+                lstm_f = max(0.0, min(100.0, cal_l[i])) if ok_l else 50.0
+                tcn_f = max(0.0, min(100.0, cal_t[i])) if ok_t else 50.0
+                patch_f = max(0.0, min(100.0, cal_p[i])) if ok_p else 50.0
+                xgb_f = max(0.0, min(100.0, cal_x[i])) if ok_x else 50.0
+                common_f_boost = float(f_boost) * weight_ai
 
                 # [v59.4] 실패 모델은 집계에서 제외하고 정상 모델 가중치만 재정규화
                 active_pairs = [(lstm_f, w_l, ok_l), (tcn_f, w_t, ok_t), (patch_f, w_p, ok_p), (xgb_f, w_x, ok_x)]
                 w_active_sum = sum(w for _, w, ok in active_pairs if ok)
                 e_score = (sum(s * w for s, w, ok in active_pairs if ok) / w_active_sum) if w_active_sum > 0 else 50.0
-                # [v55.3] 전략 모드 연동 3축 직접 합산 (SmartMoney 20% 고정, 이중가산 없음)
-                total_score = max(0.0, min(100.0, (algo_score * weight_algo) + (e_score * weight_ai) + (s_score * weight_smart)))
+                # [v55.3 / v59.5] 3축 직접 합산 + 공통 실적 가점(common_f_boost)
+                total_score = max(0.0, min(100.0, (algo_score * weight_algo) + (e_score * weight_ai) + (s_score * weight_smart) + common_f_boost))
 
                 h52 = h52_map.get(code, price)
                 is_pullback = (price < h52 * 0.85)
@@ -809,7 +811,7 @@ class NextLeaderEngine(AIEngine):
 
                 is_dangerous = "⚠️심각과열" in reason
                 if not is_dangerous:
-                    rule_only_score = ((algo_score * w_algo_norm) + (s_score * w_smart_norm)) * rsi_mult
+                    rule_only_score = max(0.0, min(100.0, ((algo_score * w_algo_norm) + (s_score * w_smart_norm) + common_f_boost) * rsi_mult))
                     rule_candidates.append({
                         'code': code, 'name': cand['name'],
                         'rule_score': round(rule_only_score, 1),

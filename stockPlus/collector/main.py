@@ -347,10 +347,9 @@ class DaumTraderScraper:
                                 try:
                                     if page.is_closed(): break 
                                     res = self.scrape_daum_trader(page, item['stock_code'])
+                                    # [v59.5] 레거시 stock_supply_demand INSERT 제거 (v54.4부터 TraderRelay 비활성)
                                     if res:
-                                        with conn.cursor() as cursor:
-                                            cursor.execute("INSERT INTO stock_supply_demand (stock_code, current_price, volume, foreign_net_buy, institution_net_buy, top_brokers) VALUES (%s, %s, %s, %s, %s, %s)", (item['stock_code'], res['price'], res['volume'], res['f_net'], 0, res['brokers']))
-                                        conn.commit(); total_sc_cnt += 1
+                                        total_sc_cnt += 1
                                 except: continue
                                 time.sleep(random.uniform(0.3, 0.7))
                         finally: context.close(); browser.close()

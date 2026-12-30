@@ -51,7 +51,25 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.4) - Codex 2차 정밀감사 9건 일괄 수정 (회차별 가중치 최적화 · 100% 보장 · 동일회차 AI 기여도 · 07:00 봉 복제 차단 · 성능 게이트 · 52주 고가 365일 제한) 🛡️ ✅
+## 🚀 최신 업데이트 현황 (v59.5) - `collector/*.py` 전수 나노 감사 마감 (딥러닝 `DailyIC` 조기 종료 · `F-Boost` 양쪽 동일 적용 · 무음 예외/레거시 정리) 🧹 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- 잔여 데이터 부족 경로 2곳(`not feat_dfs`, `len(all_dates) < 35`): `return None` → **`raise RuntimeError(...)`** (스케줄러 실패 감지 완전화).
+- 딥러닝 최적 에폭/조기 종료 기준: pooled `Rank IC` → **날짜별 평균 `ValDailyIC`** (`_calc_daily_ic(vp_np, vy_np, d_va)`)로 교체 (`LSTM`, `TCN`, `PatchTST` `d_va=d_va` 전달).
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) **`F-Boost` 양쪽 동일 적용**
+- `lstm_f`, `tcn_f`, `patch_f`, `xgb_f`에서 `f_boost` 제거(순수 AI 예측 점수 보존).
+- `common_f_boost = float(f_boost) * weight_ai`를 **`total_score`(AI 포함)** 와 **`rule_only_score`(RULE_TOP10)** 양쪽에 동일 가산 → `AI 기여도 비교`에서 순수 AI 모델 효과만 측정.
+
+### 3. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [main.py](file:///Projects/stockPlus/collector/main.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- `ai_engine.py`: `StockTCN.__init__` 가변 기본 인자 `[32, 64]` → **`(32, 64)`** 튜플화, `is_market_open()` 공휴일 DB 조회 실패 시 **오류 로그 + 보수적 `return False`**, `connect()` bare `except:` 제거.
+- `main.py`: 비활성 `TraderRelay` 내부 레거시 **`stock_supply_demand` INSERT** 제거.
+- `blackbox_analyst.py`: `get_multi_whale_accumulation()` · `scrape_realtime_news()` 무음 `except: pass` → 명시적 경고 로그 출력.
+- `py_compile` 5개 전체 통과 + `stockplus-collector-1` 동기화/재기동 검증 (`LOADED: True True True True True xgb_features= 16`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.4) - Codex 2차 정밀감사 9건 일괄 수정 (회차별 가중치 최적화 · 100% 보장 · 동일회차 AI 기여도 · 07:00 봉 복제 차단 · 성능 게이트 · 52주 고가 365일 제한) 🛡️ ✅
 
 ### 1. 오늘(`2026-12-31`) 데일리 매거진 휴장 스킵 확인
 - `market_holidays`: `2026-12-31 연말휴장`, `2027-01-01 신정` 등록 및 `collect_on_holiday='N'` 확인 → 오늘 데일리 매거진/수집 정상 미실행 (`TODAY LOGS: 0건`).

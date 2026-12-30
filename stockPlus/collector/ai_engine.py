@@ -143,7 +143,7 @@ class Chomp1d(nn.Module):
 
 # [v55.0 / v59.3] TCN (Temporal Convolutional Network) 모델 정의
 class StockTCN(nn.Module):
-    def __init__(self, input_size=12, num_channels=[32, 64], kernel_size=2, dropout=0.40):
+    def __init__(self, input_size=12, num_channels=(32, 64), kernel_size=2, dropout=0.40):
         super(StockTCN, self).__init__()
         layers = []
         in_channels = input_size
@@ -297,7 +297,7 @@ class AIEngine:
 
     def connect(self):
         try: self.conn = pymysql.connect(**DB_CONFIG)
-        except: self.conn = pymysql.connect(host=os.getenv('DB_HOST', '127.0.0.1'), port=int(os.getenv('DB_PORT', '3306')), user=os.getenv('MYSQL_USER', 'lms'), password=os.getenv('MYSQL_PASSWORD', ''), database=os.getenv('MYSQL_DATABASE', 'stockplus'))
+        except Exception: self.conn = pymysql.connect(host=os.getenv('DB_HOST', '127.0.0.1'), port=int(os.getenv('DB_PORT', '3306')), user=os.getenv('MYSQL_USER', 'lms'), password=os.getenv('MYSQL_PASSWORD', ''), database=os.getenv('MYSQL_DATABASE', 'stockplus'))
 
     def calculate_technical_indicators(self, df):
         if len(df) < 5: return 50 
@@ -593,7 +593,9 @@ class AIEngine:
                 if res and res[0] > 0:
                     print(f">>> [AI Engine] Market Closed Today (DB Identified: {today_str})")
                     return False
-        except: pass
+        except Exception as e:
+            print(f">>> [AI Engine] Holiday check DB error (fail-closed): {e}")
+            return False
         
         return 9 <= now.hour < 16
 

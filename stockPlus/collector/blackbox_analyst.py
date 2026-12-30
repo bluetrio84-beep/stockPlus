@@ -75,7 +75,8 @@ class BlackBoxAnalyst:
                     res["institution"]["vol20d"] = sum(int(r['institution_net_buy'] or 0) for r in rows[:20])
                     res["foreigner"]["vol60d"] = sum(int(r['foreign_net_buy'] or 0) for r in rows)
                     res["institution"]["vol60d"] = sum(int(r['institution_net_buy'] or 0) for r in rows)
-        except: pass
+        except Exception as e:
+            print(f">>> [BlackBox] Multi-whale query warning ({code}): {e}")
         return res
 
     def get_stock_data(self, stock_code, industry):
@@ -361,7 +362,8 @@ class BlackBoxAnalyst:
                     if w in title: score += 15
                 for w in self.neg_words:
                     if w in title: score -= 20
-        except: pass
+        except Exception as e:
+            print(f">>> [BlackBox] Realtime news warning: {e}")
         return ("Positive (🔥)" if score >= 30 else "Negative (❄️)" if score <= -30 else "Neutral"), score, news_data
 
     def generate_intelligent_narrative(self, data, name, industry, history):
