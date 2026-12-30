@@ -51,7 +51,27 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.3) - `XGBoost-16F` 분리 · `TCN` 인과(`Chomp1d`) 수정 · `mkt_ret_5d_map` 동기화 · 원자적 세트 저장 · Codex 높음 3건 수정 ✅ 🛡️
+## 🚀 최신 업데이트 현황 (v59.4) - Codex 2차 정밀감사 9건 일괄 수정 (회차별 가중치 최적화 · 100% 보장 · 동일회차 AI 기여도 · 07:00 봉 복제 차단 · 성능 게이트 · 52주 고가 365일 제한) 🛡️ ✅
+
+### 1. 오늘(`2026-12-31`) 데일리 매거진 휴장 스킵 확인
+- `market_holidays`: `2026-12-31 연말휴장`, `2027-01-01 신정` 등록 및 `collect_on_holiday='N'` 확인 → 오늘 데일리 매거진/수집 정상 미실행 (`TODAY LOGS: 0건`).
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [main.py](file:///Projects/stockPlus/collector/main.py)
+- **`optimize_weights()` 전면 개선**: `ai_next_leaders` 대신 **`ai_next_leaders_history` + `market_holidays` T+3 회차별 Rank IC 평균** 계산(오전/점심/오후 유실 방지). 표본 부족(`회차<3` 또는 `n<40`) 및 전 모델 `IC<=0` 시 **현재 DB 설정 유지**(덮어쓰기 차단), 변경 시 **최대잔여(largest-remainder) 보정으로 합계 정확히 100% 보장**. (`STABLE 15/40/25/20` 유지 실측 검증 완료)
+- **`h52_map`(52주 고가) 범위 제한**: `daily_stock_investor` · `stock_intraday_history` 모두 **`365일` 이내**로 제한 (과거 최고가로 눌림목/과열 필터 우회 방지).
+- **`07:00` 전일 봉 중복 복제 차단**: `get_ensemble_score_details(..., bar_date=...)`에 스냅샷 실제 거래일(`curr['captured_at']`) 전달.
+- **모델별 성공 플래그 분리**: `ok_lstm/ok_tcn/ok_patchtst/ok_xgb` 반환 → 실패 시 타 모델 값 폴백 대신 집계 제외 후 정상 모델 가중치 재정규화.
+- **재학습 실패/성공 분기 로깅** (`main.py`): `run_subtask()` 및 `reload_models_if_updated()` 반환값 확인 후 `ERROR`/`INFO` 정확히 기록.
+
+### 3. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) · [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java)
+- **승격 전 `DailyIC` 성능 게이트**: `promote_staged_bundle()`에서 새 스테이징 세트 vs 기존 운영 세트의 동일 검증셋 `DailyIC` 비교(`new_dic < old_dic - 0.015` 시 승격 거부).
+- **`daily_program_archive` 연결 & 데이터 부족 비정상 종료**: `stock_intraday_history` `365일` + `daily_program_archive` 병합, 데이터 부족 시 `RuntimeError` 발생(스케줄러 실패 감지).
+- **`AI 기여도 비교` 동일 회차(pair) 평균**: `buildRollingContribSummary()`에서 `runRCnt > 0 && runACnt > 0`인 동일 회차의 `avg(AI) - avg(RULE)`만 집계.
+- `stockplus-collector-1` 동기화/재기동(`LOADED: True True True True True xgb_features= 16`), `stockplus-backend-1` 재빌드/재배포(32s, exit code 0).
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.3) - `XGBoost-16F` 분리 · `TCN` 인과(`Chomp1d`) 수정 · `mkt_ret_5d_map` 동기화 · 원자적 세트 저장 · Codex 높음 3건 수정 ✅ 🛡️
 
 ### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [train_model.py](file:///Projects/stockPlus/collector/train_model.py) AI 엔진 정밀 보강 & 재학습 완료
 - **단독 `XGBoost-16F`**: 딥러닝 3개 OOF 예측값 제거 → 순수 `16개` 피처 단독 학습 (`ai_engine.py` `n_meta == 16` 최우선 추론, 구 19/15/8피처 하위 호환).

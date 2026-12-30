@@ -43,27 +43,70 @@ def atomic_xgb_save(model, path):
 STAGING_DIR = os.path.join(MODEL_DIR, '.staging')
 
 
-def promote_staged_bundle(input_size):
-    """[v59.3] 스테이징된 5개 모델 파일을 로드 검증한 뒤 한 번에 운영 디렉터리로 원자적 교체"""
+def _calc_daily_ic(preds, y_true, dates):
+    df_e = pd.DataFrame({'d': dates, 'p': preds, 'y': y_true})
+    d_ics = []
+    for _, g in df_e.groupby('d'):
+        if len(g) < 20 or np.std(g['p'].values) < 1e-9:
+            continue
+        ic_d, _ = spearmanr(g['p'].values, g['y'].values)
+        if not np.isnan(ic_d):
+            d_ics.append(float(ic_d))
+    return float(np.mean(d_ics)) if d_ics else 0.0
+
+
+def promote_staged_bundle(input_size, X5_va_t=None, X20_va_t=None, X_val_xgb=None, y_va=None, d_va=None):
+    """[v59.4] 스테이징된 5개 모델 파일을 로드 검증 + 기존 모델 대비 DailyIC 성능 비교 후 원자적 교체"""
     names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
     for fname in names:
         p = os.path.join(STAGING_DIR, fname)
         if not os.path.exists(p) or os.path.getsize(p) <= 0:
             raise RuntimeError(f"Missing or empty staged artifact: {p}")
 
-    # 로드 검증 (운영 파일 덮어쓰기 전 5개 전체 호환성 확인)
+    # 1) 새 스테이징 세트 로드 검증
     sc = joblib.load(os.path.join(STAGING_DIR, 'stock_scaler.gz'))
     n_feat = int(getattr(sc, 'n_features_in_', input_size))
-    m_l = StockLSTM(input_size=n_feat)
+    m_l = StockLSTM(input_size=n_feat).eval()
     m_l.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_lstm_v1.pth'), map_location='cpu'))
-    m_t = StockTCN(input_size=n_feat)
+    m_t = StockTCN(input_size=n_feat).eval()
     m_t.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_tcn_v1.pth'), map_location='cpu'))
-    m_p = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
+    m_p = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5).eval()
     m_p.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_patchtst_v1.pth'), map_location='cpu'))
     m_x = xgb.XGBRegressor()
     m_x.load_model(os.path.join(STAGING_DIR, 'stock_xgb_v1.json'))
 
-    # 모두 통과 시에만 한 번에 운영 경로로 교체
+    # 2) 성능 게이트: 기존 운영 세트가 동일 피처/아키텍처로 로드되면 DailyIC 비교 (현저한 퇴행 시 교체 중단)
+    if X5_va_t is not None and X20_va_t is not None and X_val_xgb is not None and y_va is not None and d_va is not None:
+        new_l = predict_batched(m_l, X5_va_t)
+        new_t = predict_batched(m_t, X5_va_t)
+        new_p = predict_batched(m_p, X20_va_t)
+        new_x = m_x.predict(X_val_xgb)
+        new_ens = (new_l * 0.15) + (new_t * 0.40) + (new_p * 0.25) + (new_x * 0.20)
+        new_dic = _calc_daily_ic(new_ens, y_va, d_va)
+        try:
+            old_sc = joblib.load(os.path.join(MODEL_DIR, 'stock_scaler.gz'))
+            old_nf = int(getattr(old_sc, 'n_features_in_', -1))
+            if old_nf == n_feat:
+                ol = StockLSTM(input_size=old_nf).eval()
+                ol.load_state_dict(torch.load(os.path.join(MODEL_DIR, 'stock_lstm_v1.pth'), map_location='cpu'))
+                ot = StockTCN(input_size=old_nf).eval()
+                ot.load_state_dict(torch.load(os.path.join(MODEL_DIR, 'stock_tcn_v1.pth'), map_location='cpu'))
+                op = StockPatchTST(input_size=old_nf, seq_len=20, patch_len=5).eval()
+                op.load_state_dict(torch.load(os.path.join(MODEL_DIR, 'stock_patchtst_v1.pth'), map_location='cpu'))
+                ox = xgb.XGBRegressor()
+                ox.load_model(os.path.join(MODEL_DIR, 'stock_xgb_v1.json'))
+                if int(getattr(ox, 'n_features_in_', -1)) == X_val_xgb.shape[1]:
+                    old_ens = (predict_batched(ol, X5_va_t) * 0.15) + (predict_batched(ot, X5_va_t) * 0.40) + (predict_batched(op, X20_va_t) * 0.25) + (ox.predict(X_val_xgb) * 0.20)
+                    old_dic = _calc_daily_ic(old_ens, y_va, d_va)
+                    print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f}")
+                    if new_dic < old_dic - 0.015:
+                        raise RuntimeError(f"Rejected candidate bundle (regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
+        except RuntimeError:
+            raise
+        except Exception as ce:
+            print(f">>> [Promotion Gate] Live model comparison skipped ({ce}) -> promoting validated bundle")
+
+    # 3) 모두 통과 시에만 한 번에 운영 경로로 교체
     for fname in names:
         os.replace(os.path.join(STAGING_DIR, fname), os.path.join(MODEL_DIR, fname))
     print(f">>> [Bundle Promoted] All 5 artifacts verified & atomically promoted to {MODEL_DIR}")
@@ -88,7 +131,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
         """
         df_inv = pd.read_sql(query_inv, conn)
 
-        # Covering Index(idx_stock_time: stock_code, captured_at + PK id) 기반 초고속 추출
+        # Covering Index(idx_stock_time) 기반 추출 (365일 틱 + 영구 백업 daily_program_archive 병합)
         query_intra = """
             SELECT h.stock_code,
                    DATE_FORMAT(h.captured_at, '%Y%m%d') AS bsop_date,
@@ -99,19 +142,30 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
             JOIN (
                 SELECT MAX(id) AS max_id
                 FROM stock_intraday_history
-                WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 180 DAY)
+                WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 365 DAY)
                 GROUP BY stock_code, DATE(captured_at)
             ) t ON h.id = t.max_id
             WHERE h.price > 0 AND h.volume > 0
             ORDER BY h.stock_code, bsop_date ASC
         """
         df_intra = pd.read_sql(query_intra, conn)
+        try:
+            df_arch = pd.read_sql("""
+                SELECT stock_code, bsop_date, close_price, COALESCE(program_net_buy, 0) AS program_net_buy, volume
+                FROM daily_program_archive
+                WHERE close_price > 0 AND volume > 0
+            """, conn)
+            if not df_arch.empty:
+                df_intra = pd.concat([df_arch, df_intra], ignore_index=True).drop_duplicates(
+                    subset=['stock_code', 'bsop_date'], keep='last'
+                ).sort_values(['stock_code', 'bsop_date']).reset_index(drop=True)
+        except Exception:
+            pass
     finally:
         conn.close()
 
     if len(df_inv) == 0 and len(df_intra) == 0:
-        print(">>> [Error] Not enough data to train.")
-        return None
+        raise RuntimeError("Not enough data to train (both investor and intraday tables empty)")
 
     df_inv['bsop_date'] = df_inv['bsop_date'].astype(str)
     df_intra['bsop_date'] = df_intra['bsop_date'].astype(str)
@@ -408,8 +462,8 @@ def train():
     atomic_xgb_save(xgb_meta, os.path.join(STAGING_DIR, "stock_xgb_v1.json"))
     print(f">>> [Success] Standalone XGBoost staged (best_iter={xgb_meta.best_iteration}, n_features={X_train_xgb.shape[1]})")
 
-    # 5개 모델 세트 전체 로드 검증 통과 시에만 운영 디렉터리로 원자적 교체
-    promote_staged_bundle(input_size)
+    # 5개 모델 세트 전체 로드 검증 + DailyIC 성능 게이트 통과 시에만 운영 디렉터리로 원자적 교체
+    promote_staged_bundle(input_size, X5_va_t, X20_va_t, X_val_xgb, y_va, d_va)
 
     # --- [3/3] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
     print("\n=== [3/3] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")

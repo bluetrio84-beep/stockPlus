@@ -327,7 +327,8 @@ class AIEngine:
 
     def get_ensemble_score_details(self, stock_code, curr_price, curr_f=0, curr_vol=0,
                                    curr_pgm=0, curr_inst=0, mkt_ret_1d=0.0,
-                                   inv_df=None, intra_df=None, mkt_ret_map=None, mkt_ret_5d_map=None):
+                                   inv_df=None, intra_df=None, mkt_ret_map=None, mkt_ret_5d_map=None,
+                                   bar_date=None):
         """
         [v55.0] QLTX 4대 앙상블 (LSTM, TCN, PatchTST, XGB) 초과수익률 예측 추론 엔진
         - 공용 compute_stock_features()로 학습/추론 100% 동일 12피처 적용
@@ -336,7 +337,8 @@ class AIEngine:
         """
         neutral = {
             'total': 50.0, 'lstm': 50.0, 'tcn': 50.0, 'patchtst': 50.0, 'xgb': 50.0,
-            'pred_lstm': 0.0, 'pred_tcn': 0.0, 'pred_patchtst': 0.0, 'pred_xgb': 0.0
+            'pred_lstm': 0.0, 'pred_tcn': 0.0, 'pred_patchtst': 0.0, 'pred_xgb': 0.0,
+            'ok_lstm': False, 'ok_tcn': False, 'ok_patchtst': False, 'ok_xgb': False,
         }
         if self.lstm_model is None or self.scaler is None:
             return neutral
@@ -402,13 +404,13 @@ class AIEngine:
             for col in ['close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']:
                 past_df[col] = pd.to_numeric(past_df[col], errors='coerce').fillna(0.0).astype(float)
 
-            # 실시간 당일 틱 반영 (같은 날짜가 이미 있으면 덮어쓰고, 없으면 추가)
-            today_str = datetime.now(self.tz).strftime('%Y%m%d')
+            # [v59.4] 스냅샷 실제 거래일(bar_date) 기준 반영 (07:00 개장 전 전일 봉 중복 복제 방지)
+            ref_date_str = str(bar_date).replace('-', '')[:8] if bar_date else datetime.now(self.tz).strftime('%Y%m%d')
             if curr_price > 0 and curr_vol > 0:
                 last_f = float(curr_f) if curr_f else 0.0
                 last_i = float(curr_inst) if curr_inst else 0.0
                 last_p = float(curr_pgm) if curr_pgm else 0.0
-                if len(past_df) > 0 and past_df.iloc[-1]['bsop_date'] == today_str:
+                if len(past_df) > 0 and past_df.iloc[-1]['bsop_date'] == ref_date_str:
                     idx = past_df.index[-1]
                     past_df.loc[idx, 'close_price'] = float(curr_price)
                     past_df.loc[idx, 'volume'] = float(curr_vol)
@@ -418,9 +420,9 @@ class AIEngine:
                         past_df.loc[idx, 'foreign_net_buy'] = last_f
                     if last_i != 0.0:
                         past_df.loc[idx, 'institution_net_buy'] = last_i
-                else:
+                elif len(past_df) == 0 or ref_date_str > str(past_df.iloc[-1]['bsop_date']):
                     today_row = {
-                        'bsop_date': today_str,
+                        'bsop_date': ref_date_str,
                         'close_price': float(curr_price),
                         'volume': float(curr_vol),
                         'foreign_net_buy': last_f,
@@ -459,52 +461,68 @@ class AIEngine:
             scaled_seq20 = self.scaler.transform(seq20_df.values.astype(np.float32))
             input_tensor20 = torch.FloatTensor(scaled_seq20).unsqueeze(0)
 
-            # 3. 앙상블 추론 (LSTM, TCN, PatchTST)
+            # 3. 앙상블 추론 (LSTM, TCN, PatchTST) — [v59.4] 모델별 성공 플래그 분리
+            ok_lstm = ok_tcn = ok_patchtst = ok_xgb = False
+            lstm_pred = tcn_pred = patchtst_pred = xgb_pred = 0.0
             with torch.no_grad():
                 try:
                     lstm_pred = float(self.lstm_model(input_tensor).item())
+                    ok_lstm = np.isfinite(lstm_pred)
+                    if not ok_lstm: lstm_pred = 0.0
                 except Exception:
                     lstm_pred = 0.0
 
                 try:
-                    tcn_pred = float(self.tcn_model(input_tensor).item()) if self.tcn_model is not None else lstm_pred
+                    if self.tcn_model is not None:
+                        tcn_pred = float(self.tcn_model(input_tensor).item())
+                        ok_tcn = np.isfinite(tcn_pred)
+                        if not ok_tcn: tcn_pred = 0.0
                 except Exception:
-                    tcn_pred = lstm_pred
+                    tcn_pred = 0.0
 
                 try:
-                    patchtst_pred = float(self.patchtst_model(input_tensor20).item()) if self.patchtst_model is not None else lstm_pred
+                    if self.patchtst_model is not None:
+                        patchtst_pred = float(self.patchtst_model(input_tensor20).item())
+                        ok_patchtst = np.isfinite(patchtst_pred)
+                        if not ok_patchtst: patchtst_pred = 0.0
                 except Exception as ex:
                     print(f"> [AIEngine] PatchTST inference error ({stock_code}): {ex}")
-                    patchtst_pred = lstm_pred
+                    patchtst_pred = 0.0
 
             # 4. XGBoost (v59.3: 순수 16피처 단독 추론 우선, 구 19/15/8피처 스태킹 모델 하위 호환)
-            xgb_pred = (lstm_pred + tcn_pred + patchtst_pred) / 3.0
             if self.xgb_model is not None:
                 try:
                     n_meta = int(getattr(self.xgb_model, 'n_features_in_', 0))
                     if n_meta == len(seq_df.columns):
                         xgb_pred = float(self.xgb_model.predict(np.array([scaled_seq[-1, :]], dtype=np.float32))[0])
+                        ok_xgb = np.isfinite(xgb_pred)
                     elif n_meta == 3 + len(seq_df.columns):
                         meta_features = [lstm_pred, tcn_pred, patchtst_pred] + list(scaled_seq[-1, :])
                         xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
+                        ok_xgb = np.isfinite(xgb_pred)
                     elif n_meta == 15 and len(seq_df.columns) >= 12:
                         meta_features = [lstm_pred, tcn_pred, patchtst_pred] + list(scaled_seq[-1, :12])
                         xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
+                        ok_xgb = np.isfinite(xgb_pred)
                     elif n_meta == 8:
                         meta_features = [lstm_pred, tcn_pred] + list(scaled_seq[-1, :])
                         xgb_pred = float(self.xgb_model.predict(np.array([meta_features], dtype=np.float32))[0])
+                        ok_xgb = np.isfinite(xgb_pred)
+                    if not ok_xgb: xgb_pred = 0.0
                 except Exception:
-                    pass
+                    xgb_pred = 0.0
 
-            # 5. 단건 호출용 폴백 스코어 (배치 추론 시 analyze_next_leaders가 횡단면 Z-score로 재보정)
+            # 5. 단건 호출용 폴백 스코어 (배치 추론 시 analyze_next_leaders가 횡단면 Z-score + 성공 모델 재정규화)
             def calc_score(pred_ret):
                 return round(max(5.0, min(95.0, 50.0 + (pred_ret * 6.0))), 1)
 
-            l_score = calc_score(lstm_pred)
-            t_score = calc_score(tcn_pred)
-            p_score = calc_score(patchtst_pred)
-            x_score = calc_score(xgb_pred)
-            tot_score = round((l_score * 0.25) + (t_score * 0.15) + (p_score * 0.25) + (x_score * 0.35), 1)
+            l_score = calc_score(lstm_pred) if ok_lstm else 50.0
+            t_score = calc_score(tcn_pred) if ok_tcn else 50.0
+            p_score = calc_score(patchtst_pred) if ok_patchtst else 50.0
+            x_score = calc_score(xgb_pred) if ok_xgb else 50.0
+            w_pairs = [(l_score, 0.25, ok_lstm), (t_score, 0.15, ok_tcn), (p_score, 0.25, ok_patchtst), (x_score, 0.35, ok_xgb)]
+            w_sum = sum(w for _, w, ok in w_pairs if ok)
+            tot_score = round(sum(s * w for s, w, ok in w_pairs if ok) / w_sum, 1) if w_sum > 0 else 50.0
 
             return {
                 'total': tot_score,
@@ -516,6 +534,10 @@ class AIEngine:
                 'pred_tcn': tcn_pred,
                 'pred_patchtst': patchtst_pred,
                 'pred_xgb': xgb_pred,
+                'ok_lstm': ok_lstm,
+                'ok_tcn': ok_tcn,
+                'ok_patchtst': ok_patchtst,
+                'ok_xgb': ok_xgb,
             }
         except Exception:
             return neutral

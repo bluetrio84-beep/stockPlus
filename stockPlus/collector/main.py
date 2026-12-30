@@ -423,11 +423,33 @@ def main():
     last_next_leader_mid_date = ""
     last_next_leader_close_date = "" 
     last_magazine_date = ""
+    next_magazine_attempt = 0.0
     last_snapshot_date = "" 
     last_re_tx_hour = -1
     last_reb_date = ""
     last_kb_date = ""
     last_blackbox_ts = 0.0
+
+    def generate_magazine_if_due(schedule_date):
+        nonlocal last_magazine_date, next_magazine_attempt
+        current = datetime.now(mega.tz)
+        if (current.strftime('%Y-%m-%d') != schedule_date
+                or (current.hour, current.minute) < (8, 25)
+                or last_magazine_date == schedule_date
+                or time.monotonic() < next_magazine_attempt):
+            return
+
+        mega.log_to_db("INFO", f"[리포트] 데일리 매거진 발행 확인 (실제 {current:%H:%M:%S})")
+        success = run_subtask(
+            ["python3", "daily_magazine_generator.py", "--date", schedule_date, "--if-missing"],
+            timeout_sec=300, label="데일리매거진", mega=mega,
+        )
+        if success:
+            last_magazine_date = schedule_date
+            mega.log_to_db("INFO", "[리포트] 데일리 매거진 발행 확인 완료")
+        else:
+            next_magazine_attempt = time.monotonic() + 600
+            mega.log_to_db("WARN", "[리포트] 데일리 매거진 생성 실패. 10분 후 재시도 가능")
 
     def already_logged_today(keyword, date_str):
         try:
@@ -464,12 +486,18 @@ def main():
 
             # [v18.3] 주말(토:5, 일:6) 완전 정지 로직 (v19.4 주말 최적화 추가)
             if now_weekday >= 5 and policy['weekend'] == 'N':
-                # [v53.0] 일요일 20:30 ~ 20:35 주간 축적 데이터 기반 AI 3대 모델(LSTM, TCN, XGBoost) 전면 재학습 (Self-Evolution)
+                # [v53.0 / v59.4] 일요일 20:30 ~ 20:35 주간 AI 재학습 (실패/리로드 결과 정확히 분기 로깅)
                 if now_weekday == 6 and now_hour == 20 and 30 <= now_min <= 35:
                     mega.log_to_db("INFO", "[지능진화] 주말 QLTX 4대 AI 앙상블 모델 정기 딥러닝 재학습 시작 (train_model.py)")
-                    run_subtask(["python3", "train_model.py"], timeout_sec=1800, label="AI모델재학습", mega=mega)
-                    next_engine.reload_models_if_updated(force=True)
-                    mega.log_to_db("INFO", "[지능진화] 주말 QLTX 4대 AI 앙상블 모델 재학습 완료 및 메모리 핫리로드 성공")
+                    train_ok = run_subtask(["python3", "train_model.py"], timeout_sec=1800, label="AI모델재학습", mega=mega)
+                    if not train_ok:
+                        mega.log_to_db("ERROR", "[지능진화실패] train_model.py 실패 또는 타임아웃 — 기존 운영 모델 유지")
+                    else:
+                        reloaded = next_engine.reload_models_if_updated(force=True)
+                        if reloaded:
+                            mega.log_to_db("INFO", "[지능진화] 주말 QLTX 4대 AI 앙상블 모델 재학습 완료 및 메모리 핫리로드 성공")
+                        else:
+                            mega.log_to_db("ERROR", "[지능진화실패] 재학습 종료 후 모델 핫리로드 실패 — 로그/스테이징 확인 필요")
                     time.sleep(360) # 중복 실행 방지 (6분 휴식)
 
                 # [v19.4] 일요일 21:00 ~ 21:05 사이에 차주 가중치 자동 최적화 수행
@@ -620,12 +648,8 @@ def main():
             #         mega.log_to_db("INFO", "[스냅샷] Next Leaders 랭킹 리스트 캡처 시작 (07시 20분)")
             #         run_subtask(["python3", "snapshot_engine.py", "--mode", "ranking"], timeout_sec=120, label="랭킹스냅샷", mega=mega)
 
-            # 6. [08:25] 데일리 리포트 매거진 생성 (네이버 증권 리서치 통합 요약 - 유튜브 수집 직전)
-            if now_hour == 8 and 25 <= now_min <= 29:
-                if last_magazine_date != now_str:
-                    mega.log_to_db("INFO", "[리포트] 데일리 매거진 생성 시작 (08시 25분)")
-                    run_subtask(["python3", "snapshot_engine.py", "--mode", "trigger_report"], timeout_sec=300, label="데일리매거진", mega=mega)
-                    last_magazine_date = now_str
+            # 6. [08:25 이후] 미발행 매거진 생성
+            generate_magazine_if_due(now_str)
 
             # [v16.1] 08:30 유튜브 프리미엄 인텔리전스 수집 (평일/공휴일 공통)
             if now_hour == 8 and 30 <= now_min <= 35:
@@ -664,6 +688,7 @@ def main():
 
                 # [재발방지] Playwright 크롤링 사이클을 서브프로세스로 격리 실행 (최대 12분 타임아웃)
                 run_subtask(["python3", "main.py", "--run-realtime-cycle"], timeout_sec=720, label="통합수집사이클", mega=mega)
+                generate_magazine_if_due(now_str)
                 time.sleep(interval)
             else:
                 time.sleep(60) 

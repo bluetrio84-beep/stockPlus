@@ -1518,7 +1518,7 @@ public class StockAnalyticsController {
                     "ORDER BY run_at DESC LIMIT 60");
             int sampleRuns = recentRuns.size();
             int gradedRuleCnt = 0, gradedAiCnt = 0, gradedRuns = 0;
-            double ruleSum = 0.0, aiSum = 0.0;
+            double pairedRuleAvgSum = 0.0, pairedAiAvgSum = 0.0;
             Map<String, Map<String, Double>> closeCache = new HashMap<>();
 
             for (Map<String, Object> rr : recentRuns) {
@@ -1538,12 +1538,12 @@ public class StockAnalyticsController {
                 List<Map<String, Object>> aRows = jdbcTemplate.queryForList(
                         "SELECT stock_code, price_at_recom FROM ai_next_leaders_history WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? AND is_top10 = 'Y'", rAt);
                 int runRCnt = 0, runACnt = 0;
+                double runRSum = 0.0, runASum = 0.0;
                 for (Map<String, Object> row : rRows) {
                     Double cl = cMap.get(String.valueOf(row.get("stock_code")));
                     double recom = toDouble(row.get("price_at_recom"));
                     if (cl != null && cl > 0 && recom > 0) {
-                        ruleSum += ((cl - recom) / recom) * 100.0;
-                        gradedRuleCnt++;
+                        runRSum += ((cl - recom) / recom) * 100.0;
                         runRCnt++;
                     }
                 }
@@ -1551,20 +1551,26 @@ public class StockAnalyticsController {
                     Double cl = cMap.get(String.valueOf(row.get("stock_code")));
                     double recom = toDouble(row.get("price_at_recom"));
                     if (cl != null && cl > 0 && recom > 0) {
-                        aiSum += ((cl - recom) / recom) * 100.0;
-                        gradedAiCnt++;
+                        runASum += ((cl - recom) / recom) * 100.0;
                         runACnt++;
                     }
                 }
-                if (runRCnt > 0 && runACnt > 0) gradedRuns++;
+                // [v59.4] 양쪽 모두 채점된 동일 회차(pair)만 평균 비교에 반영 (한쪽 편향 제거)
+                if (runRCnt > 0 && runACnt > 0) {
+                    pairedRuleAvgSum += (runRSum / runRCnt);
+                    pairedAiAvgSum += (runASum / runACnt);
+                    gradedRuleCnt += runRCnt;
+                    gradedAiCnt += runACnt;
+                    gradedRuns++;
+                }
             }
             s.put("sampleRuns", sampleRuns);
             s.put("gradedRuns", gradedRuns);
             s.put("gradedRuleCount", gradedRuleCnt);
             s.put("gradedAiCount", gradedAiCnt);
-            if (gradedRuleCnt > 0 && gradedAiCnt > 0) {
-                double rAvg = ruleSum / gradedRuleCnt;
-                double aAvg = aiSum / gradedAiCnt;
+            if (gradedRuns > 0) {
+                double rAvg = pairedRuleAvgSum / gradedRuns;
+                double aAvg = pairedAiAvgSum / gradedRuns;
                 s.put("ruleAvgRet", round2(rAvg));
                 s.put("aiAvgRet", round2(aAvg));
                 s.put("diffPct", round2(aAvg - rAvg));

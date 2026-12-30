@@ -547,14 +547,14 @@ class NextLeaderEngine(AIEngine):
 
             print(f">>> [NextLeader v55.3] Mode: {strategy_mode} (Q:{int(weight_algo*100)}% AI:{int(weight_ai*100)}% S:{int(weight_smart*100)}%) | Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%) | mkt_ret_1d={curr_mkt_ret_1d:+.2f}%")
 
-            # 52주 고가 보강 (stock_master 4건 -> intraday 180일 + daily_stock_investor MAX 보충)
+            # [v59.4] 52주 고가 (정확히 최근 365일 범위로 제한 — 오래된 고점 혼입으로 과열 필터 우회 방지)
             h52_map = {}
             try:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
                     cursor.execute("""
                         SELECT stock_code, MAX(price) AS max_p
                         FROM stock_intraday_history
-                        WHERE price > 0 AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 180 DAY)
+                        WHERE price > 0 AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 365 DAY)
                         GROUP BY stock_code
                     """)
                     for row in cursor.fetchall():
@@ -563,6 +563,7 @@ class NextLeaderEngine(AIEngine):
                         SELECT stock_code, MAX(close_price) AS max_p
                         FROM daily_stock_investor
                         WHERE close_price > 0
+                          AND bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 365 DAY), '%Y%m%d')
                         GROUP BY stock_code
                     """)
                     for row in cursor.fetchall():
@@ -677,12 +678,14 @@ class NextLeaderEngine(AIEngine):
                 # A. 퀀트 점수 (Q) - 진짜 직전 거래일 대비 + 중기 MA60 골크/완전정배열
                 algo_score, reason = self.calculate_turnaround_score(curr, prev, ma60_info=ma60_map.get(code))
 
-                # B. AI 모델 점수 (L, T, P, X) - 당일 프로그램 수급 & 시장 레짐(1d/5d) 반영
+                # B. AI 모델 점수 (L, T, P, X) - 당일 프로그램 수급 & 시장 레짐(1d/5d) & 실제 스냅샷 날짜 반영
+                snap_bar_date = pd.to_datetime(curr['captured_at']).strftime('%Y%m%d') if curr.get('captured_at') is not None else None
                 e_data = self.get_ensemble_score_details(
                     code, curr_price, curr_f=0, curr_vol=curr_vol,
                     curr_pgm=curr_pgm, curr_inst=0, mkt_ret_1d=curr_mkt_ret_1d,
                     inv_df=inv_groups.get(code), intra_df=intra_groups.get(code),
-                    mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map
+                    mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map,
+                    bar_date=snap_bar_date
                 )
 
                 # C. 실적 가점 (F-Boost)
@@ -770,12 +773,20 @@ class NextLeaderEngine(AIEngine):
                 rsi = cand['rsi']
                 price = cand['price']
 
-                lstm_f = max(0.0, min(100.0, cal_l[i] + f_boost))
-                tcn_f = max(0.0, min(100.0, cal_t[i] + f_boost))
-                patch_f = max(0.0, min(100.0, cal_p[i] + f_boost))
-                xgb_f = max(0.0, min(100.0, cal_x[i] + f_boost))
+                ed = cand['e_data']
+                ok_l = bool(ed.get('ok_lstm', True))
+                ok_t = bool(ed.get('ok_tcn', True))
+                ok_p = bool(ed.get('ok_patchtst', True))
+                ok_x = bool(ed.get('ok_xgb', True))
+                lstm_f = max(0.0, min(100.0, cal_l[i] + f_boost)) if ok_l else 50.0
+                tcn_f = max(0.0, min(100.0, cal_t[i] + f_boost)) if ok_t else 50.0
+                patch_f = max(0.0, min(100.0, cal_p[i] + f_boost)) if ok_p else 50.0
+                xgb_f = max(0.0, min(100.0, cal_x[i] + f_boost)) if ok_x else 50.0
 
-                e_score = (lstm_f * w_l) + (tcn_f * w_t) + (patch_f * w_p) + (xgb_f * w_x)
+                # [v59.4] 실패 모델은 집계에서 제외하고 정상 모델 가중치만 재정규화
+                active_pairs = [(lstm_f, w_l, ok_l), (tcn_f, w_t, ok_t), (patch_f, w_p, ok_p), (xgb_f, w_x, ok_x)]
+                w_active_sum = sum(w for _, w, ok in active_pairs if ok)
+                e_score = (sum(s * w for s, w, ok in active_pairs if ok) / w_active_sum) if w_active_sum > 0 else 50.0
                 # [v55.3] 전략 모드 연동 3축 직접 합산 (SmartMoney 20% 고정, 이중가산 없음)
                 total_score = max(0.0, min(100.0, (algo_score * weight_algo) + (e_score * weight_ai) + (s_score * weight_smart)))
 
@@ -976,56 +987,95 @@ class NextLeaderEngine(AIEngine):
 
     def optimize_weights(self):
         """
-        [v55.2] 주말 자동 가중치 최적화 (Spearman Rank IC 기반)
-        최근 30일 채점 완료 표본(최소 40건)에서 모델별 예측점수와 실제 3거래일 수익률 간 Rank IC로 비중 산출.
-        표본 부족 또는 전 모델 IC <= 0 시 검증된 OOF 기본 가중치(L:20% T:30% P:25% X:25%) 유지.
+        [v59.4] 주말 자동 가중치 최적화 (ai_next_leaders_history 회차별 T+3 Rank IC 기반)
+        - 오전/점심/오후 모든 회차를 동일 비중으로 평가 (당일 덮어쓰기 유실 방지)
+        - 표본 부족(n<40 또는 채점 회차<3) 또는 전 모델 IC<=0 시 현재 DB 설정을 그대로 유지(덮어쓰기 금지)
+        - 변경 시 가중치 합계가 정확히 100%가 되도록 최대잔여(largest-remainder) 보정
         """
-        print(">>> [Auto-Optimization v55.2] Starting Rank-IC AI Weight Optimization...")
+        print(">>> [Auto-Optimization v59.4] Starting Per-Run History Rank-IC AI Weight Optimization...")
         MIN_SAMPLES = 40
+        MIN_RUNS = 3
         try:
             if not self.conn or not self.conn.open: self.connect()
             with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
                 cursor.execute("""
-                    SELECT lstm_score, tcn_score, patchtst_score, xgb_score,
-                           ((price_after_3d - price_at_recom) / price_at_recom * 100.0) AS ret_3d
-                    FROM ai_next_leaders
-                    WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-                      AND hit_result IN ('SUCCESS', 'FAIL')
-                      AND price_at_recom > 0 AND price_after_3d > 0
-                      AND NOT (lstm_score = tcn_score AND tcn_score = patchtst_score AND patchtst_score = xgb_score)
+                    WITH RECURSIVE offs(n) AS (
+                        SELECT 1 UNION ALL SELECT n + 1 FROM offs WHERE n < 20
+                    ),
+                    runs AS (
+                        SELECT DISTINCT run_at FROM ai_next_leaders_history
+                        WHERE run_at >= DATE_SUB(NOW(), INTERVAL 35 DAY)
+                    ),
+                    run_t3 AS (
+                        SELECT r.run_at,
+                               DATE_FORMAT(DATE_ADD(DATE(r.run_at), INTERVAL o.n DAY), '%Y%m%d') AS t3_date,
+                               ROW_NUMBER() OVER (PARTITION BY r.run_at ORDER BY o.n ASC) AS rn
+                        FROM runs r
+                        JOIN offs o ON DAYOFWEEK(DATE_ADD(DATE(r.run_at), INTERVAL o.n DAY)) NOT IN (1, 7)
+                                   AND DATE_ADD(DATE(r.run_at), INTERVAL o.n DAY) NOT IN (SELECT holiday_date FROM market_holidays)
+                    )
+                    SELECT DATE_FORMAT(h.run_at, '%Y-%m-%d %H:%i:%s') AS run_at,
+                           h.lstm_score, h.tcn_score, h.patchtst_score, h.xgb_score,
+                           ((d.close_price - h.price_at_recom) / h.price_at_recom * 100.0) AS ret_3d
+                    FROM ai_next_leaders_history h
+                    JOIN run_t3 t ON h.run_at = t.run_at AND t.rn = 3
+                    JOIN daily_stock_investor d ON d.stock_code COLLATE utf8mb4_unicode_ci = h.stock_code COLLATE utf8mb4_unicode_ci
+                                               AND d.bsop_date = t.t3_date
+                                               AND d.close_price > 0
+                    WHERE h.price_at_recom > 0
+                      AND NOT (h.lstm_score = h.tcn_score AND h.tcn_score = h.patchtst_score AND h.patchtst_score = h.xgb_score)
                 """)
                 rows = cursor.fetchall()
 
             n_samples = len(rows)
-            ics = {'lstm': 0.0, 'tcn': 0.0, 'patchtst': 0.0, 'xgb': 0.0}
-            if n_samples >= MIN_SAMPLES:
+            run_ics = {'lstm': [], 'tcn': [], 'patchtst': [], 'xgb': []}
+            if rows:
                 df_ev = pd.DataFrame(rows)
-                y_ret = pd.to_numeric(df_ev['ret_3d'], errors='coerce').fillna(0.0).values
-                for key, col in [('lstm', 'lstm_score'), ('tcn', 'tcn_score'), ('patchtst', 'patchtst_score'), ('xgb', 'xgb_score')]:
-                    x_s = pd.to_numeric(df_ev[col], errors='coerce').fillna(50.0).values
-                    ic, _ = spearmanr(x_s, y_ret)
-                    ics[key] = 0.0 if np.isnan(ic) else float(ic)
+                for _, grp in df_ev.groupby('run_at'):
+                    if len(grp) < 8:
+                        continue
+                    y_ret = pd.to_numeric(grp['ret_3d'], errors='coerce').fillna(0.0).values
+                    for key, col in [('lstm', 'lstm_score'), ('tcn', 'tcn_score'), ('patchtst', 'patchtst_score'), ('xgb', 'xgb_score')]:
+                        x_s = pd.to_numeric(grp[col], errors='coerce').fillna(50.0).values
+                        if np.std(x_s) < 1e-6:
+                            continue
+                        ic, _ = spearmanr(x_s, y_ret)
+                        if not np.isnan(ic):
+                            run_ics[key].append(float(ic))
 
-                pos_ics = {k: max(0.0, v) for k, v in ics.items()}
-                sum_pos = sum(pos_ics.values())
-                if sum_pos > 0.01:
-                    # 최소 10% 바닥 + 양의 Rank IC 비례 배분
-                    raw_w = {k: 10.0 + (v / sum_pos) * 60.0 for k, v in pos_ics.items()}
-                    new_l = int(round(raw_w['lstm']))
-                    new_t = int(round(raw_w['tcn']))
-                    new_p = int(round(raw_w['patchtst']))
-                    new_x = max(10, 100 - new_l - new_t - new_p)
-                    mode_tag = "Rank IC 비례"
-                else:
-                    new_l, new_t, new_p, new_x = 20, 30, 25, 25
-                    mode_tag = "OOF 기본값(전 모델 IC≤0)"
-            else:
-                new_l, new_t, new_p, new_x = 20, 30, 25, 25
-                mode_tag = f"OOF 기본값(표본 부족 {n_samples}/{MIN_SAMPLES})"
+            n_runs = max((len(v) for v in run_ics.values()), default=0)
+            ics = {k: (float(np.mean(v)) if v else 0.0) for k, v in run_ics.items()}
 
-            best_model = max(ics, key=ics.get).upper() if n_samples >= MIN_SAMPLES else "TCN"
+            if n_samples < MIN_SAMPLES or n_runs < MIN_RUNS:
+                msg = f"[가중치유지] 표본 부족으로 현재 설정 유지 (회차 {n_runs}/{MIN_RUNS}, 건수 {n_samples}/{MIN_SAMPLES})"
+                with self.conn.cursor() as cursor:
+                    cursor.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('INFO', %s, NOW())", (msg,))
+                self.conn.commit()
+                print(f">>> {msg}")
+                return True
+
+            pos_ics = {k: max(0.0, v) for k, v in ics.items()}
+            sum_pos = sum(pos_ics.values())
+            if sum_pos <= 0.01:
+                ic_info = f"L({ics['lstm']:+.3f}), T({ics['tcn']:+.3f}), P({ics['patchtst']:+.3f}), X({ics['xgb']:+.3f})"
+                msg = f"[가중치유지] 전 모델 Rank IC<=0 ({ic_info}, n={n_samples}, {n_runs}회차) → 현재 설정 유지"
+                with self.conn.cursor() as cursor:
+                    cursor.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('INFO', %s, NOW())", (msg,))
+                self.conn.commit()
+                print(f">>> {msg}")
+                return True
+
+            # 최소 10% 바닥 + 양의 Rank IC 비례 배분 + 최대잔여 방식(합계 정확히 100%)
+            keys = ['lstm', 'tcn', 'patchtst', 'xgb']
+            raw_w = {k: 10.0 + (pos_ics[k] / sum_pos) * 60.0 for k in keys}
+            floors = {k: int(np.floor(raw_w[k])) for k in keys}
+            rem = 100 - sum(floors.values())
+            for k in sorted(keys, key=lambda kk: (raw_w[kk] - floors[kk]), reverse=True)[:rem]:
+                floors[k] += 1
+            new_l, new_t, new_p, new_x = floors['lstm'], floors['tcn'], floors['patchtst'], floors['xgb']
+            best_model = max(ics, key=ics.get).upper()
             ic_info = f"L({ics['lstm']:+.3f}), T({ics['tcn']:+.3f}), P({ics['patchtst']:+.3f}), X({ics['xgb']:+.3f})"
-            tuning_reason = f"[{best_model} 강세 | {mode_tag}] 최근 30일 n={n_samples} Rank IC: {ic_info} | 조정 비중: L:{new_l}% T:{new_t}% P:{new_p}% X:{new_x}%"
+            tuning_reason = f"[{best_model} 강세 | 회차별 Rank IC] {n_runs}회차 n={n_samples} IC: {ic_info} | 조정 비중: L:{new_l}% T:{new_t}% P:{new_p}% X:{new_x}%"
 
             with self.conn.cursor() as cursor:
                 cursor.execute("SET NAMES utf8mb4")
