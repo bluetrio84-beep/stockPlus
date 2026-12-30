@@ -727,19 +727,30 @@ class NextLeaderEngine(AIEngine):
             if not raw_candidates:
                 return 0
 
-            # 2차 패스: 횡단면 Z-score 캘리브레이션 (58~67점 뭉침 해소)
-            def calibrate_series(key):
-                vals = np.array([c['e_data'].get(key, 0.0) for c in raw_candidates], dtype=np.float32)
-                mean_v = float(np.mean(vals))
-                std_v = float(np.std(vals))
-                if std_v < 1e-6:
-                    return [max(5.0, min(95.0, 50.0 + float(v) * 6.0)) for v in vals]
-                return [max(5.0, min(95.0, 50.0 + ((float(v) - mean_v) / std_v) * 15.0)) for v in vals]
+            # 2차 패스: 횡단면 Z-score 캘리브레이션 ([v59.6] ok_* 성공 표본만으로 평균·표준편차 산출)
+            def calibrate_series(key, ok_key):
+                ok_vals = [float(c['e_data'].get(key, 0.0)) for c in raw_candidates if c['e_data'].get(ok_key, True)]
+                if not ok_vals:
+                    return [50.0] * len(raw_candidates)
+                arr_ok = np.array(ok_vals, dtype=np.float32)
+                mean_v = float(np.mean(arr_ok))
+                std_v = float(np.std(arr_ok))
+                out = []
+                for c in raw_candidates:
+                    if not c['e_data'].get(ok_key, True):
+                        out.append(50.0)
+                        continue
+                    v = float(c['e_data'].get(key, 0.0))
+                    if std_v < 1e-6:
+                        out.append(max(5.0, min(95.0, 50.0 + v * 6.0)))
+                    else:
+                        out.append(max(5.0, min(95.0, 50.0 + ((v - mean_v) / std_v) * 15.0)))
+                return out
 
-            cal_l = calibrate_series('pred_lstm')
-            cal_t = calibrate_series('pred_tcn')
-            cal_p = calibrate_series('pred_patchtst')
-            cal_x = calibrate_series('pred_xgb')
+            cal_l = calibrate_series('pred_lstm', 'ok_lstm')
+            cal_t = calibrate_series('pred_tcn', 'ok_tcn')
+            cal_p = calibrate_series('pred_patchtst', 'ok_patchtst')
+            cal_x = calibrate_series('pred_xgb', 'ok_xgb')
 
             results = []
             # [v56.8] KIS 모의투자 현재 순보유 종목은 TOP20 탈락 시에도 최신 점수를 강제 기록 (is_top10='N')
@@ -852,9 +863,11 @@ class NextLeaderEngine(AIEngine):
                         'smart_score': s_score
                     })
 
-            # [v55.0] 중복 제거 후 반드시 total 내림차순 재정렬하고 TOP 10 태깅 (+ 보유종목 강제 포함)
-            top_by_total = sorted(results, key=lambda x: x['total'], reverse=True)[:20]
-            high_smart_money = [r for r in results if r['smart_score'] >= 85.0]
+            # [v55.0 / v59.6] 추천 후보에서만 TOP 10 확정 (과열 제외 보유 종목이 TOP 10에 섞이는 것 원천 차단)
+            sorted_results = sorted(results, key=lambda x: x['total'], reverse=True)
+            top10_codes = {item['code'] for item in sorted_results[:10]}
+            top_by_total = sorted_results[:20]
+            high_smart_money = [r for r in sorted_results if r['smart_score'] >= 85.0]
             merged_map = {item['code']: item for item in (top_by_total + high_smart_money + held_forced)}
             final_list = sorted(merged_map.values(), key=lambda x: x['total'], reverse=True)
 
@@ -924,7 +937,7 @@ class NextLeaderEngine(AIEngine):
                 run_at_str = datetime.now(self.tz).strftime('%Y-%m-%d %H:%M:%S')
                 model_ver = 'QLTX-v56.4'
                 try:
-                    xgb_path = os.path.join(MODEL_DIR, 'stock_xgb_v1.json')
+                    xgb_path = os.path.join(self._active_model_dir(), 'stock_xgb_v1.json')
                     if os.path.exists(xgb_path):
                         mt = datetime.fromtimestamp(os.path.getmtime(xgb_path), tz=self.tz)
                         model_ver = f"QLTX-v56.4@{mt.strftime('%Y%m%d-%H%M')}"
@@ -932,7 +945,7 @@ class NextLeaderEngine(AIEngine):
                     pass
                 cursor.execute("DELETE FROM ai_next_leaders WHERE DATE(captured_at) = CURDATE()")
                 for idx, item in enumerate(final_list):
-                    is_top10 = 'Y' if idx < 10 else 'N'
+                    is_top10 = 'Y' if item['code'] in top10_codes else 'N'
                     sql = """INSERT INTO ai_next_leaders
                              (stock_code, stock_name, total_score, algo_score,
                               lstm_score, tcn_score, xgb_score, patchtst_score, ensemble_score,

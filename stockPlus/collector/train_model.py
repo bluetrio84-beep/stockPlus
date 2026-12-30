@@ -55,8 +55,27 @@ def _calc_daily_ic(preds, y_true, dates):
     return float(np.mean(d_ics)) if d_ics else 0.0
 
 
-def promote_staged_bundle(input_size, X5_va_t=None, X20_va_t=None, X_val_xgb=None, y_va=None, d_va=None):
-    """[v59.4] 스테이징된 5개 모델 파일을 로드 검증 + 기존 모델 대비 DailyIC 성능 비교 후 원자적 교체"""
+def _live_model_dir():
+    ptr = os.path.join(MODEL_DIR, 'active_version.txt')
+    if os.path.exists(ptr):
+        try:
+            ver = open(ptr, 'r', encoding='utf-8').read().strip()
+            if ver:
+                vdir = os.path.join(MODEL_DIR, ver)
+                if os.path.isdir(vdir):
+                    return vdir
+        except OSError:
+            pass
+    return MODEL_DIR
+
+
+def _scale_seq3d(X_raw, scaler):
+    n, t, c = X_raw.shape
+    return scaler.transform(X_raw.reshape(-1, c)).reshape(n, t, c).astype(np.float32)
+
+
+def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None):
+    """[v59.6] 버전별 디렉터리에 5개 세트 검증 + 모델별 자체 스케일러 기반 DailyIC 비교 후 active_version.txt 단일 포인터 교체"""
     names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
     for fname in names:
         p = os.path.join(STAGING_DIR, fname)
@@ -75,30 +94,43 @@ def promote_staged_bundle(input_size, X5_va_t=None, X20_va_t=None, X_val_xgb=Non
     m_x = xgb.XGBRegressor()
     m_x.load_model(os.path.join(STAGING_DIR, 'stock_xgb_v1.json'))
 
-    # 2) 성능 게이트: 기존 운영 세트가 동일 피처/아키텍처로 로드되면 DailyIC 비교 (현저한 퇴행 시 교체 중단)
-    if X5_va_t is not None and X20_va_t is not None and X_val_xgb is not None and y_va is not None and d_va is not None:
-        new_l = predict_batched(m_l, X5_va_t)
-        new_t = predict_batched(m_t, X5_va_t)
-        new_p = predict_batched(m_p, X20_va_t)
-        new_x = m_x.predict(X_val_xgb)
-        new_ens = (new_l * 0.15) + (new_t * 0.40) + (new_p * 0.25) + (new_x * 0.20)
-        new_dic = _calc_daily_ic(new_ens, y_va, d_va)
+    # 2) 성능 게이트: 각 모델은 반드시 자기 자신의 스케일러로 변환한 동일 원본 holdout(gate_val)으로 평가
+    if X20_gate_raw is not None and len(X20_gate_raw) > 0 and y_gate is not None and d_gate is not None:
+        X20_new = _scale_seq3d(X20_gate_raw, sc)
+        X20_new_t = torch.FloatTensor(X20_new)
+        X5_new_t = X20_new_t[:, -5:, :]
+        new_ens = (
+            predict_batched(m_l, X5_new_t) * 0.15
+            + predict_batched(m_t, X5_new_t) * 0.40
+            + predict_batched(m_p, X20_new_t) * 0.25
+            + m_x.predict(X20_new[:, -1, :]) * 0.20
+        )
+        new_dic = _calc_daily_ic(new_ens, y_gate, d_gate)
+        live_dir = _live_model_dir()
         try:
-            old_sc = joblib.load(os.path.join(MODEL_DIR, 'stock_scaler.gz'))
+            old_sc = joblib.load(os.path.join(live_dir, 'stock_scaler.gz'))
             old_nf = int(getattr(old_sc, 'n_features_in_', -1))
             if old_nf == n_feat:
                 ol = StockLSTM(input_size=old_nf).eval()
-                ol.load_state_dict(torch.load(os.path.join(MODEL_DIR, 'stock_lstm_v1.pth'), map_location='cpu'))
+                ol.load_state_dict(torch.load(os.path.join(live_dir, 'stock_lstm_v1.pth'), map_location='cpu'))
                 ot = StockTCN(input_size=old_nf).eval()
-                ot.load_state_dict(torch.load(os.path.join(MODEL_DIR, 'stock_tcn_v1.pth'), map_location='cpu'))
+                ot.load_state_dict(torch.load(os.path.join(live_dir, 'stock_tcn_v1.pth'), map_location='cpu'))
                 op = StockPatchTST(input_size=old_nf, seq_len=20, patch_len=5).eval()
-                op.load_state_dict(torch.load(os.path.join(MODEL_DIR, 'stock_patchtst_v1.pth'), map_location='cpu'))
+                op.load_state_dict(torch.load(os.path.join(live_dir, 'stock_patchtst_v1.pth'), map_location='cpu'))
                 ox = xgb.XGBRegressor()
-                ox.load_model(os.path.join(MODEL_DIR, 'stock_xgb_v1.json'))
-                if int(getattr(ox, 'n_features_in_', -1)) == X_val_xgb.shape[1]:
-                    old_ens = (predict_batched(ol, X5_va_t) * 0.15) + (predict_batched(ot, X5_va_t) * 0.40) + (predict_batched(op, X20_va_t) * 0.25) + (ox.predict(X_val_xgb) * 0.20)
-                    old_dic = _calc_daily_ic(old_ens, y_va, d_va)
-                    print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f}")
+                ox.load_model(os.path.join(live_dir, 'stock_xgb_v1.json'))
+                if int(getattr(ox, 'n_features_in_', -1)) == X20_gate_raw.shape[2]:
+                    X20_old = _scale_seq3d(X20_gate_raw, old_sc)
+                    X20_old_t = torch.FloatTensor(X20_old)
+                    X5_old_t = X20_old_t[:, -5:, :]
+                    old_ens = (
+                        predict_batched(ol, X5_old_t) * 0.15
+                        + predict_batched(ot, X5_old_t) * 0.40
+                        + predict_batched(op, X20_old_t) * 0.25
+                        + ox.predict(X20_old[:, -1, :]) * 0.20
+                    )
+                    old_dic = _calc_daily_ic(old_ens, y_gate, d_gate)
+                    print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f} (own-scaler holdout n={len(y_gate):,})")
                     if new_dic < old_dic - 0.015:
                         raise RuntimeError(f"Rejected candidate bundle (regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
         except RuntimeError:
@@ -106,10 +138,19 @@ def promote_staged_bundle(input_size, X5_va_t=None, X20_va_t=None, X_val_xgb=Non
         except Exception as ce:
             print(f">>> [Promotion Gate] Live model comparison skipped ({ce}) -> promoting validated bundle")
 
-    # 3) 모두 통과 시에만 한 번에 운영 경로로 교체
+    # 3) 버전별 디렉터리에 5개 파일 이동 후 active_version.txt 포인터 단일 원자적 교체
+    from datetime import datetime as _dt
+    ver_name = f"v_{_dt.now().strftime('%Y%m%d_%H%M%S')}"
+    ver_dir = os.path.join(MODEL_DIR, ver_name)
+    os.makedirs(ver_dir, exist_ok=True)
     for fname in names:
-        os.replace(os.path.join(STAGING_DIR, fname), os.path.join(MODEL_DIR, fname))
-    print(f">>> [Bundle Promoted] All 5 artifacts verified & atomically promoted to {MODEL_DIR}")
+        os.replace(os.path.join(STAGING_DIR, fname), os.path.join(ver_dir, fname))
+    ptr = os.path.join(MODEL_DIR, 'active_version.txt')
+    ptr_tmp = f"{ptr}.tmp"
+    with open(ptr_tmp, 'w', encoding='utf-8') as f:
+        f.write(ver_name)
+    os.replace(ptr_tmp, ptr)
+    print(f">>> [Bundle Promoted] Verified 5 artifacts -> {ver_dir} (active_version.txt swapped atomically)")
 
 
 def load_and_build_aligned_dataset(seq_len=20, horizon=3):
@@ -200,13 +241,23 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     df['raw_ret_5d'] = df['raw_ret_5d'].replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
     mkt_ret_5d_map = df.groupby('bsop_date')['raw_ret_5d'].median().fillna(0.0).to_dict()
 
-    # 2) 종목별 16개 피처 + 원시 3거래일 미래 수익률 생성
+    # 2) [v59.6] 전역 거래일 달력 기준 정확한 T+3 목표일 매핑 (종목 정지/결측 시 T+5로 밀림 차단)
+    global_dates = sorted(df['bsop_date'].unique())
+    t3_date_map = {global_dates[i]: global_dates[i + horizon] for i in range(len(global_dates) - horizon)}
+    close_lookup = df.set_index(['stock_code', 'bsop_date'])['close_price']
+
     feat_dfs = []
     for code, grp in df.groupby('stock_code', sort=False):
         if len(grp) < seq_len + horizon + 2:
             continue
         g = compute_stock_features(grp, mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map)
-        g['raw_target_3d'] = ((g['close_price'].shift(-horizon) - g['close_price']) / g['close_price'] * 100.0).clip(-20.0, 20.0)
+        g['target_date'] = g['bsop_date'].map(t3_date_map)
+        t_closes = [close_lookup.get((code, td), np.nan) if isinstance(td, str) else np.nan for td in g['target_date']]
+        t_closes_arr = np.asarray(t_closes, dtype=np.float64)
+        base_closes = g['close_price'].values.astype(np.float64)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            raw_t3 = np.where((t_closes_arr > 0) & (base_closes > 0), (t_closes_arr - base_closes) / base_closes * 100.0, np.nan)
+        g['raw_target_3d'] = np.clip(raw_t3, -20.0, 20.0)
         feat_dfs.append(g)
 
     if not feat_dfs:
@@ -245,26 +296,31 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     atomic_joblib_dump(scaler, os.path.join(STAGING_DIR, 'stock_scaler.gz'))
     print(f">>> [Scaler Saved] features={len(FEATURE_COLS)} | foreign_std={scaler.scale_[FEATURE_COLS.index('foreign_ratio')]:.3f} | program_std={scaler.scale_[FEATURE_COLS.index('program_ratio')]:.3f}")
 
-    # 6) 정렬된 20D 시퀀스 생성 (LSTM/TCN은 끝 5일 사용, PatchTST는 전체 20일 사용)
+    # 6) 정렬된 20D 시퀀스 생성 ([v59.6] 실제 라벨 종료일 target_date <= train_end_date 엄격 분리 + 원본 holdout 보관)
     date_to_idx = {d: i for i, d in enumerate(all_dates)}
     X20_tr, y_tr, d_tr = [], [], []
     X20_va, y_va, d_va = [], [], []
+    X20_va_raw = []
 
     for code, grp in all_df.groupby('stock_code', sort=False):
         grp = grp.sort_values('bsop_date')
-        vals = scaler.transform(grp[FEATURE_COLS].values.astype(np.float32))
+        raw_vals = grp[FEATURE_COLS].values.astype(np.float32)
+        vals = scaler.transform(raw_vals)
         targs = grp['target_3d'].values.astype(np.float32)
         dates = grp['bsop_date'].values
+        t_dates = grp['target_date'].values
         if len(vals) < seq_len:
             continue
         for i in range(len(vals) - seq_len + 1):
             end_d = dates[i + seq_len - 1]
-            if end_d <= train_end_date:
+            lbl_d = t_dates[i + seq_len - 1]
+            if end_d <= train_end_date and isinstance(lbl_d, str) and lbl_d < val_start_date:
                 X20_tr.append(vals[i:i + seq_len])
                 y_tr.append(targs[i + seq_len - 1])
                 d_tr.append(date_to_idx[end_d])
             elif end_d >= val_start_date:
                 X20_va.append(vals[i:i + seq_len])
+                X20_va_raw.append(raw_vals[i:i + seq_len])
                 y_va.append(targs[i + seq_len - 1])
                 d_va.append(date_to_idx[end_d])
 
@@ -272,6 +328,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     y_tr = np.asarray(y_tr, dtype=np.float32)
     d_tr = np.asarray(d_tr, dtype=np.int32)
     X20_va = np.asarray(X20_va, dtype=np.float32)
+    X20_va_raw = np.asarray(X20_va_raw, dtype=np.float32)
     y_va = np.asarray(y_va, dtype=np.float32)
     d_va = np.asarray(d_va, dtype=np.int32)
 
@@ -280,7 +337,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     w_tr = np.exp(-0.008 * (max_tr_d - d_tr)).astype(np.float32)
 
     print(f">>> [Dataset Ready] Train 20D: {len(X20_tr):,} | Val 20D: {len(X20_va):,} | Features: {len(FEATURE_COLS)}")
-    return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler
+    return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler, X20_va_raw
 
 
 def predict_batched(model, tensor_x, bs=2048):
@@ -397,7 +454,7 @@ def train():
     dataset = load_and_build_aligned_dataset(seq_len=20, horizon=3)
     if dataset is None:
         return
-    X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, _ = dataset
+    X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, _, X20_va_raw = dataset
 
     input_size = len(FEATURE_COLS)
     torch.set_num_threads(2)
@@ -420,13 +477,27 @@ def train():
     # --- [1/3] Final Base Deep Models (v55.3 regularized, OOF stacking 제거 → 순수 16피처 XGB 분리) ---
     os.makedirs(STAGING_DIR, exist_ok=True)
     print("\n--- [1/3] Training Final LSTM / TCN / PatchTST (v55.3 regularized, staged) ---")
-    lstm_model = train_torch_model(StockLSTM(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_va_t, y_va_t, nn_epochs, batch_size, 0.0005, device, "LSTM", d_va=d_va)
+    # [v59.6] 검증셋을 조기종료용(es_val)과 미접촉 승격 게이트용(gate_val)으로 날짜 기준 분리
+    unique_va_d = np.sort(np.unique(d_va))
+    if len(unique_va_d) >= 8:
+        gate_split_d = unique_va_d[int(len(unique_va_d) * 0.60)]
+        es_mask = d_va < gate_split_d
+        gate_mask = d_va >= gate_split_d
+    else:
+        es_mask = np.ones(len(d_va), dtype=bool)
+        gate_mask = es_mask
+    X20_es_t = torch.FloatTensor(X20_va[es_mask]).to(device)
+    X5_es_t = X20_es_t[:, -5:, :]
+    y_es_t = torch.FloatTensor(y_va[es_mask]).view(-1, 1).to(device)
+    d_es = d_va[es_mask]
+
+    lstm_model = train_torch_model(StockLSTM(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_es_t, y_es_t, nn_epochs, batch_size, 0.0005, device, "LSTM", d_va=d_es)
     atomic_torch_save(lstm_model.state_dict(), os.path.join(STAGING_DIR, "stock_lstm_v1.pth"))
 
-    tcn_model = train_torch_model(StockTCN(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_va_t, y_va_t, nn_epochs, batch_size, 0.0005, device, "TCN", d_va=d_va)
+    tcn_model = train_torch_model(StockTCN(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_es_t, y_es_t, nn_epochs, batch_size, 0.0005, device, "TCN", d_va=d_es)
     atomic_torch_save(tcn_model.state_dict(), os.path.join(STAGING_DIR, "stock_tcn_v1.pth"))
 
-    patch_model = train_torch_model(StockPatchTST(input_size=input_size, seq_len=20, patch_len=5).to(device), X20_tr_t, y_tr_t, w_tr_t, X20_va_t, y_va_t, max(18, nn_epochs - 4), batch_size, 0.0005, device, "PatchTST", d_va=d_va)
+    patch_model = train_torch_model(StockPatchTST(input_size=input_size, seq_len=20, patch_len=5).to(device), X20_tr_t, y_tr_t, w_tr_t, X20_es_t, y_es_t, max(18, nn_epochs - 4), batch_size, 0.0005, device, "PatchTST", d_va=d_es)
     atomic_torch_save(patch_model.state_dict(), os.path.join(STAGING_DIR, "stock_patchtst_v1.pth"))
 
     val_lstm_pred = predict_batched(lstm_model, X5_va_t)
@@ -457,15 +528,15 @@ def train():
         X_train_xgb,
         y_tr,
         sample_weight=w_tr,
-        eval_set=[(X_val_xgb, y_va)],
+        eval_set=[(X_val_xgb[es_mask], y_va[es_mask])],
         verbose=False,
     )
     val_xgb_pred = xgb_meta.predict(X_val_xgb)
     atomic_xgb_save(xgb_meta, os.path.join(STAGING_DIR, "stock_xgb_v1.json"))
     print(f">>> [Success] Standalone XGBoost staged (best_iter={xgb_meta.best_iteration}, n_features={X_train_xgb.shape[1]})")
 
-    # 5개 모델 세트 전체 로드 검증 + DailyIC 성능 게이트 통과 시에만 운영 디렉터리로 원자적 교체
-    promote_staged_bundle(input_size, X5_va_t, X20_va_t, X_val_xgb, y_va, d_va)
+    # 5개 모델 세트 전체 로드 검증 + 자체 스케일러 기반 holdout DailyIC 성능 게이트 통과 시에만 active_version.txt 포인터 교체
+    promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask])
 
     # --- [3/3] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
     print("\n=== [3/3] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")

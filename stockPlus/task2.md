@@ -51,7 +51,21 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.5) - `collector/*.py` 전수 나노 감사 마감 (딥러닝 `DailyIC` 조기 종료 · `F-Boost` 양쪽 동일 적용 · 무음 예외/레거시 정리) 🧹 ✅
+## 🚀 최신 업데이트 현황 (v59.6) - Codex 3차 정밀 감사 5건 마감 (자체 스케일러 holdout 승격 게이트 · 전역 거래일 T+3 라벨 · 실패 모델 보정 분리 · TOP10 보유 분리 · 포인터 교체) 🛡️ ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) · [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py)
+- **승격 게이트 자체 스케일러 & 미접촉 holdout 분리**: 검증셋을 조기 종료용(`es_val`, 앞 60%)과 승격 심사 전용(`gate_val`, 뒤 40%, `LSTM`/`TCN`/`PatchTST`/`XGB` 조기 종료 모두 미접촉)으로 날짜 분리. `promote_staged_bundle()`이 원본 `X20_va_raw`를 **새 모델은 새 스케일러로, 기존 모델은 기존 스케일러로** 각각 변환해 `DailyIC` 공정 비교.
+- **전역 거래일 달력 기준 정확한 T+3 라벨 & 실제 라벨 종료일 분할**: 종목별 `shift(-3)` 대신 전역 `global_dates` 기반 `t3_date_map` 조회(정지/결측 시 `NaN` 제외 → T+5 밀림 차단), 학습 분할 시 **`target_date < val_start_date`** 엄격 적용.
+- **버전별 디렉터리 + 단일 포인터 원자적 교체**: `models/v_YYYYMMDD_HHMMSS/`에 5개 파일 완성 후 **`active_version.txt`** 포인터 하나만 `os.replace()` 교체 (`_active_model_dir()` 연동).
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- **실패 추론 보정 분리**: `calibrate_series(key, ok_key)`가 `ok_* == True` 표본만으로 평균·표준편차 계산 (실패값 `0` 오염 차단 단위 검증 통과: `35.0/65.0` 불변).
+- **보유 종목 `TOP 10` 혼입 차단**: `top10_codes`를 추천 후보(`results`)에서만 먼저 확정하고, `held_forced` 병합 후에도 `is_top10 = 'Y' if code in top10_codes else 'N'` 유지.
+- `py_compile` 3개 전체 통과 + `stockplus-collector-1` 동기화/재기동 검증 (`LOADED: True True True True True xgb_features= 16`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.5) - `collector/*.py` 전수 나노 감사 마감 (딥러닝 `DailyIC` 조기 종료 · `F-Boost` 양쪽 동일 적용 · 무음 예외/레거시 정리) 🧹 ✅
 
 ### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
 - 잔여 데이터 부족 경로 2곳(`not feat_dfs`, `len(all_dates) < 35`): `return None` → **`raise RuntimeError(...)`** (스케줄러 실패 감지 완전화).

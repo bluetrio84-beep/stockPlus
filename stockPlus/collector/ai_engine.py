@@ -209,13 +209,29 @@ class AIEngine:
 
         self.reload_models_if_updated(force=True)
 
+    def _active_model_dir(self):
+        """[v59.6] active_version.txt 포인터 기반 원자적 모델 버전 디렉터리 반환"""
+        ptr = os.path.join(MODEL_DIR, 'active_version.txt')
+        if os.path.exists(ptr):
+            try:
+                ver = open(ptr, 'r', encoding='utf-8').read().strip()
+                if ver:
+                    vdir = os.path.join(MODEL_DIR, ver)
+                    if os.path.isdir(vdir):
+                        return vdir
+            except OSError:
+                pass
+        return MODEL_DIR
+
     def _model_path(self, fname):
-        return os.path.join(MODEL_DIR, fname)
+        return os.path.join(self._active_model_dir(), fname)
 
     def _current_mtimes(self):
         mtimes = {}
+        active_dir = self._active_model_dir()
+        mtimes['__dir__'] = active_dir
         for f in MODEL_FILES:
-            p = self._model_path(f)
+            p = os.path.join(active_dir, f)
             if os.path.exists(p):
                 try:
                     mtimes[f] = os.path.getmtime(p)
