@@ -331,19 +331,23 @@ def train():
     nn_epochs = 24 if len(X20_tr) > 30000 else 45
     oof_epochs = 6 if len(X20_tr) > 30000 else 16
 
-    # --- [1/4] Chronological Out-of-Fold (3-Fold Date Blocks, Purge 3d) ---
-    print("\n--- [1/4] Building 3-Fold Chronological OOF Predictions for XGBoost Stacking ---")
+    # --- [1/4] Strictly Expanding-Window OOF (4 Date Blocks: block 0 warm-up, blocks 1~3 past-only, Purge 3d) ---
+    print("\n--- [1/4] Building Expanding-Window Past-Only OOF Predictions for XGBoost Stacking ---")
     unique_tr_d = np.sort(np.unique(d_tr))
-    folds = np.array_split(unique_tr_d, 3)
+    folds = np.array_split(unique_tr_d, 4)
     oof_l = np.zeros(len(X20_tr), dtype=np.float32)
     oof_t = np.zeros(len(X20_tr), dtype=np.float32)
     oof_p = np.zeros(len(X20_tr), dtype=np.float32)
+    oof_valid_mask = np.zeros(len(X20_tr), dtype=bool)
 
-    for fi, val_days in enumerate(folds):
+    for fi in range(1, len(folds)):
+        val_days = folds[fi]
+        if len(val_days) == 0:
+            continue
         val_min, val_max = int(val_days.min()), int(val_days.max())
         val_mask = (d_tr >= val_min) & (d_tr <= val_max)
-        # 3거래일 Purge Gap 적용
-        tr_mask = (d_tr < val_min - 3) | (d_tr > val_max + 3)
+        # [v59.2] 미래 데이터 누수 원천 차단: 엄격히 과거 날짜(3거래일 Purge Gap)만 학습에 사용
+        tr_mask = (d_tr < val_min - 3)
         if val_mask.sum() == 0 or tr_mask.sum() < 500:
             continue
         f_x5_tr = X5_tr_t[tr_mask]
@@ -360,6 +364,8 @@ def train():
         oof_l[val_mask] = predict_batched(m_l, f_x5_va)
         oof_t[val_mask] = predict_batched(m_t, f_x5_va)
         oof_p[val_mask] = predict_batched(m_p, f_x20_va)
+        oof_valid_mask[val_mask] = True
+    print(f">>> [Expanding OOF Ready] valid_meta_rows={int(oof_valid_mask.sum()):,} / {len(X20_tr):,}")
 
     # --- [2/4] Final Base Models (v55.3 과적합 완화: 낮은 LR + 강한 Dropout/WD) ---
     print("\n--- [2/4] Training Final LSTM / TCN / PatchTST (v55.3 regularized) ---")
@@ -376,9 +382,12 @@ def train():
     val_tcn_pred = predict_batched(tcn_model, X5_va_t)
     val_patch_pred = predict_batched(patch_model, X20_va_t)
 
-    # --- [3/4] XGBoost Meta-Learner (OOF 15피처: L, T, P + 최근 12피처) ---
-    print("\n--- [3/4] Training XGBoost Meta-Learner (OOF Stacking, 15 features) ---")
-    X_train_meta = np.column_stack([oof_l, oof_t, oof_p, X20_tr[:, -1, :]])
+    # --- [3/4] XGBoost Meta-Learner (OOF 19피처: L, T, P + 최근 16피처, 과거->미래 유효 OOF만 학습) ---
+    print(f"\n--- [3/4] Training XGBoost Meta-Learner (Past-Only Expanding OOF, n_features={3 + X20_tr.shape[2]}) ---")
+    meta_mask = oof_valid_mask if oof_valid_mask.sum() >= 500 else np.ones(len(X20_tr), dtype=bool)
+    X_train_meta = np.column_stack([oof_l[meta_mask], oof_t[meta_mask], oof_p[meta_mask], X20_tr[meta_mask, -1, :]])
+    y_train_meta = y_tr[meta_mask]
+    w_train_meta = w_tr[meta_mask]
     X_val_meta = np.column_stack([val_lstm_pred, val_tcn_pred, val_patch_pred, X20_va[:, -1, :]])
 
     xgb_meta = xgb.XGBRegressor(
@@ -398,8 +407,8 @@ def train():
     )
     xgb_meta.fit(
         X_train_meta,
-        y_tr,
-        sample_weight=w_tr,
+        y_train_meta,
+        sample_weight=w_train_meta,
         eval_set=[(X_val_meta, y_va)],
         verbose=False,
     )
@@ -413,7 +422,7 @@ def train():
     eval_predictions("TCN", val_tcn_pred, y_va, d_va)
     eval_predictions("PatchTST", val_patch_pred, y_va, d_va)
     eval_predictions("XGBoost-OOF", val_xgb_pred, y_va, d_va)
-    ens_val = (val_lstm_pred * 0.15) + (val_tcn_pred * 0.10) + (val_patch_pred * 0.25) + (val_xgb_pred * 0.50)
+    ens_val = (val_lstm_pred * 0.20) + (val_tcn_pred * 0.25) + (val_patch_pred * 0.15) + (val_xgb_pred * 0.40)
     eval_predictions("4-Model Ens", ens_val, y_va, d_va)
     print(">>> [Complete] QLTX v56.4 4-Model Ensemble Successfully Rebuilt!")
 

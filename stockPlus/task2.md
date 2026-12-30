@@ -44,7 +44,24 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.1) - 고도화 Top 4 일괄 반영 (체결 리니지 · 프로그램 수급 영구 아카이브 · 20거래일 AI 기여도 누적 · 모델 이상 경고 배지) 🚀 ✅
+## 🚀 최신 업데이트 현황 (v59.2) - `train_model.py` OOF 미래 데이터 누수 제거(확장 윈도우) & 정직한 재학습 결과 📊 🔍
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) 미래 누수 원천 차단
+- 기존 3-Fold 양방향 OOF(`d_tr < val_min - 3 | d_tr > val_max + 3`) → **4-블록 확장 윈도우 (`block 0` 워밍업, `block 1·2·3`만 엄격히 `d_tr < val_min - 3` 과거 데이터로만 학습)** 교체.
+- `xgb_meta`도 실제 OOF가 채워진 `oof_valid_mask` (`153,767 / 157,761`) 행만 사용해 학습.
+- 검증 출력 `ens_val` 비중을 운영 **`0.20 / 0.25 / 0.15 / 0.40`** 으로 동기화.
+
+### 2. 누수 제거 후 재학습 검증 결과 (10m18s, exit code 0)
+- `LSTM`: `Rank IC -0.0376 | DailyIC -0.0279 | Top10/d -0.60%`
+- `TCN`: `Rank IC -0.0112 | DailyIC +0.0034 | Top10/d +0.83%`
+- `PatchTST`: `Rank IC -0.0158 | DailyIC -0.0026 | Top10/d -0.24%`
+- **`XGBoost-OOF`**: **`best_iter=0` | `Rank IC -0.0446 | DailyIC -0.0363 | Top10/d +0.05%`**
+- `4-Model Ens`: `Rank IC -0.0231 | DailyIC -0.0089 | Top10/d +0.08%`
+- **핵심 진단**: 기존 `XGBoost-OOF`의 `+0.0742~+0.0948`은 양방향 OOF 누수 착시가 컸음. 다음 고도화는 **딥러닝 OOF를 뺀 순수 `XGBoost` 단독 모델**과 `2026-08+` 풀 유니버스 기준으로 재비교 필요.
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.1) - 고도화 Top 4 일괄 반영 (체결 리니지 · 프로그램 수급 영구 아카이브 · 20거래일 AI 기여도 누적 · 모델 이상 경고 배지) 🚀 ✅
 
 ### 1. 추천 → 주문 → 체결 → 청산 연결 추적 ([KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java))
 - `ai_trade_lineage` 테이블 자동 생성(`CREATE TABLE IF NOT EXISTS`) 및 `recordTradeLineage()` 신설.
