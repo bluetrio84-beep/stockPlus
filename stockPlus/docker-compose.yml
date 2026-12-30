@@ -122,6 +122,7 @@ services:
     network_mode: "host"
     volumes:
       - ./img/snapshots:/app/snapshots
+      - ./collector/models:/app/models
     depends_on:
       mysql:
         condition: service_healthy

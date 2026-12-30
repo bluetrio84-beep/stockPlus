@@ -125,12 +125,11 @@
                nl.total_score as totalScore, nl.price_at_recom as priceAtRecom,
                nl.smart_money_score as smartMoneyScore,
                nl.lstm_score as lstmScore, nl.tcn_score as tcnScore,
-               nl.patchtst_score as patchtstScore, nl.xgb_score as xgbScore
+               nl.patchtst_score as patchtstScore, nl.xgb_score as xgbScore,
+               DATE_FORMAT(nl.captured_at, '%Y-%m-%d %H:%i:%s') as capturedAt
         FROM ai_next_leaders nl
-        INNER JOIN (
-            SELECT MAX(DATE(captured_at)) as latest_date FROM ai_next_leaders
-        ) d ON DATE(nl.captured_at) = d.latest_date
-        WHERE LENGTH(nl.stock_code) = 6
+        WHERE DATE(nl.captured_at) = CURDATE()
+          AND LENGTH(nl.stock_code) = 6
           AND nl.stock_code REGEXP '^[0-9]{6}$'
           AND nl.price_at_recom &gt; 0
         ORDER BY nl.total_score DESC

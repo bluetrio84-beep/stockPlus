@@ -12,11 +12,13 @@ import xgboost as xgb
 from ai_engine import (
     DB_CONFIG,
     FEATURE_COLS,
+    MODEL_DIR,
     compute_stock_features,
     StockLSTM,
     StockTCN,
     StockPatchTST,
 )
+os.makedirs(MODEL_DIR, exist_ok=True)
 
 
 def atomic_torch_save(state_dict, path):
@@ -158,7 +160,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     train_rows_mask = all_df['bsop_date'] <= train_end_date
     scaler = StandardScaler()
     scaler.fit(all_df.loc[train_rows_mask, FEATURE_COLS].values.astype(np.float32))
-    atomic_joblib_dump(scaler, 'stock_scaler.gz')
+    atomic_joblib_dump(scaler, os.path.join(MODEL_DIR, 'stock_scaler.gz'))
     print(f">>> [Scaler Saved] features={len(FEATURE_COLS)} | foreign_std={scaler.scale_[FEATURE_COLS.index('foreign_ratio')]:.3f} | program_std={scaler.scale_[FEATURE_COLS.index('program_ratio')]:.3f}")
 
     # 6) 정렬된 20D 시퀀스 생성 (LSTM/TCN은 끝 5일 사용, PatchTST는 전체 20일 사용)
@@ -362,13 +364,13 @@ def train():
     # --- [2/4] Final Base Models (v55.3 과적합 완화: 낮은 LR + 강한 Dropout/WD) ---
     print("\n--- [2/4] Training Final LSTM / TCN / PatchTST (v55.3 regularized) ---")
     lstm_model = train_torch_model(StockLSTM(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_va_t, y_va_t, nn_epochs, batch_size, 0.0005, device, "LSTM")
-    atomic_torch_save(lstm_model.state_dict(), "stock_lstm_v1.pth")
+    atomic_torch_save(lstm_model.state_dict(), os.path.join(MODEL_DIR, "stock_lstm_v1.pth"))
 
     tcn_model = train_torch_model(StockTCN(input_size=input_size).to(device), X5_tr_t, y_tr_t, w_tr_t, X5_va_t, y_va_t, nn_epochs, batch_size, 0.0005, device, "TCN")
-    atomic_torch_save(tcn_model.state_dict(), "stock_tcn_v1.pth")
+    atomic_torch_save(tcn_model.state_dict(), os.path.join(MODEL_DIR, "stock_tcn_v1.pth"))
 
     patch_model = train_torch_model(StockPatchTST(input_size=input_size, seq_len=20, patch_len=5).to(device), X20_tr_t, y_tr_t, w_tr_t, X20_va_t, y_va_t, max(18, nn_epochs - 4), batch_size, 0.0005, device, "PatchTST")
-    atomic_torch_save(patch_model.state_dict(), "stock_patchtst_v1.pth")
+    atomic_torch_save(patch_model.state_dict(), os.path.join(MODEL_DIR, "stock_patchtst_v1.pth"))
 
     val_lstm_pred = predict_batched(lstm_model, X5_va_t)
     val_tcn_pred = predict_batched(tcn_model, X5_va_t)
@@ -402,7 +404,7 @@ def train():
         verbose=False,
     )
     val_xgb_pred = xgb_meta.predict(X_val_meta)
-    atomic_xgb_save(xgb_meta, "stock_xgb_v1.json")
+    atomic_xgb_save(xgb_meta, os.path.join(MODEL_DIR, "stock_xgb_v1.json"))
     print(f">>> [Success] XGBoost Meta-Learner saved (best_iter={xgb_meta.best_iteration}, n_features={X_train_meta.shape[1]})")
 
     # --- [4/4] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---

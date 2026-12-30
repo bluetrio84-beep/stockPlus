@@ -62,7 +62,10 @@ public class SecurityConfig {
                 ).permitAll()
 
                 // [v36.52] 관리자 전용 API (접두어 포함 대응)
-                .requestMatchers("/api/admin/**", "/api/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+
+                // [v58.9] 공용 KIS 모의계좌 조회·주문·자동매매 설정은 관리자 전용
+                .requestMatchers("/api/paper-trading/kis/**").hasRole("ADMIN")
                 
                 // 3. 그 외 모든 요청 (대시보드, 포트폴리오 등)은 이제 반드시 로그인 필요
                 .anyRequest().authenticated()

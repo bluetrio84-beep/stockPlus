@@ -8,7 +8,7 @@ import joblib
 import xgboost as xgb
 from datetime import datetime
 from scipy.stats import spearmanr
-from ai_engine import StockLSTM, StockTCN, AIEngine
+from ai_engine import StockLSTM, StockTCN, AIEngine, MODEL_DIR
 
 # DB 설정
 DB_CONFIG = {
@@ -534,13 +534,12 @@ class NextLeaderEngine(AIEngine):
             except Exception as e:
                 print(f">>> [Warning] Failed to load dynamic weights: {e}")
 
-            # [v55.3] 전략 모드별 Q / LTXP 실연동 (SmartMoney 20% 고정)
-            if strategy_mode == 'STABLE':       weight_algo, weight_ai, min_threshold = 0.50, 0.30, 65.0
-            elif strategy_mode == 'NEUTRAL':    weight_algo, weight_ai, min_threshold = 0.40, 0.40, 60.0
-            elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, min_threshold = 0.30, 0.50, 55.0
-            elif strategy_mode == 'DEEP_AI':    weight_algo, weight_ai, min_threshold = 0.25, 0.55, 55.0
-            else:                               weight_algo, weight_ai, min_threshold = 0.35, 0.45, 65.0
-            weight_smart = 0.20
+            # [v58.9] 전략 모드별 Q / AI / SmartMoney 실연동 (SmartMoney 20% 고정 — 상승장 편향 방지)
+            if strategy_mode == 'STABLE':       weight_algo, weight_ai, weight_smart, min_threshold = 0.50, 0.30, 0.20, 65.0
+            elif strategy_mode == 'NEUTRAL':    weight_algo, weight_ai, weight_smart, min_threshold = 0.40, 0.40, 0.20, 60.0
+            elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, weight_smart, min_threshold = 0.30, 0.50, 0.20, 55.0
+            elif strategy_mode == 'DEEP_AI':    weight_algo, weight_ai, weight_smart, min_threshold = 0.25, 0.55, 0.20, 55.0
+            else:                               weight_algo, weight_ai, weight_smart, min_threshold = 0.35, 0.45, 0.20, 65.0
 
             print(f">>> [NextLeader v55.3] Mode: {strategy_mode} (Q:{int(weight_algo*100)}% AI:{int(weight_ai*100)}% S:{int(weight_smart*100)}%) | Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%) | mkt_ret_1d={curr_mkt_ret_1d:+.2f}%")
 
@@ -908,10 +907,9 @@ class NextLeaderEngine(AIEngine):
                 run_at_str = datetime.now(self.tz).strftime('%Y-%m-%d %H:%M:%S')
                 model_ver = 'QLTX-v56.4'
                 try:
-                    import os as _os
-                    xgb_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'stock_xgb_v1.json')
-                    if _os.path.exists(xgb_path):
-                        mt = datetime.fromtimestamp(_os.path.getmtime(xgb_path), tz=self.tz)
+                    xgb_path = os.path.join(MODEL_DIR, 'stock_xgb_v1.json')
+                    if os.path.exists(xgb_path):
+                        mt = datetime.fromtimestamp(os.path.getmtime(xgb_path), tz=self.tz)
                         model_ver = f"QLTX-v56.4@{mt.strftime('%Y%m%d-%H%M')}"
                 except Exception:
                     pass
@@ -990,6 +988,7 @@ class NextLeaderEngine(AIEngine):
                     WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
                       AND hit_result IN ('SUCCESS', 'FAIL')
                       AND price_at_recom > 0 AND price_after_3d > 0
+                      AND NOT (lstm_score = tcn_score AND tcn_score = patchtst_score AND patchtst_score = xgb_score)
                 """)
                 rows = cursor.fetchall()
 

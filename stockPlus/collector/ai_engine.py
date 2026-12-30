@@ -35,6 +35,8 @@ FEATURE_COLS = [
     'amt_surge_5d',      # [v56.3] 5일 평균 대비 거래대금 급증률 (log1p)
     'pos_20d_high',      # [v56.3] 20일 고점 대비 이격도 (%)
 ]
+MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models')
+os.makedirs(MODEL_DIR, exist_ok=True)
 MODEL_FILES = [
     'stock_scaler.gz',
     'stock_lstm_v1.pth',
@@ -194,51 +196,76 @@ class AIEngine:
 
         self.reload_models_if_updated(force=True)
 
+    def _model_path(self, fname):
+        return os.path.join(MODEL_DIR, fname)
+
     def _current_mtimes(self):
         mtimes = {}
         for f in MODEL_FILES:
-            if os.path.exists(f):
+            p = self._model_path(f)
+            if os.path.exists(p):
                 try:
-                    mtimes[f] = os.path.getmtime(f)
+                    mtimes[f] = os.path.getmtime(p)
                 except OSError:
                     pass
         return mtimes
 
+    def _log_model_error(self, msg):
+        try:
+            conn = pymysql.connect(
+                host=os.getenv('DB_HOST', '127.0.0.1'),
+                port=int(os.getenv('DB_PORT', '3306')),
+                user=os.getenv('MYSQL_USER', 'lms'),
+                password=os.getenv('MYSQL_PASSWORD', ''),
+                database=os.getenv('MYSQL_DATABASE', 'stockplus'),
+            )
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('ERROR', %s, NOW())", (msg[:900],))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
     def reload_models_if_updated(self, force=False):
-        """[v55.0] 재학습 후 컨테이너 재시작 없이 모델 자동 핫리로드"""
+        """[v55.0 / v58.9] 재학습 후 컨테이너 재시작 없이 모델 자동 핫리로드 (/app/models 영구 경로)"""
         latest = self._current_mtimes()
         if not force and latest == self._model_mtimes:
             return False
         try:
-            scaler = joblib.load('stock_scaler.gz')
+            scaler = joblib.load(self._model_path('stock_scaler.gz'))
             n_feat = int(getattr(scaler, 'n_features_in_', len(FEATURE_COLS)))
 
             lstm_model = StockLSTM(input_size=n_feat)
-            lstm_model.load_state_dict(torch.load("stock_lstm_v1.pth", map_location=torch.device('cpu')))
+            lstm_model.load_state_dict(torch.load(self._model_path('stock_lstm_v1.pth'), map_location=torch.device('cpu')))
             lstm_model.eval()
 
             tcn_model = None
             try:
                 tcn_model = StockTCN(input_size=n_feat)
-                tcn_model.load_state_dict(torch.load("stock_tcn_v1.pth", map_location=torch.device('cpu')))
+                tcn_model.load_state_dict(torch.load(self._model_path('stock_tcn_v1.pth'), map_location=torch.device('cpu')))
                 tcn_model.eval()
-            except Exception:
+            except Exception as te:
                 tcn_model = None
+                self._log_model_error(f"[AI모델경고] TCN 로드 실패: {te}")
 
             patchtst_model = None
             try:
                 patchtst_model = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
-                patchtst_model.load_state_dict(torch.load("stock_patchtst_v1.pth", map_location=torch.device('cpu')))
+                patchtst_model.load_state_dict(torch.load(self._model_path('stock_patchtst_v1.pth'), map_location=torch.device('cpu')))
                 patchtst_model.eval()
-            except Exception:
+            except Exception as pe:
                 patchtst_model = None
+                self._log_model_error(f"[AI모델경고] PatchTST 로드 실패: {pe}")
 
             xgb_model = None
             try:
                 xgb_model = xgb.XGBRegressor()
-                xgb_model.load_model("stock_xgb_v1.json")
-            except Exception:
+                xgb_model.load_model(self._model_path('stock_xgb_v1.json'))
+            except Exception as xe:
                 xgb_model = None
+                self._log_model_error(f"[AI모델경고] XGB 로드 실패: {xe}")
 
             self.scaler = scaler
             self.input_size = n_feat
@@ -247,11 +274,12 @@ class AIEngine:
             self.patchtst_model = patchtst_model
             self.xgb_model = xgb_model
             self._model_mtimes = latest
-            print(f">>> [AI Engine] Ensemble Ready/Reloaded (features={n_feat}, LSTM:{lstm_model is not None}, TCN:{tcn_model is not None}, PatchTST:{patchtst_model is not None}, XGB:{xgb_model is not None})")
+            print(f">>> [AI Engine] Ensemble Ready/Reloaded (dir={MODEL_DIR}, features={n_feat}, LSTM:{lstm_model is not None}, TCN:{tcn_model is not None}, PatchTST:{patchtst_model is not None}, XGB:{xgb_model is not None})")
             return True
         except Exception as e:
-            if force:
-                print(f">>> [AI Engine] Scaler or LSTM not found ({e}). Ensemble disabled.")
+            err_msg = f"[AI모델장애] Scaler 또는 LSTM 로드 실패 ({MODEL_DIR}): {e}. 앙상블 비활성화(50.0 폴백)."
+            print(f">>> [AI Engine] {err_msg}")
+            self._log_model_error(err_msg)
             return False
 
     def connect(self):

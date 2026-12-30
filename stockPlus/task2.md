@@ -1,6 +1,72 @@
+## 2026-12-30 | tMuxHub v1.5.1 APK 배포
+
+- CLI 슬래시 메뉴의 `/model` 항목을 골라도 Codex·AGY 통합 모델 목록을 연다. 모델을 바꿀 때 기존 작업 화면과 이전 답변을 유지한다.
+- StockPlus 관리자 다운로드에 v1.5.1 APK를 반영했다. [tMuxHub 작업 기록](../ai-remote/aitask.md)에 확인 내역을 남겼다.
+
+---
+
+## 2026-12-30 | tMuxHub v1.5.0 APK 배포
+
+- 한 터미널 화면의 `/model`에서 Codex와 AGY 모델을 고른다. 모델을 바꾼 뒤 다음 지시에 이전 작업 내용이 붙는다.
+- StockPlus 관리자 다운로드에서 v1.5.0 APK를 제공한다. 배포 서명과 운영 HTTPS를 확인했다. 세부 내용은 [tMuxHub 작업 기록](../ai-remote/aitask.md)에 있다.
+
+---
+
+## 2026-12-30 | tMuxHub v1.4.4 APK 배포
+
+- 터미널 휠을 출력 스크롤에 연결했다. 출력 스크롤 기록이 없는 화면에서는 위로 휠을 돌리면 저장된 답변 원문이 열린다.
+- StockPlus 관리자 다운로드에서 v1.4.4 APK를 제공한다. 배포 서명과 운영 HTTPS 응답을 확인했다. 세부 내용은 [tMuxHub 작업 기록](../ai-remote/aitask.md)에 있다.
+
+---
+
+## 2026-12-30 | tMuxHub v1.4.3 APK 배포
+
+- 앱을 다시 열면 마지막 터미널에 연결하고, 저장 대화 ID가 있으면 대화 재개를 시도한다. 최근 답변 원문은 CLI 저장 기록에서 표시한다.
+- tMuxHub v1.4.3 APK 다운로드를 배포했다. 기존 서명과 운영 HTTPS 응답, 원문 API 인증을 확인했다. 세부 내용은 [tMuxHub 작업 기록](../ai-remote/aitask.md)에 있다.
+
+---
+
+## 2026-12-30 | tMuxHub v1.4.2 APK 배포
+
+- tMuxHub 인계 창의 입력란에 세로 스크롤을 추가했다. 작은 화면에서도 제목과 **새 터미널 열기** 버튼은 계속 보인다.
+- 시스템 관리의 tMuxHub 다운로드에 v1.4.2를 배포했다. 기존 서명과 다운로드 경로, 운영 HTTPS 응답을 확인했다. 상세 기록은 [tMuxHub 작업 기록](../ai-remote/aitask.md)에 있다.
+
+---
+
+## 2026-12-30 | 데일리 매거진 자동 발행 누락 수정
+
+- 12월 30일 통합 수집이 08:24:37~08:32:57(KST)에 실행돼 기존 08:25~08:29 발행 구간을 모두 지나쳤다.
+- `collector/main.py`에서 08:25 이후 발행 자격을 확인하고, 통합 수집이 끝나면 수집 대기 전에 즉시 다시 확인한다. 생성 실패 시 10분 뒤부터 재시도한다.
+- `collector/daily_magazine_generator.py`의 자동 생성 경로는 당일 `READY` 매거진이 있으면 기존 발행본을 사용한다.
+- 08:32 지연 실행과 실패 후 재시도를 모의 검증했다. 운영 수집기 반영 후 14:22 자동 확인에서 08:39:53에 수동 발행한 63건을 감지해 재생성을 건너뛰었고, 기존 저장 시각도 확인했다.
+
+---
+
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v58.8) - `조건검색 스크리너` 장중 시세 오버레이 & 전일 확정 기준 명시 📊 ✅
+## 🚀 최신 업데이트 현황 (v58.9) - AI 모델 영구 볼륨 복구·전면 재학습 · Codex KIS 4대 보안/체결 보강 · 비중 현실화(`20/25/15/40`) 🛡️ 🧠
+
+### 1. [P0] AI 4대 모델 증발(`12/29~12/30` 먹통) 근본 해결 & 재학습 완료
+- **원인**: `docker-compose.yml`에 모델 볼륨 마운트가 없어 `12/28` 컨테이너 재생성 시 `12/27` 재학습 모델이 증발하고 `12/21` 구 구조(`fc.2`) 이미지 모델로 롤백 → `StockLSTM` 로드 충돌(`fc.3` 불일치)로 이틀간 전 종목 `L=T=P=X=50.0` 폴백.
+- **조치**:
+  - [docker-compose.yml](file:///Projects/stockPlus/docker-compose.yml): `./collector/models:/app/models` 디렉터리 볼륨 마운트 추가 *(원자적 `os.replace` 호환)*.
+  - [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py), [train_model.py](file:///Projects/stockPlus/collector/train_model.py), [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py): 5개 모델/스케일러 경로를 `/app/models/`로 통일, 로드 실패 시 `collector_logs`에 `ERROR` 명시 기록, `optimize_weights()`에서 모델 먹통 행(`L = T = P = X`) 제외.
+  - `train_model.py` 전면 재학습 완료 (17m42s, exit code 0) → 5개 파일 호스트 `/Projects/stockPlus/collector/models/` 영구 저장 (`stock_scaler.gz`, `stock_lstm_v1.pth`, `stock_tcn_v1.pth`, `stock_patchtst_v1.pth`, `stock_xgb_v1.json`).
+  - OOF 검증: **`XGBoost-OOF` (`Rank IC +0.0742`, `DailyIC +0.0752`, `Top20% +1.36%`, `Spread +1.16%`)**, `TCN` (`DailyIC +0.0002`, `Top10/d +1.18%`), `PatchTST` (`-0.0280`), `LSTM` (`-0.0350`).
+
+### 2. AI 가중치 밸런스 조정
+- **`collector_config` 내부 비중**: `L:14/T:60/P:10/X:16` → **`L:20 / T:25 / P:15 / X:40`** (TCN 과다 편중 해소, XGB 중심 분산).
+- **`NEUTRAL` 3축 비중**: `Q:40% / AI:40% / S:20%` 유지 *(상승장 편향 방지를 위해 SmartMoney `20%` 고정 유지)*.
+
+### 3. Codex KIS 모의계좌 4대 지적사항 전면 반영
+1. [SecurityConfig.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/security/SecurityConfig.java): `/api/paper-trading/kis/**` → **`hasRole("ADMIN")`** 제한 (비인증 `HTTP 401` 검증 완료).
+2. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java): 주문 접수 vs 체결 분리 — 수동 주문 접수 시 `접수대기·체결확인중` + `주문일:YYYYMMDD` + 추정손익 `0`, 자동 체결 확인 `FILLED`/`PARTIAL`/`CANCELLED`/`PENDING` 4단계 구분, `15:45` 동기화 `CCLD_DVSN=00` 최근 7일 조회 및 날짜+주문번호 복합 매칭.
+3. [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java), [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml): 잔고 조회 실패 시 `balanceStale=true`로 자동 주문/손절 보류, `findTopAiLeadersForKis`를 **`DATE(nl.captured_at) = CURDATE()`** 당일 추천 전용으로 제한.
+4. [AiPaperTradingService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/AiPaperTradingService.java), [KisVtsTradeService.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/service/KisVtsTradeService.java): 공통 `isTradingDay()`(`market_holidays` DB) + **`09:00 ~ 15:30 KST`** 마감 시간 통일.
+
+---
+
+## 🚀 이전 업데이트 현황 (v58.8) - `조건검색 스크리너` 장중 시세 오버레이 & 전일 확정 기준 명시 📊 ✅
 
 ### 1. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) 장중 시세 오버레이 추가
 - `daily_stock_investor` 최신 확정일(`screenerAsOfDate`)이 오늘(KST) 이전일 때만 `stock_intraday_history` 당일 최신 수집가를 **30초 캐시**로 병합.

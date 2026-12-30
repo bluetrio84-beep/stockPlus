@@ -48,16 +48,10 @@ public class AiPaperTradingService {
     }
 
     /**
-     * 한국 정규장 투자 허용 시간 여부 확인 (평일 09:00 ~ 15:20 KST)
+     * [v58.9] 한국 정규장 투자 허용 시간 여부 확인 (KisVtsTradeService 공통 거래일 캘린더·15:30 마감 통일)
      */
     public boolean isMarketOpenNow() {
-        ZonedDateTime nowKst = ZonedDateTime.now(ZoneId.of("Asia/Seoul"));
-        DayOfWeek dow = nowKst.getDayOfWeek();
-        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) {
-            return false;
-        }
-        LocalTime t = nowKst.toLocalTime();
-        return !t.isBefore(LocalTime.of(9, 0)) && !t.isAfter(LocalTime.of(15, 20));
+        return kisVtsTradeService.isMarketOpenNow();
     }
 
     private Map<String, Object> ensureAccount(String usrId) {
@@ -273,7 +267,7 @@ public class AiPaperTradingService {
         if (!isMarketOpenNow()) {
             Map<String, Object> res = getDashboard();
             res.put("blocked", true);
-            res.put("marketStatusMessage", "정규장 투자 시간(평일 09:00~15:20)에만 AI 투자를 실행할 수 있습니다.");
+            res.put("marketStatusMessage", "정규장 투자 시간(평일 09:00~15:30, 휴장일 제외)에만 AI 투자를 실행할 수 있습니다.");
             return res;
         }
         String usrId = getCurrentUsrId();

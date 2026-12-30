@@ -458,10 +458,33 @@ public class KisVtsTradeService {
         };
     }
 
-    private boolean isMarketOpenNow() {
-        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
-        DayOfWeek dow = now.getDayOfWeek();
+    private volatile String cachedHolidayDate = "";
+    private volatile boolean cachedIsHoliday = false;
+    private volatile long holidayCheckedAtMs = 0L;
+
+    public boolean isTradingDay(LocalDate date) {
+        DayOfWeek dow = date.getDayOfWeek();
         if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return false;
+        String dateStr = date.toString();
+        long nowMs = System.currentTimeMillis();
+        if (dateStr.equals(cachedHolidayDate) && (nowMs - holidayCheckedAtMs) < 60_000L) {
+            return !cachedIsHoliday;
+        }
+        boolean isHol = false;
+        try {
+            Integer cnt = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM market_holidays WHERE holiday_date = ?", Integer.class, dateStr);
+            isHol = (cnt != null && cnt > 0);
+        } catch (Exception ignored) {}
+        cachedHolidayDate = dateStr;
+        cachedIsHoliday = isHol;
+        holidayCheckedAtMs = nowMs;
+        return !isHol;
+    }
+
+    public boolean isMarketOpenNow() {
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        if (!isTradingDay(now.toLocalDate())) return false;
         LocalTime t = now.toLocalTime();
         return !t.isBefore(LocalTime.of(9, 0)) && !t.isAfter(LocalTime.of(15, 30));
     }
@@ -686,8 +709,9 @@ public class KisVtsTradeService {
                 fallback.put("buyHoldYn", isBuyHoldEnabled() ? "Y" : "N");
                 fallback.put("marketOpen", isMarketOpenNow());
                 fallback.put("lastAutoAction", lastAutoAction);
+                fallback.put("balanceStale", true);
                 fallback.put("rtCd", rtCd);
-                fallback.put("message", "한투 원장 정산/일시 지연(" + msg1 + ") · 직전 정상 데이터 표시");
+                fallback.put("message", "한투 원장 정산/일시 지연(" + msg1 + ") · 직전 정상 데이터 표시(자동주문 차단)");
                 try {
                     fallback.put("aiLogs", paperMapper.findRecentLogs(KIS_LOG_USR_ID, 25));
                     fallback.put("aiTrades", paperMapper.findRecentTrades(KIS_LOG_USR_ID, 25));
@@ -859,34 +883,26 @@ public class KisVtsTradeService {
                                 String.class, cleanCode);
                         if (found != null && !found.isBlank()) sName = found;
                     } catch (Exception ignored) {}
-                    double execPx = price > 0 ? price : 0.0;
-                    if (execPx <= 0) {
+                    double refPx = price > 0 ? price : 0.0;
+                    if (refPx <= 0) {
                         try {
                             StockPriceDto dto = kisStockService.fetchCurrentPrice(cleanCode).block();
                             if (dto != null && dto.getCurrentPrice() != null) {
-                                execPx = parseDouble(dto.getCurrentPrice());
+                                refPx = parseDouble(dto.getCurrentPrice());
                             }
                         } catch (Exception ignored) {}
                     }
-                    long amt = Math.round(execPx * qty);
-                    long realizedPnl = 0L;
-                    if (!isBuy && execPx > 0) {
-                        try {
-                            Double buyPx = jdbcTemplate.queryForObject(
-                                    "SELECT price FROM ai_paper_trades WHERE usr_id = ? AND stock_code = ? AND side = 'BUY' ORDER BY id DESC LIMIT 1",
-                                    Double.class, KIS_LOG_USR_ID, cleanCode);
-                            if (buyPx != null && buyPx > 0) {
-                                realizedPnl = Math.round((execPx - buyPx) * qty);
-                            }
-                        } catch (Exception ignored) {}
-                    }
-                    String reason = String.format("[수동주문] %s%s",
+                    long amt = Math.round(refPx * qty);
+                    String ordDate = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
+                    // [v58.9] 주문 접수와 체결 분리: 접수 단계에서는 추정 손익(realized_pnl)을 0으로 두고 실체결 동기화 시 확정
+                    String reason = String.format("[수동주문/접수대기·체결확인중] %s (주문일:%s%s)",
                             isBuy ? "현금매수" : "현금매도",
-                            odno.isEmpty() ? "" : (" (" + odno + ")"));
+                            ordDate,
+                            odno.isEmpty() ? "" : (", #" + odno));
                     paperMapper.insertTrade(KIS_LOG_USR_ID, cleanCode, sName, isBuy ? "BUY" : "SELL",
-                            qty, execPx, amt, 0L, realizedPnl, reason);
+                            qty, refPx, amt, 0L, 0L, reason);
                     paperMapper.insertLog(KIS_LOG_USR_ID,
-                            String.format("사용자 수동 주문 · %s (%s) %d주", sName, cleanCode, qty),
+                            String.format("사용자 수동 주문 접수 · %s (%s) %d주", sName, cleanCode, qty),
                             reason);
                 } catch (Exception ex) {
                     log.warn(">>> [KIS VTS ORDER] DB trade record warning: {}", ex.getMessage());
@@ -920,8 +936,16 @@ public class KisVtsTradeService {
         }
 
         Map<String, Object> dash = getDashboard(false);
-        if (dash.containsKey("error")) {
-            dash.put("autoActionMessage", dash.get("error"));
+        if (dash.containsKey("error")
+                || Boolean.TRUE.equals(dash.get("balanceStale"))
+                || !"0".equals(String.valueOf(dash.getOrDefault("rtCd", "")))) {
+            String msg = dash.containsKey("error")
+                    ? String.valueOf(dash.get("error"))
+                    : String.format("[잔고조회실패·자동주문보류] 최신 KIS 잔고 미확인 (rtCd=%s, %s)",
+                        dash.getOrDefault("rtCd", ""), dash.getOrDefault("message", ""));
+            lastAutoAction = LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " · " + msg;
+            dash.put("blocked", true);
+            dash.put("autoActionMessage", msg);
             return dash;
         }
 
@@ -972,23 +996,25 @@ public class KisVtsTradeService {
                     double estPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
                     String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
                     Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, ordQty, estPrice);
-                    boolean filled = Boolean.TRUE.equals(exec.get("filled"));
+                    String fillStatus = String.valueOf(exec.getOrDefault("fillStatus", "PENDING"));
+                    boolean confirmedFill = "FILLED".equals(fillStatus) || "PARTIAL".equals(fillStatus);
                     int recQty = ((Number) exec.get("execQty")).intValue();
                     double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
                     long recAmt = Math.round(recPrice * recQty);
-                    long pnl = filled ? Math.round((recPrice - avgPrice) * recQty) : Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
-                    String fillTag = filled ? "실체결" : "접수대기·체결확인중";
+                    long pnl = confirmedFill ? Math.round((recPrice - avgPrice) * recQty) : 0L;
+                    String fillTag = String.valueOf(exec.getOrDefault("fillTag", "접수대기·체결확인중"));
+                    String ordDate = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
                     String tag = stopLoss ? String.format("손절(%.1f%%)", slPct)
                             : (trailingStop ? String.format("트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
                             : (limitUpTake ? "상한가권익절(+25%↑)"
                             : (takeProfit ? String.format("익절(%+.1f%%)", tpPct) : "추세이탈")));
-                    String actionStr = String.format("[%s/%s/%s] %s %d주 @%,.0f원 (수익률 %+.2f%%%s)",
-                            style, tag, fillTag, name, recQty, recPrice, ret, odno.isEmpty() ? "" : ", #" + odno);
+                    String actionStr = String.format("[%s/%s/%s] %s %d주 @%,.0f원 (수익률 %+.2f%%, 주문일:%s%s)",
+                            style, tag, fillTag, name, recQty, recPrice, ret, ordDate, odno.isEmpty() ? "" : ", #" + odno);
                     actions.add(actionStr);
                     try {
                         paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "SELL", recQty, recPrice, recAmt, 0L, pnl, actionStr);
                     } catch (Exception ignored) {}
-                    if (filled) {
+                    if (confirmedFill) {
                         purchaseTotal = Math.max(0L, purchaseTotal - Math.round(avgPrice * recQty));
                         cashBalance += recAmt;
                     }
@@ -1056,6 +1082,8 @@ public class KisVtsTradeService {
             actions.add(String.format("[시초가회피·관망] 09:10 이후 신규 매수 시작 (현재 %s)", nowKst.format(DateTimeFormatter.ofPattern("HH:mm"))));
         } else if (isDailyStopLimitReached) {
             actions.add(String.format("[일일손절상한·매수중단] 당일 손절 %d회 도달 → 금일 신규 매수 중단", todayStops));
+        } else if (leaders.isEmpty()) {
+            actions.add("[당일추천없음·매수보류] 당일(CURDATE) 생성된 AI 추천 회차가 없어 신규 매수 관망");
         } else if (currentHoldingsCount >= MAX_HOLDINGS_COUNT) {
             actions.add(String.format("[보유상한·관망] 현재 %d종목 보유중 (최대 %d종목 압축 운용)", currentHoldingsCount, MAX_HOLDINGS_COUNT));
         } else {
@@ -1106,11 +1134,11 @@ public class KisVtsTradeService {
                 saveStyleToDb(code, assignedStyle);
                 String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
                 Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, qty, livePrice);
-                boolean filled = Boolean.TRUE.equals(exec.get("filled"));
                 int recQty = ((Number) exec.get("execQty")).intValue();
                 double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
                 long recAmt = Math.round(recPrice * recQty);
-                String fillTag = filled ? "실체결" : "접수대기·체결확인중";
+                String fillTag = String.valueOf(exec.getOrDefault("fillTag", "접수대기·체결확인중"));
+                String ordDate = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
                 remainingLimit = Math.max(0L, remainingLimit - recAmt);
                 cashBalance = Math.max(0L, cashBalance - recAmt);
                 heldCodes.add(code);
@@ -1118,9 +1146,9 @@ public class KisVtsTradeService {
                 buyCount++;
                 double ptScore = parseDouble(String.valueOf(cand.getOrDefault("patchtstScore", 0)));
                 double smScore = parseDouble(String.valueOf(cand.getOrDefault("smartMoneyScore", 0)));
-                String buyReason = String.format("[AI매수·%s/%s] %s %d주 @%,.0f원 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f | %s | Gemini: %s%s)",
+                String buyReason = String.format("[AI매수·%s/%s] %s %d주 @%,.0f원 (종합 %.1f점 · PatchTST %.1f · 스마트머니 %.1f | %s | Gemini: %s | 주문일:%s%s)",
                         assignedStyle, fillTag, name, recQty, recPrice, score, ptScore, smScore, chartNote, newsCheckNote,
-                        odno.isEmpty() ? "" : " | #" + odno);
+                        ordDate, odno.isEmpty() ? "" : " | #" + odno);
                 actions.add(buyReason);
                 try {
                     paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, "BUY", recQty, recPrice, recAmt, 0L, 0L, buyReason);
@@ -1158,6 +1186,12 @@ public class KisVtsTradeService {
         if (!isConfigured() || !isAutoTradeEnabled() || !isMarketOpenNow()) return;
         try {
             Map<String, Object> dash = getDashboard(false);
+            if (dash.containsKey("error")
+                    || Boolean.TRUE.equals(dash.get("balanceStale"))
+                    || !"0".equals(String.valueOf(dash.getOrDefault("rtCd", "")))) {
+                log.warn(">>> [KIS VTS] Realtime monitor skipped due to stale/failed balance (rtCd={})", dash.getOrDefault("rtCd", ""));
+                return;
+            }
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> holdings = (List<Map<String, Object>>) dash.getOrDefault("holdings", Collections.emptyList());
             for (Map<String, Object> h : holdings) {
@@ -1184,17 +1218,19 @@ public class KisVtsTradeService {
                         double estPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
                         String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
                         Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, ordQty, estPrice);
-                        boolean filled = Boolean.TRUE.equals(exec.get("filled"));
+                        String fillStatus = String.valueOf(exec.getOrDefault("fillStatus", "PENDING"));
+                        boolean confirmedFill = "FILLED".equals(fillStatus) || "PARTIAL".equals(fillStatus);
                         int recQty = ((Number) exec.get("execQty")).intValue();
                         double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
                         long recAmt = Math.round(recPrice * recQty);
-                        long pnl = filled ? Math.round((recPrice - avgPrice) * recQty) : Math.round(parseDouble(String.valueOf(h.getOrDefault("pnl", 0))));
-                        String fillTag = filled ? "실체결" : "접수대기·체결확인중";
+                        long pnl = confirmedFill ? Math.round((recPrice - avgPrice) * recQty) : 0L;
+                        String fillTag = String.valueOf(exec.getOrDefault("fillTag", "접수대기·체결확인중"));
+                        String ordDate = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
                         String tag = isStop ? String.format("1분 자동손절(%.1f%%)", slPct)
                                 : (isTrailing ? String.format("1분 트레일링스탑(최고%+.1f%%→%+.1f%%)", peakRet, ret)
                                 : (isLimitUpTake ? "1분 상한가권익절(+25%↑)" : String.format("1분 자동익절(%+.1f%%)", tpPct)));
-                        String actionStr = String.format("[%s/%s/%s] %s %d주 @%,.0f원 (%.2f%%%s)",
-                                style, tag, fillTag, name, recQty, recPrice, ret, odno.isEmpty() ? "" : ", #" + odno);
+                        String actionStr = String.format("[%s/%s/%s] %s %d주 @%,.0f원 (%.2f%%, 주문일:%s%s)",
+                                style, tag, fillTag, name, recQty, recPrice, ret, ordDate, odno.isEmpty() ? "" : ", #" + odno);
                         lastAutoAction = String.format("%s · %s",
                                 LocalDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
                                 actionStr);
@@ -1218,6 +1254,8 @@ public class KisVtsTradeService {
     private Map<String, Object> fetchExecutionByOrderNo(String orderNo, String stockCode, int ordQty, double fallbackPrice) {
         Map<String, Object> res = new HashMap<>();
         res.put("filled", false);
+        res.put("fillStatus", "PENDING");
+        res.put("fillTag", "접수대기·체결확인중");
         res.put("execQty", ordQty);
         res.put("execPrice", fallbackPrice);
         if (!isConfigured() || orderNo == null || orderNo.isBlank()) return res;
@@ -1250,12 +1288,29 @@ public class KisVtsTradeService {
                     if (arr.isArray()) {
                         for (JsonNode o : arr) {
                             if (orderNo.equals(o.path("odno").asText(""))) {
+                                int apiOrdQty = (int) parseDouble(o.path("ord_qty").asText(String.valueOf(ordQty)));
+                                int targetQty = apiOrdQty > 0 ? apiOrdQty : ordQty;
                                 int execQty = (int) parseDouble(o.path("tot_ccld_qty").asText("0"));
+                                int rmnQty = (int) parseDouble(o.path("rmn_qty").asText("0"));
                                 double execPrice = parseDouble(o.path("avg_prvs").asText("0"));
+                                String cnclYn = o.path("cncl_yn").asText("N").trim();
                                 if (execQty > 0 && execPrice > 0) {
-                                    res.put("filled", true);
                                     res.put("execQty", execQty);
                                     res.put("execPrice", execPrice);
+                                    if (execQty >= targetQty && targetQty > 0) {
+                                        res.put("filled", true);
+                                        res.put("fillStatus", "FILLED");
+                                        res.put("fillTag", "실체결");
+                                        return res;
+                                    }
+                                    res.put("filled", false);
+                                    res.put("fillStatus", "PARTIAL");
+                                    res.put("fillTag", String.format("부분체결·체결확인중(%d/%d주)", execQty, targetQty));
+                                } else if ("Y".equalsIgnoreCase(cnclYn) || (execQty == 0 && rmnQty == 0 && apiOrdQty > 0)) {
+                                    res.put("filled", false);
+                                    res.put("fillStatus", "CANCELLED");
+                                    res.put("fillTag", "취소확인");
+                                    res.put("execQty", 0);
                                     return res;
                                 }
                             }
@@ -1528,16 +1583,18 @@ public class KisVtsTradeService {
     public void syncTodayExecutedOrdersToDb() {
         try {
             if (!isConfigured()) return;
-            String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
+            LocalDate todayDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
+            String startDt = todayDate.minusDays(7).format(DateTimeFormatter.BASIC_ISO_DATE);
+            String today = todayDate.format(DateTimeFormatter.BASIC_ISO_DATE);
             String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
                     .queryParam("CANO", cano)
                     .queryParam("ACNT_PRDT_CD", acntPrdtCd)
-                    .queryParam("INQR_STRT_DT", today)
+                    .queryParam("INQR_STRT_DT", startDt)
                     .queryParam("INQR_END_DT", today)
                     .queryParam("SLL_BUY_DVSN_CD", "00")
                     .queryParam("INQR_DVSN", "00")
                     .queryParam("PDNO", "")
-                    .queryParam("CCLD_DVSN", "01") // 체결 완료 건만 조회
+                    .queryParam("CCLD_DVSN", "00") // 전체 주문 조회 (미체결/부분체결/완전체결/취소 모두 대조)
                     .queryParam("ORD_GNO_BRNO", "")
                     .queryParam("ODNO", "")
                     .queryParam("INQR_DVSN_3", "00")
@@ -1556,47 +1613,60 @@ public class KisVtsTradeService {
             }
             JsonNode arr = root.path("output1");
             if (!arr.isArray() || arr.isEmpty()) {
-                log.info(">>> [KIS VTS Sync] 오늘 체결 완료 내역 없음 (0건)");
+                log.info(">>> [KIS VTS Sync] 최근 7일 주문 내역 없음 (0건)");
                 return;
             }
 
             int updated = 0, inserted = 0;
             for (JsonNode o : arr) {
                 String odno = o.path("odno").asText("").trim();
+                String ordDt = o.path("ord_dt").asText(today).trim();
                 String code = o.path("pdno").asText("").trim();
                 String name = o.path("prdt_name").asText(code).trim();
                 String side = "02".equals(o.path("sll_buy_dvsn_cd").asText("")) ? "BUY" : "SELL";
+                int ordQty = (int) parseDouble(o.path("ord_qty").asText("0"));
                 int execQty = (int) parseDouble(o.path("tot_ccld_qty").asText("0"));
+                int rmnQty = (int) parseDouble(o.path("rmn_qty").asText("0"));
                 double execPrice = parseDouble(o.path("avg_prvs").asText("0"));
-                if (odno.isEmpty() || code.isEmpty() || execQty <= 0 || execPrice <= 0) continue;
+                String cnclYn = o.path("cncl_yn").asText("N").trim();
+                if (odno.isEmpty() || code.isEmpty()) continue;
+
+                boolean isCancelled = ("Y".equalsIgnoreCase(cnclYn) && execQty == 0) || (execQty == 0 && rmnQty == 0 && ordQty > 0);
+                boolean isPartial = execQty > 0 && ordQty > 0 && execQty < ordQty;
+                boolean isFilled = execQty > 0 && (ordQty <= 0 || execQty >= ordQty);
+
+                String ordTmd = o.path("ord_tmd").asText("").trim();
+                String tradeDateIso = ordDt.matches("\\d{8}")
+                        ? ordDt.substring(0, 4) + "-" + ordDt.substring(4, 6) + "-" + ordDt.substring(6, 8)
+                        : todayDate.toString();
+                String cutoffDt = ordTmd.matches("\\d{6}")
+                        ? tradeDateIso + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6)
+                        : null;
 
                 long amt = Math.round(execPrice * execQty);
                 String p1 = "%#" + odno + ")%";
                 String p2 = "%#" + odno + " %";
                 String p3 = "%#" + odno;
                 String p4 = "%(" + odno + ")%";
+                String ordDtLike = "%주문일:" + ordDt + "%";
                 List<Map<String, Object>> existing = jdbcTemplate.queryForList(
                         "SELECT id, reason, realized_pnl FROM ai_paper_trades " +
                         "WHERE usr_id = ? AND (reason LIKE ? OR reason LIKE ? OR reason LIKE ? OR reason LIKE ?) " +
+                        "  AND (DATE(traded_at) = ? OR reason LIKE ?) " +
                         "ORDER BY id DESC LIMIT 1",
-                        KIS_LOG_USR_ID, p1, p2, p3, p4);
+                        KIS_LOG_USR_ID, p1, p2, p3, p4, tradeDateIso, ordDtLike);
 
                 Long targetId = null;
                 if (!existing.isEmpty()) {
                     targetId = ((Number) existing.get(0).get("id")).longValue();
                 }
 
-                String ordTmd = o.path("ord_tmd").asText("").trim();
                 boolean hasCost = false;
                 long calcPnl = 0L;
-                if ("SELL".equals(side)) {
+                if ("SELL".equals(side) && execQty > 0 && execPrice > 0) {
                     try {
                         // 거래 시각(traded_at) 기준 순서로 재생하고 id는 동일 시각 정렬 보조로 사용
                         List<Map<String, Object>> history = null;
-                        String cutoffDt = ordTmd.matches("\\d{6}")
-                                ? LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
-                                    + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6)
-                                : null;
                         if (targetId != null && cutoffDt != null) {
                             history = jdbcTemplate.queryForList(
                                     "SELECT side, quantity, price FROM ai_paper_trades " +
@@ -1650,37 +1720,46 @@ public class KisVtsTradeService {
 
                 if (!existing.isEmpty()) {
                     String r = String.valueOf(existing.get(0).getOrDefault("reason", ""));
-                    if (r.contains("접수대기") || r.contains("체결확인중")) {
+                    if (r.contains("접수대기") || r.contains("체결확인중") || r.contains("부분체결")) {
                         Long id = targetId;
-                        String newReason = r.replace("접수대기·체결확인중", "실체결동기화");
-                        if ("SELL".equals(side) && hasCost) {
+                        if (isCancelled) {
+                            String newReason = r.replaceAll("부분체결·체결확인중\\([^)]*\\)|접수대기·체결확인중|체결확인중", "취소확인");
                             jdbcTemplate.update(
-                                    "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, realized_pnl = ?, reason = ? WHERE id = ?",
-                                    execQty, execPrice, amt, calcPnl, newReason, id);
-                        } else {
-                            jdbcTemplate.update(
-                                    "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, reason = ? WHERE id = ?",
-                                    execQty, execPrice, amt, newReason, id);
+                                    "UPDATE ai_paper_trades SET quantity = 0, total_amount = 0, realized_pnl = 0, reason = ? WHERE id = ?",
+                                    newReason, id);
+                            updated++;
+                        } else if (isFilled || isPartial) {
+                            String statusLabel = isFilled ? "실체결동기화" : String.format("부분체결(%d/%d주)", execQty, ordQty);
+                            String newReason = r.replaceAll("부분체결·체결확인중\\([^)]*\\)|접수대기·체결확인중|체결확인중", statusLabel);
+                            if ("SELL".equals(side) && hasCost) {
+                                jdbcTemplate.update(
+                                        "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, realized_pnl = ?, reason = ? WHERE id = ?",
+                                        execQty, execPrice, amt, calcPnl, newReason, id);
+                            } else {
+                                jdbcTemplate.update(
+                                        "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, reason = ? WHERE id = ?",
+                                        execQty, execPrice, amt, newReason, id);
+                            }
+                            updated++;
                         }
-                        updated++;
                     }
-                } else {
+                } else if ((isFilled || isPartial) && execQty > 0 && execPrice > 0) {
+                    String statusTag = isFilled ? "실체결동기화" : String.format("부분체결(%d/%d주)", execQty, ordQty);
                     String costTag = ("SELL".equals(side) && !hasCost) ? "/원가미확인" : "";
-                    String reason = String.format("[KIS체결동기화/수동주문%s] %s %d주 @%,.0f원 (#%s)", costTag, name, execQty, execPrice, odno);
-                    if (ordTmd.matches("\\d{6}")) {
-                        String tradeDt = LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
-                                + " " + ordTmd.substring(0, 2) + ":" + ordTmd.substring(2, 4) + ":" + ordTmd.substring(4, 6);
+                    String reason = String.format("[KIS체결동기화/%s/수동주문%s] %s %d주 @%,.0f원 (주문일:%s, #%s)",
+                            statusTag, costTag, name, execQty, execPrice, ordDt, odno);
+                    if (cutoffDt != null) {
                         jdbcTemplate.update(
                                 "INSERT INTO ai_paper_trades (usr_id, stock_code, stock_name, side, quantity, price, total_amount, fee, realized_pnl, reason, traded_at) " +
                                 "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
-                                KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, hasCost ? calcPnl : 0L, reason, tradeDt);
+                                KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, hasCost ? calcPnl : 0L, reason, cutoffDt);
                     } else {
                         paperMapper.insertTrade(KIS_LOG_USR_ID, code, name, side, execQty, execPrice, amt, 0L, hasCost ? calcPnl : 0L, reason);
                     }
                     inserted++;
                 }
             }
-            log.info(">>> [KIS VTS Sync] 완료: 접수대기 보정 {}건 / 누락 체결 추가 {}건", updated, inserted);
+            log.info(">>> [KIS VTS Sync] 완료: 상태 보정 {}건 / 누락 체결 추가 {}건", updated, inserted);
         } catch (Exception e) {
             log.warn(">>> [KIS VTS Sync] 동기화 경고: {}", e.getMessage());
         }
