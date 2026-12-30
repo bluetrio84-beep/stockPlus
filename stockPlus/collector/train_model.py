@@ -263,30 +263,32 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     if not feat_dfs:
         raise RuntimeError("No stocks have enough history for 20D sequences.")
 
-    all_df = pd.concat(feat_dfs, ignore_index=True).dropna(subset=['raw_target_3d'] + FEATURE_COLS)
+    # [v59.7] 피처용 과거 봉 유지: T+3 라벨 결측은 시퀀스 마지막 행에서만 제외 (운영 추론 시퀀스와 100% 일치)
+    all_df = pd.concat(feat_dfs, ignore_index=True).dropna(subset=FEATURE_COLS)
 
     # 3) 타깃을 시장 초과수익률(종목 3일 수익 - 당일 유니버스 중앙값)로 변환
     mkt_fwd_3d = all_df.groupby('bsop_date')['raw_target_3d'].median().to_dict()
     all_df['target_3d'] = (all_df['raw_target_3d'] - all_df['bsop_date'].map(mkt_fwd_3d)).clip(-20.0, 20.0)
 
+    valid_label_dates = sorted(all_df.loc[all_df['target_3d'].notna(), 'bsop_date'].unique())
     all_dates = sorted(all_df['bsop_date'].unique())
-    if len(all_dates) < 35:
-        raise RuntimeError(f"Not enough unique dates to train: {len(all_dates)}")
+    if len(valid_label_dates) < 35:
+        raise RuntimeError(f"Not enough unique labeled dates to train: {len(valid_label_dates)}")
 
     # 4) [v55.2] 샘플 비율 기준 엄격한 날짜 분할 (80% 샘플 | 3거래일 Purge Gap | 20% 검증)
-    date_counts = all_df.groupby('bsop_date').size().sort_index()
+    date_counts = all_df.loc[all_df['target_3d'].notna()].groupby('bsop_date').size().sort_index()
     cum_ratio = date_counts.cumsum() / float(date_counts.sum())
     split_candidates = cum_ratio[cum_ratio >= 0.80]
     if len(split_candidates) > 0:
-        split_pos = max(seq_len + 5, int(all_dates.index(split_candidates.index[0])))
+        split_pos = max(seq_len + 5, int(valid_label_dates.index(split_candidates.index[0])))
     else:
-        split_pos = int(len(all_dates) * 0.80)
-    split_pos = min(len(all_dates) - horizon - 5, split_pos)
-    train_end_date = all_dates[split_pos - 1]
-    val_start_pos = min(len(all_dates) - 1, split_pos + horizon)  # 최소 3거래일 공백
-    val_start_date = all_dates[val_start_pos]
+        split_pos = int(len(valid_label_dates) * 0.80)
+    split_pos = min(len(valid_label_dates) - horizon - 5, split_pos)
+    train_end_date = valid_label_dates[split_pos - 1]
+    val_start_pos = min(len(valid_label_dates) - 1, split_pos + horizon)  # 최소 3거래일 공백
+    val_start_date = valid_label_dates[val_start_pos]
 
-    print(f">>> [Chrono Split] Total dates: {len(all_dates)} | Train <= {train_end_date} | Purge: {horizon}d | Val >= {val_start_date}")
+    print(f">>> [Chrono Split] Total dates: {len(all_dates)} (labeled: {len(valid_label_dates)}) | Train <= {train_end_date} | Purge: {horizon}d | Val >= {val_start_date}")
 
     # 5) StandardScaler는 반드시 Train 구간 데이터로만 적합 (누수 원천 차단, 스테이징 경로 저장)
     os.makedirs(STAGING_DIR, exist_ok=True)
@@ -296,10 +298,10 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     atomic_joblib_dump(scaler, os.path.join(STAGING_DIR, 'stock_scaler.gz'))
     print(f">>> [Scaler Saved] features={len(FEATURE_COLS)} | foreign_std={scaler.scale_[FEATURE_COLS.index('foreign_ratio')]:.3f} | program_std={scaler.scale_[FEATURE_COLS.index('program_ratio')]:.3f}")
 
-    # 6) 정렬된 20D 시퀀스 생성 ([v59.6] 실제 라벨 종료일 target_date <= train_end_date 엄격 분리 + 원본 holdout 보관)
+    # 6) 정렬된 20D 시퀀스 생성 ([v59.7] 마지막 행 라벨 유효성만 검사 + 실제 target_date 보관)
     date_to_idx = {d: i for i, d in enumerate(all_dates)}
     X20_tr, y_tr, d_tr = [], [], []
-    X20_va, y_va, d_va = [], [], []
+    X20_va, y_va, d_va, t_va = [], [], [], []
     X20_va_raw = []
 
     for code, grp in all_df.groupby('stock_code', sort=False):
@@ -312,17 +314,21 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
         if len(vals) < seq_len:
             continue
         for i in range(len(vals) - seq_len + 1):
-            end_d = dates[i + seq_len - 1]
+            y_last = targs[i + seq_len - 1]
             lbl_d = t_dates[i + seq_len - 1]
-            if end_d <= train_end_date and isinstance(lbl_d, str) and lbl_d < val_start_date:
+            if not np.isfinite(y_last) or not isinstance(lbl_d, str):
+                continue
+            end_d = dates[i + seq_len - 1]
+            if end_d <= train_end_date and lbl_d < val_start_date:
                 X20_tr.append(vals[i:i + seq_len])
-                y_tr.append(targs[i + seq_len - 1])
+                y_tr.append(y_last)
                 d_tr.append(date_to_idx[end_d])
             elif end_d >= val_start_date:
                 X20_va.append(vals[i:i + seq_len])
                 X20_va_raw.append(raw_vals[i:i + seq_len])
-                y_va.append(targs[i + seq_len - 1])
+                y_va.append(y_last)
                 d_va.append(date_to_idx[end_d])
+                t_va.append(date_to_idx.get(lbl_d, 10**9))
 
     X20_tr = np.asarray(X20_tr, dtype=np.float32)
     y_tr = np.asarray(y_tr, dtype=np.float32)
@@ -331,13 +337,14 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     X20_va_raw = np.asarray(X20_va_raw, dtype=np.float32)
     y_va = np.asarray(y_va, dtype=np.float32)
     d_va = np.asarray(d_va, dtype=np.int32)
+    t_va = np.asarray(t_va, dtype=np.int32)
 
     # 최근 데이터 가중치 (반감기 약 80거래일 수준, 완만한 감쇠)
     max_tr_d = d_tr.max()
     w_tr = np.exp(-0.008 * (max_tr_d - d_tr)).astype(np.float32)
 
     print(f">>> [Dataset Ready] Train 20D: {len(X20_tr):,} | Val 20D: {len(X20_va):,} | Features: {len(FEATURE_COLS)}")
-    return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler, X20_va_raw
+    return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler, X20_va_raw, t_va
 
 
 def predict_batched(model, tensor_x, bs=2048):
@@ -454,7 +461,7 @@ def train():
     dataset = load_and_build_aligned_dataset(seq_len=20, horizon=3)
     if dataset is None:
         return
-    X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, _, X20_va_raw = dataset
+    X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, _, X20_va_raw, t_va = dataset
 
     input_size = len(FEATURE_COLS)
     torch.set_num_threads(2)
@@ -477,15 +484,19 @@ def train():
     # --- [1/3] Final Base Deep Models (v55.3 regularized, OOF stacking 제거 → 순수 16피처 XGB 분리) ---
     os.makedirs(STAGING_DIR, exist_ok=True)
     print("\n--- [1/3] Training Final LSTM / TCN / PatchTST (v55.3 regularized, staged) ---")
-    # [v59.6] 검증셋을 조기종료용(es_val)과 미접촉 승격 게이트용(gate_val)으로 날짜 기준 분리
+    # [v59.7] es_val의 실제 라벨 종료일(t_va)이 gate_val 시작일(gate_split_d)보다 반드시 앞서도록 엄격 분리
     unique_va_d = np.sort(np.unique(d_va))
-    if len(unique_va_d) >= 8:
+    has_independent_gate = False
+    if len(unique_va_d) >= 10:
         gate_split_d = unique_va_d[int(len(unique_va_d) * 0.60)]
-        es_mask = d_va < gate_split_d
-        gate_mask = d_va >= gate_split_d
-    else:
+        es_mask = (d_va < gate_split_d) & (t_va < gate_split_d)
+        gate_mask = (d_va >= gate_split_d)
+        if es_mask.sum() >= 500 and gate_mask.sum() >= 500:
+            has_independent_gate = True
+    if not has_independent_gate:
         es_mask = np.ones(len(d_va), dtype=bool)
-        gate_mask = es_mask
+        gate_mask = np.zeros(len(d_va), dtype=bool)
+        print(">>> [Warn] Independent gate_val too small — promotion gate will be skipped (no reuse of es_val)")
     X20_es_t = torch.FloatTensor(X20_va[es_mask]).to(device)
     X5_es_t = X20_es_t[:, -5:, :]
     y_es_t = torch.FloatTensor(y_va[es_mask]).view(-1, 1).to(device)
@@ -535,8 +546,11 @@ def train():
     atomic_xgb_save(xgb_meta, os.path.join(STAGING_DIR, "stock_xgb_v1.json"))
     print(f">>> [Success] Standalone XGBoost staged (best_iter={xgb_meta.best_iteration}, n_features={X_train_xgb.shape[1]})")
 
-    # 5개 모델 세트 전체 로드 검증 + 자체 스케일러 기반 holdout DailyIC 성능 게이트 통과 시에만 active_version.txt 포인터 교체
-    promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask])
+    # 5개 모델 세트 전체 로드 검증 + 독립 holdout DailyIC 성능 게이트 통과 시에만 active_version.txt 포인터 교체
+    if has_independent_gate:
+        promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask])
+    else:
+        raise RuntimeError("Promotion aborted: insufficient independent holdout (gate_val) samples")
 
     # --- [3/3] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
     print("\n=== [3/3] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")

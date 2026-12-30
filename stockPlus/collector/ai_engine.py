@@ -258,43 +258,53 @@ class AIEngine:
             pass
 
     def reload_models_if_updated(self, force=False):
-        """[v55.0 / v58.9] 재학습 후 컨테이너 재시작 없이 모델 자동 핫리로드 (/app/models 영구 경로)"""
-        latest = self._current_mtimes()
+        """[v55.0 / v59.7] 버전 디렉터리를 시작 시 1회 확정해 A/B 파일 혼합 로딩 원천 차단"""
+        active_dir = self._active_model_dir()
+        latest = {'__dir__': active_dir}
+        for f in MODEL_FILES:
+            p = os.path.join(active_dir, f)
+            if os.path.exists(p):
+                try:
+                    latest[f] = os.path.getmtime(p)
+                except OSError:
+                    pass
         if not force and latest == self._model_mtimes:
             return False
+        def _p(fname):
+            return os.path.join(active_dir, fname)
         try:
-            scaler = joblib.load(self._model_path('stock_scaler.gz'))
+            scaler = joblib.load(_p('stock_scaler.gz'))
             n_feat = int(getattr(scaler, 'n_features_in_', len(FEATURE_COLS)))
 
             lstm_model = StockLSTM(input_size=n_feat)
-            lstm_model.load_state_dict(torch.load(self._model_path('stock_lstm_v1.pth'), map_location=torch.device('cpu')))
+            lstm_model.load_state_dict(torch.load(_p('stock_lstm_v1.pth'), map_location=torch.device('cpu')))
             lstm_model.eval()
 
             tcn_model = None
             try:
                 tcn_model = StockTCN(input_size=n_feat)
-                tcn_model.load_state_dict(torch.load(self._model_path('stock_tcn_v1.pth'), map_location=torch.device('cpu')))
+                tcn_model.load_state_dict(torch.load(_p('stock_tcn_v1.pth'), map_location=torch.device('cpu')))
                 tcn_model.eval()
             except Exception as te:
                 tcn_model = None
-                self._log_model_error(f"[AI모델경고] TCN 로드 실패: {te}")
+                self._log_model_error(f"[AI모델경고] TCN 로드 실패 ({active_dir}): {te}")
 
             patchtst_model = None
             try:
                 patchtst_model = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
-                patchtst_model.load_state_dict(torch.load(self._model_path('stock_patchtst_v1.pth'), map_location=torch.device('cpu')))
+                patchtst_model.load_state_dict(torch.load(_p('stock_patchtst_v1.pth'), map_location=torch.device('cpu')))
                 patchtst_model.eval()
             except Exception as pe:
                 patchtst_model = None
-                self._log_model_error(f"[AI모델경고] PatchTST 로드 실패: {pe}")
+                self._log_model_error(f"[AI모델경고] PatchTST 로드 실패 ({active_dir}): {pe}")
 
             xgb_model = None
             try:
                 xgb_model = xgb.XGBRegressor()
-                xgb_model.load_model(self._model_path('stock_xgb_v1.json'))
+                xgb_model.load_model(_p('stock_xgb_v1.json'))
             except Exception as xe:
                 xgb_model = None
-                self._log_model_error(f"[AI모델경고] XGB 로드 실패: {xe}")
+                self._log_model_error(f"[AI모델경고] XGB 로드 실패 ({active_dir}): {xe}")
 
             self.scaler = scaler
             self.input_size = n_feat
@@ -303,10 +313,10 @@ class AIEngine:
             self.patchtst_model = patchtst_model
             self.xgb_model = xgb_model
             self._model_mtimes = latest
-            print(f">>> [AI Engine] Ensemble Ready/Reloaded (dir={MODEL_DIR}, features={n_feat}, LSTM:{lstm_model is not None}, TCN:{tcn_model is not None}, PatchTST:{patchtst_model is not None}, XGB:{xgb_model is not None})")
+            print(f">>> [AI Engine] Ensemble Ready/Reloaded (dir={active_dir}, features={n_feat}, LSTM:{lstm_model is not None}, TCN:{tcn_model is not None}, PatchTST:{patchtst_model is not None}, XGB:{xgb_model is not None})")
             return True
         except Exception as e:
-            err_msg = f"[AI모델장애] Scaler 또는 LSTM 로드 실패 ({MODEL_DIR}): {e}. 앙상블 비활성화(50.0 폴백)."
+            err_msg = f"[AI모델장애] Scaler 또는 LSTM 로드 실패 ({active_dir}): {e}. 앙상블 비활성화(50.0 폴백)."
             print(f">>> [AI Engine] {err_msg}")
             self._log_model_error(err_msg)
             return False

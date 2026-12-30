@@ -1471,7 +1471,16 @@ public class StockAnalyticsController {
                 ruleTop10 = byRule.subList(0, Math.min(10, byRule.size()));
             }
 
-            List<Map<String, Object>> aiTop10 = new ArrayList<>(pool);
+            // [v59.7] 회차별 API도 누적 집계와 동일하게 저장된 is_top10='Y'만 사용 (보유 강제 포함 종목 혼입 차단)
+            List<Map<String, Object>> aiTop10 = new ArrayList<>();
+            for (Map<String, Object> p : pool) {
+                if ("Y".equalsIgnoreCase(String.valueOf(p.get("isTop10")))) {
+                    aiTop10.add(p);
+                }
+            }
+            if (aiTop10.isEmpty()) {
+                aiTop10 = new ArrayList<>(pool);
+            }
             aiTop10.sort((a, b) -> Integer.compare((int) toLong(a.get("rankNo")), (int) toLong(b.get("rankNo"))));
             aiTop10 = aiTop10.subList(0, Math.min(10, aiTop10.size()));
 

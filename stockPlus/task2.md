@@ -51,7 +51,22 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.6) - Codex 3차 정밀 감사 5건 마감 (자체 스케일러 holdout 승격 게이트 · 전역 거래일 T+3 라벨 · 실패 모델 보정 분리 · TOP10 보유 분리 · 포인터 교체) 🛡️ ✅
+## 🚀 최신 업데이트 현황 (v59.7) - Codex 4차 마감 4건 수정 (단일 버전 스냅샷 로딩 · `es_val`/`gate_val` T+3 비중첩 분리 · 피처 시퀀스 보존 · 회차별 `is_top10='Y'` 통일) ✅ 🛡️
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) 버전 혼합 로딩 원천 차단
+- `reload_models_if_updated()` 시작 시 `active_dir = self._active_model_dir()`를 **1회만 확정**하고 5개 파일 모두 동일 `active_dir`에서 로드 → 포인터 교체 중 A/B 버전 혼합 불가.
+
+### 2. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) 독립 holdout 비중첩 분리 & 피처 봉 보존
+- **승격 검증 비중첩 분리**: `t_va`(실제 T+3 라벨 종료일 인덱스) 기준으로 `es_mask = (d_va < gate_split_d) & (t_va < gate_split_d)`, `gate_mask = (d_va >= gate_split_d)` 엄격 분리. `len(unique_va_d) < 10` 또는 독립 표본 `< 500` 시 **`RuntimeError`로 승격 보류**(`es_val` 재사용 금지).
+- **과거 피처 봉 보존**: `dropna(subset=['raw_target_3d'] + FEATURE_COLS)` → **`dropna(subset=FEATURE_COLS)`** 변경 후 시퀀스 마지막 행에서만 `np.isfinite(y_last)` 검사 → 운영 추론 시퀀스와 100% 동일.
+
+### 3. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) 회차별 `AI 기여도` `is_top10='Y'` 통일
+- `getLeaderAiContrib()`도 누적 집계와 동일하게 저장된 **`is_top10='Y'`** 만 `aiTop10`으로 조회 (과열 제외 보유 종목 혼입 차단, 구 회차 폴백 유지).
+- `py_compile` 통과 · `stockplus-collector-1` 재기동 검증 (`LOADED: True True True True True xgb_features= 16`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.6) - Codex 3차 정밀 감사 5건 마감 (자체 스케일러 holdout 승격 게이트 · 전역 거래일 T+3 라벨 · 실패 모델 보정 분리 · TOP10 보유 분리 · 포인터 교체) 🛡️ ✅
 
 ### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) · [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py)
 - **승격 게이트 자체 스케일러 & 미접촉 holdout 분리**: 검증셋을 조기 종료용(`es_val`, 앞 60%)과 승격 심사 전용(`gate_val`, 뒤 40%, `LSTM`/`TCN`/`PatchTST`/`XGB` 조기 종료 모두 미접촉)으로 날짜 분리. `promote_staged_bundle()`이 원본 `X20_va_raw`를 **새 모델은 새 스케일러로, 기존 모델은 기존 스케일러로** 각각 변환해 `DailyIC` 공정 비교.
