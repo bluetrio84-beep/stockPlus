@@ -86,6 +86,12 @@ const InvestmentJournal = () => {
             if (!raw) return noteObj;
             const draft = JSON.parse(raw);
             if (draft && (draft.title || draft.content)) {
+                // [v61.20] DB 수정 시각보다 오래된 임시저장본은 자동 무시해 구버전 HTML 되살아남 방지
+                const noteUpdatedMs = noteObj?.updatedAt ? new Date(noteObj.updatedAt).getTime() : 0;
+                if (noteUpdatedMs && draft.savedAt && draft.savedAt < noteUpdatedMs) {
+                    clearDraft(noteObj);
+                    return noteObj;
+                }
                 const when = draft.savedAt ? new Date(draft.savedAt).toLocaleString('ko-KR') : '이전';
                 if (window.confirm(`임시저장된 내용(${when})이 있습니다. 복구할까요?`)) {
                     setDraftSavedAt('복구됨');
@@ -369,6 +375,7 @@ const InvestmentJournal = () => {
                             }
                         }
                         savedRangeRef.current = null;
+                        cleanupEmptyInlineTags(el);
                         scheduleDraftSave();
                         return;
                     } catch (_) {}
@@ -684,8 +691,28 @@ const InvestmentJournal = () => {
         }
     };
 
+    const cleanupEmptyInlineTags = (root) => {
+        if (!root || !root.querySelectorAll) return;
+        const nodes = Array.from(root.querySelectorAll('font, span'));
+        for (let i = nodes.length - 1; i >= 0; i--) {
+            const node = nodes[i];
+            if (!node.parentNode) continue;
+            const hasMedia = node.querySelector && node.querySelector('img, br, hr, table, ul, ol');
+            const hasText = (node.textContent || '').length > 0;
+            if (!hasMedia && !hasText) {
+                node.parentNode.removeChild(node);
+            } else if (node.tagName === 'FONT' && !node.hasAttribute('color') && !node.hasAttribute('size') && !node.getAttribute('style')) {
+                while (node.firstChild) node.parentNode.insertBefore(node.firstChild, node);
+                node.parentNode.removeChild(node);
+            }
+        }
+    };
+
     const handleSaveNote = async () => {
-        // 최종 저장 전 한 번 더 싱크
+        // 최종 저장 전 한 번 더 싱크 + 빈 font/span 잔여 태그 정리
+        if (editorRef.current) {
+            cleanupEmptyInlineTags(editorRef.current);
+        }
         const content = editorRef.current ? editorRef.current.innerHTML : selectedNote.content;
         
         if (!selectedNote.title || !content || content === '<br>' || content.trim() === '') {
