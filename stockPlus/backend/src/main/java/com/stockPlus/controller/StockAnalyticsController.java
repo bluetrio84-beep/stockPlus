@@ -1644,13 +1644,23 @@ public class StockAnalyticsController {
             @RequestParam(required = false) String date,
             Authentication authentication) {
         validateAdmin(authentication);
-        String targetDate = (date != null && date.matches("\\d{4}-\\d{2}-\\d{2}"))
-                ? date
-                : java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString();
+        String targetDate;
+        if (date != null && date.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            targetDate = date;
+        } else {
+            String fallback = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString();
+            try {
+                String maxRunDate = jdbcTemplate.queryForObject(
+                        "SELECT MAX(run_date) FROM ai_next_leaders_run_log", String.class);
+                targetDate = (maxRunDate != null && !maxRunDate.isBlank()) ? maxRunDate : fallback;
+            } catch (Exception ignored) {
+                targetDate = fallback;
+            }
+        }
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("date", targetDate);
 
-        // 1. 블랙박스 최신 실행 상태 (당일 우선, 없으면 최근)
+        // 1. 블랙박스 최신 실행 상태 (당일 우선)
         Map<String, Object> blackbox = new LinkedHashMap<>();
         try {
             List<Map<String, Object>> bbRows = jdbcTemplate.queryForList(
@@ -1671,7 +1681,7 @@ public class StockAnalyticsController {
                     "DATE_FORMAT(started_at, '%H:%i:%s') AS startedAt, " +
                     "DATE_FORMAT(finished_at, '%H:%i:%s') AS finishedAt " +
                     "FROM stock_intraday_batch_log " +
-                    "WHERE batch_date = ? ORDER BY id DESC LIMIT 1",
+                    "WHERE batch_date = ? ORDER BY started_at DESC LIMIT 1",
                     targetDate);
             if (!bRows.isEmpty()) latestBatch.putAll(bRows.get(0));
         } catch (Exception ignored) {}
@@ -1681,10 +1691,10 @@ public class StockAnalyticsController {
         Map<String, Object> kisStatus = new LinkedHashMap<>();
         try {
             List<Map<String, Object>> kRows = jdbcTemplate.queryForList(
-                    "SELECT action_summary AS title, detail_message AS detail, " +
-                    "DATE_FORMAT(logged_at, '%H:%i:%s') AS loggedAt " +
+                    "SELECT action_summary AS title, market_summary AS detail, " +
+                    "DATE_FORMAT(created_at, '%H:%i:%s') AS loggedAt " +
                     "FROM ai_paper_logs " +
-                    "WHERE usr_id = 'KIS_VTS' AND DATE(logged_at) = ? " +
+                    "WHERE usr_id = 'KIS_VTS' AND DATE(created_at) = ? " +
                     "ORDER BY id DESC LIMIT 3",
                     targetDate);
             kisStatus.put("recentLogs", kRows);
@@ -1693,24 +1703,24 @@ public class StockAnalyticsController {
         }
         try {
             List<Map<String, Object>> holdRows = jdbcTemplate.queryForList(
-                    "SELECT action_summary AS title, detail_message AS detail, " +
-                    "DATE_FORMAT(logged_at, '%H:%i:%s') AS loggedAt " +
+                    "SELECT action_summary AS title, market_summary AS detail, " +
+                    "DATE_FORMAT(created_at, '%H:%i:%s') AS loggedAt " +
                     "FROM ai_paper_logs " +
-                    "WHERE usr_id = 'KIS_VTS' AND DATE(logged_at) = ? " +
+                    "WHERE usr_id = 'KIS_VTS' AND DATE(created_at) = ? " +
                     "AND (action_summary LIKE '%보류%' OR action_summary LIKE '%중단%' OR action_summary LIKE '%관망%' " +
-                    "     OR detail_message LIKE '%보류%' OR detail_message LIKE '%중단%' OR detail_message LIKE '%관망%') " +
+                    "     OR market_summary LIKE '%보류%' OR market_summary LIKE '%중단%' OR market_summary LIKE '%관망%') " +
                     "ORDER BY id DESC LIMIT 1",
                     targetDate);
             if (!holdRows.isEmpty()) kisStatus.put("holdReason", holdRows.get(0));
         } catch (Exception ignored) {}
         res.put("kisStatus", kisStatus);
 
-        // 4. 회차별 AI 실행 현황 (MORNING_0700 / OPEN_0940 / MID_1130 / CLOSE_1400)
+        // 4. 회차별 AI 실행 현황 (PRE_0700 / OPEN_0940 / MID_1130 / AFT_1400)
         List<String[]> slotDefs = List.of(
-                new String[]{"MORNING_0700", "07:00"},
+                new String[]{"PRE_0700", "07:00"},
                 new String[]{"OPEN_0940", "09:40 (관측)"},
                 new String[]{"MID_1130", "11:30"},
-                new String[]{"CLOSE_1400", "14:00"}
+                new String[]{"AFT_1400", "14:00"}
         );
         Map<String, Map<String, Object>> runBySlot = new HashMap<>();
         try {
@@ -1760,7 +1770,8 @@ public class StockAnalyticsController {
                         Map<String, Object> histMeta = jdbcTemplate.queryForMap(
                                 "SELECT MAX(model_version) AS modelVersion, " +
                                 "MAX(source_batch_id) AS sourceBatchId, " +
-                                "SUM(CASE WHEN ok_flags IS NOT NULL AND ok_flags <> '0000' THEN 1 ELSE 0 END) AS validInferCnt " +
+                                "CASE WHEN SUM(CASE WHEN ok_flags IS NOT NULL THEN 1 ELSE 0 END) = 0 THEN NULL " +
+                                "     ELSE SUM(CASE WHEN ok_flags IS NOT NULL AND ok_flags <> '0000' THEN 1 ELSE 0 END) END AS validInferCnt " +
                                 "FROM ai_next_leaders_history " +
                                 "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ?",
                                 fullRanAt);

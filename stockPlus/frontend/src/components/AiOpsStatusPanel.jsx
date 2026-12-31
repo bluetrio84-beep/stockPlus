@@ -35,31 +35,33 @@ const fmtSigned = (v, digits = 2, suffix = '') => {
 };
 
 export default function AiOpsStatusPanel() {
-    const todayIso = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-    const [date, setDate] = useState(todayIso);
+    const [date, setDate] = useState('');
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
 
-    const load = useCallback(async (target = date) => {
+    const load = useCallback(async (target = '') => {
         setLoading(true);
         setError('');
         try {
-            const res = await fetch(`/api/admin/intelligence/ai-ops-status?date=${encodeURIComponent(target)}`, {
+            const qs = target ? `?date=${encodeURIComponent(target)}` : '';
+            const res = await fetch(`/api/admin/intelligence/ai-ops-status${qs}`, {
                 headers: getAuthHeader(),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            setData(await res.json());
+            const json = await res.json();
+            setData(json);
+            if (!target && json?.date) setDate(json.date);
         } catch (e) {
             setError(e.message || '운영 현황을 불러오지 못했습니다.');
         } finally {
             setLoading(false);
         }
-    }, [date]);
+    }, []);
 
     useEffect(() => {
-        load(date);
-    }, [date, load]);
+        load('');
+    }, [load]);
 
     const bb = data?.blackbox || {};
     const lb = data?.latestBatch || {};
@@ -87,7 +89,11 @@ export default function AiOpsStatusPanel() {
                     <input
                         type="date"
                         value={date}
-                        onChange={(e) => setDate(e.target.value)}
+                        onChange={(e) => {
+                            const v = e.target.value;
+                            setDate(v);
+                            if (v) load(v);
+                        }}
                         className="px-3 py-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] text-xs font-bold outline-none focus:border-indigo-500"
                     />
                     <button
