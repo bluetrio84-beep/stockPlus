@@ -419,8 +419,11 @@ def main():
     next_engine = NextLeaderEngine() 
     last_sync_date = ""
     last_next_leader_date = ""
+    last_next_leader_open_date = ""
     last_next_leader_mid_date = ""
     last_next_leader_close_date = "" 
+    last_weekly_retrain_key = ""
+    last_weekly_opt_key = ""
     last_magazine_date = ""
     next_magazine_attempt = 0.0
     last_snapshot_date = "" 
@@ -483,28 +486,45 @@ def main():
                         policy['holiday'] = res['collect_on_holiday']
             finally: conn.close()
 
-            # [v18.3] 주말(토:5, 일:6) 완전 정지 로직 (v19.4 주말 최적화 추가)
+            # [v18.3] 주말(토:5, 일:6) 완전 정지 로직 (v60.2 주차별 재학습·가중치 최적화 누락/중복 방지)
             if now_weekday >= 5 and policy['weekend'] == 'N':
-                # [v53.0 / v59.4] 일요일 20:30 ~ 20:35 주간 AI 재학습 (실패/리로드 결과 정확히 분기 로깅)
-                if now_weekday == 6 and now_hour == 20 and 30 <= now_min <= 35:
+                iso_y, iso_w, _ = now.isocalendar()
+                week_key = f"{iso_y}-W{iso_w:02d}"
+                retrain_marker = f"[주말재학습처리:{week_key}]"
+                opt_marker = f"[주말가중치처리:{week_key}]"
+
+                # [v53.0 / v60.2] 일요일 20:30+ 주간 AI 재학습 (주차별 1회, 재학습 종료 직후 가중치 최적화 즉시 연계)
+                retrain_due = (now_weekday == 6 and (now_hour, now_min) >= (20, 30)
+                               and last_weekly_retrain_key != week_key
+                               and not already_logged_today(retrain_marker, now_str))
+                if retrain_due:
                     mega.log_to_db("INFO", "[지능진화] 주말 QLTX 4대 AI 앙상블 모델 정기 딥러닝 재학습 시작 (train_model.py)")
                     train_ok = run_subtask(["python3", "train_model.py"], timeout_sec=1800, label="AI모델재학습", mega=mega)
                     if not train_ok:
-                        mega.log_to_db("ERROR", "[지능진화실패] train_model.py 실패 또는 타임아웃 — 기존 운영 모델 유지")
+                        mega.log_to_db("ERROR", f"[지능진화실패] {retrain_marker} train_model.py 실패 또는 타임아웃 — 기존 운영 모델 유지")
                     else:
                         reloaded = next_engine.reload_models_if_updated(force=True)
                         if reloaded:
-                            mega.log_to_db("INFO", "[지능진화] 주말 QLTX 4대 AI 앙상블 모델 재학습 완료 및 메모리 핫리로드 성공")
+                            mega.log_to_db("INFO", f"[지능진화] {retrain_marker} 주말 QLTX 4대 AI 앙상블 모델 재학습 완료 및 메모리 핫리로드 성공")
                         else:
-                            mega.log_to_db("ERROR", "[지능진화실패] 재학습 종료 후 모델 핫리로드 실패 — 로그/스테이징 확인 필요")
-                    time.sleep(360) # 중복 실행 방지 (6분 휴식)
+                            mega.log_to_db("ERROR", f"[지능진화실패] {retrain_marker} 재학습 종료 후 모델 핫리로드 실패 — 로그/스테이징 확인 필요")
+                    last_weekly_retrain_key = week_key
 
-                # [v19.4] 일요일 21:00 ~ 21:05 사이에 차주 가중치 자동 최적화 수행
-                if now_weekday == 6 and now_hour == 21 and 0 <= now_min <= 5:
+                # [v19.4 / v60.2] 일요일 21:00+ 또는 재학습 직후 차주 가중치 자동 최적화 (21:05 하드컷 제거, 주차별 1회 보장)
+                opt_due = (now_weekday == 6
+                           and (last_weekly_retrain_key == week_key or now_hour >= 21)
+                           and last_weekly_opt_key != week_key
+                           and not already_logged_today(opt_marker, now_str))
+                if opt_due:
                     mega.log_to_db("INFO", "[지능가동] 주말 AI 가중치 자동 최적화 시작")
-                    next_engine.optimize_weights()
-                    mega.log_to_db("INFO", "[지능완료] 주말 AI 가중치 자동 최적화 반영 성공")
-                    time.sleep(360) # 중복 실행 방지 (6분 휴식)
+                    opt_res = next_engine.optimize_weights()
+                    if opt_res == 'UPDATED':
+                        mega.log_to_db("INFO", f"[지능완료] {opt_marker} 주말 AI 가중치 자동 최적화 반영 성공")
+                    elif opt_res == 'KEPT':
+                        mega.log_to_db("INFO", f"[지능유지] {opt_marker} 주말 AI 가중치 표본 부족/IC<=0으로 기존 설정 유지")
+                    else:
+                        mega.log_to_db("ERROR", f"[지능실패] {opt_marker} 주말 AI 가중치 자동 최적화 실패 — 기존 설정 유지")
+                    last_weekly_opt_key = week_key
 
                 # [v16.1] 일요일 21:10 유튜브 프리미엄 수집 (월요일 장 대비)
                 if now_weekday == 6 and now_hour == 21 and 10 <= now_min <= 15:
@@ -611,6 +631,29 @@ def main():
                     except Exception:
                         pass
 
+            def _has_completed_batch_in_window(date_str, start_hhmmss, end_hhmmss):
+                c = None
+                try:
+                    c = mega.get_db_connection()
+                    with c.cursor() as cur:
+                        cur.execute("""
+                            SELECT batch_id FROM stock_intraday_batch_log
+                            WHERE batch_date = %s AND status = 'COMPLETED'
+                              AND started_at >= CONCAT(%s, ' ', %s)
+                              AND started_at < CONCAT(%s, ' ', %s)
+                            ORDER BY started_at ASC LIMIT 1
+                        """, (date_str, date_str, start_hhmmss, date_str, end_hhmmss))
+                        row = cur.fetchone()
+                        return row[0] if row else None
+                except Exception as be:
+                    print(f">>> [BatchLog Read Warn] {be}")
+                    return None
+                finally:
+                    try:
+                        if c and c.open: c.close()
+                    except Exception:
+                        pass
+
             # 4. [07:00] 오늘의 바닥 탈출 분석 (개장 전, 동일 트랜잭션 로그 커밋)
             if now_hour == 7 and 0 <= now_min <= 10 and last_next_leader_date != now_str and not _slot_done('PRE_0700', now_str):
                 try:
@@ -620,6 +663,18 @@ def main():
                         last_next_leader_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
+
+            # 4-0. [09:40 수집 완료 직후 ~ 11:29] 평일 장 초반 기록용(관측 전용) 스냅샷 — ai_next_leaders 미덮어쓰기 & 가중치 최적화 제외
+            if now_weekday < 5 and ((now_hour == 9 and now_min >= 40) or now_hour == 10 or (now_hour == 11 and now_min < 30)) and last_next_leader_open_date != now_str and not _slot_done('OPEN_0940', now_str):
+                open_batch_id = _has_completed_batch_in_window(now_str, '09:40:00', '10:10:00')
+                if open_batch_id:
+                    try:
+                        mega.log_to_db("INFO", f"[분석가동] Next Leaders 장 초반 기록용 스냅샷 산출 (batch={open_batch_id} / 실제 {now_hour:02d}:{now_min:02d})")
+                        saved = next_engine.analyze_next_leaders(slot='OPEN_0940', target_batch_id=open_batch_id)
+                        if saved > 0:
+                            last_next_leader_open_date = now_str
+                    except Exception as e:
+                        mega.log_to_db("ERROR", f"[장초반분석실패] {str(e)}")
 
             # 4-1. [11:30 ~ 13:59] 평일 장중 리플레이 스냅샷 산출 (동일 트랜잭션 로그 커밋)
             if now_weekday < 5 and ((now_hour == 11 and now_min >= 30) or (12 <= now_hour <= 13)) and last_next_leader_mid_date != now_str and not _slot_done('MID_1130', now_str):

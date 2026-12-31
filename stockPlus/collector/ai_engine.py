@@ -45,6 +45,21 @@ MODEL_FILES = [
     'stock_xgb_v1.json',
 ]
 
+ENSEMBLE_WEIGHT_COLUMNS = ('weight_lstm', 'weight_tcn', 'weight_patchtst', 'weight_xgb')
+DEFAULT_ENSEMBLE_WEIGHTS = (0.20, 0.10, 0.35, 0.35)
+
+
+def resolve_ensemble_weights(config):
+    weights = []
+    for column, default in zip(ENSEMBLE_WEIGHT_COLUMNS, DEFAULT_ENSEMBLE_WEIGHTS):
+        value = config.get(column)
+        try:
+            weight = float(value) if value is not None else default
+        except (TypeError, ValueError, OverflowError):
+            weight = default
+        weights.append(weight if np.isfinite(weight) and weight >= 0.0 else default)
+    return tuple(weights)
+
 
 def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0, mkt_ret_5d_map=None, default_mkt_ret_5d=0.0):
     """단일 종목 시계열(과거 -> 최근 정렬)에 대해 16개 정상 시계열 피처 산출"""
@@ -206,6 +221,7 @@ class AIEngine:
         self.scaler = None
         self.input_size = len(FEATURE_COLS)
         self._model_mtimes = {}
+        self._loaded_model_dir = MODEL_DIR
 
         self.reload_models_if_updated(force=True)
 
@@ -258,7 +274,7 @@ class AIEngine:
             pass
 
     def reload_models_if_updated(self, force=False):
-        """[v55.0 / v59.7] 버전 디렉터리를 시작 시 1회 확정해 A/B 파일 혼합 로딩 원천 차단"""
+        """[v55.0 / v59.8] 5개 파일 전부 로드 성공 시에만 원자적 메모리 교체 (부분 실패 시 기존 모델 유지)"""
         active_dir = self._active_model_dir()
         latest = {'__dir__': active_dir}
         for f in MODEL_FILES:
@@ -280,31 +296,16 @@ class AIEngine:
             lstm_model.load_state_dict(torch.load(_p('stock_lstm_v1.pth'), map_location=torch.device('cpu')))
             lstm_model.eval()
 
-            tcn_model = None
-            try:
-                tcn_model = StockTCN(input_size=n_feat)
-                tcn_model.load_state_dict(torch.load(_p('stock_tcn_v1.pth'), map_location=torch.device('cpu')))
-                tcn_model.eval()
-            except Exception as te:
-                tcn_model = None
-                self._log_model_error(f"[AI모델경고] TCN 로드 실패 ({active_dir}): {te}")
+            tcn_model = StockTCN(input_size=n_feat)
+            tcn_model.load_state_dict(torch.load(_p('stock_tcn_v1.pth'), map_location=torch.device('cpu')))
+            tcn_model.eval()
 
-            patchtst_model = None
-            try:
-                patchtst_model = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
-                patchtst_model.load_state_dict(torch.load(_p('stock_patchtst_v1.pth'), map_location=torch.device('cpu')))
-                patchtst_model.eval()
-            except Exception as pe:
-                patchtst_model = None
-                self._log_model_error(f"[AI모델경고] PatchTST 로드 실패 ({active_dir}): {pe}")
+            patchtst_model = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5)
+            patchtst_model.load_state_dict(torch.load(_p('stock_patchtst_v1.pth'), map_location=torch.device('cpu')))
+            patchtst_model.eval()
 
-            xgb_model = None
-            try:
-                xgb_model = xgb.XGBRegressor()
-                xgb_model.load_model(_p('stock_xgb_v1.json'))
-            except Exception as xe:
-                xgb_model = None
-                self._log_model_error(f"[AI모델경고] XGB 로드 실패 ({active_dir}): {xe}")
+            xgb_model = xgb.XGBRegressor()
+            xgb_model.load_model(_p('stock_xgb_v1.json'))
 
             self.scaler = scaler
             self.input_size = n_feat
@@ -313,10 +314,11 @@ class AIEngine:
             self.patchtst_model = patchtst_model
             self.xgb_model = xgb_model
             self._model_mtimes = latest
-            print(f">>> [AI Engine] Ensemble Ready/Reloaded (dir={active_dir}, features={n_feat}, LSTM:{lstm_model is not None}, TCN:{tcn_model is not None}, PatchTST:{patchtst_model is not None}, XGB:{xgb_model is not None})")
+            self._loaded_model_dir = active_dir
+            print(f">>> [AI Engine] Ensemble Ready/Reloaded (dir={active_dir}, features={n_feat}, LSTM:True, TCN:True, PatchTST:True, XGB:True)")
             return True
         except Exception as e:
-            err_msg = f"[AI모델장애] Scaler 또는 LSTM 로드 실패 ({active_dir}): {e}. 앙상블 비활성화(50.0 폴백)."
+            err_msg = f"[AI모델장애] 5개 모델 세트 부분/전체 로드 실패 ({active_dir}): {e}. 기존 운영 모델 유지."
             print(f">>> [AI Engine] {err_msg}")
             self._log_model_error(err_msg)
             return False

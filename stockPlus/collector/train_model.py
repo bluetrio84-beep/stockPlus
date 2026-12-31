@@ -1,4 +1,5 @@
 import os
+import fcntl
 import pymysql
 import pandas as pd
 import numpy as np
@@ -11,12 +12,14 @@ import joblib
 import xgboost as xgb
 from ai_engine import (
     DB_CONFIG,
+    DEFAULT_ENSEMBLE_WEIGHTS,
     FEATURE_COLS,
     MODEL_DIR,
     compute_stock_features,
     StockLSTM,
     StockTCN,
     StockPatchTST,
+    resolve_ensemble_weights,
 )
 os.makedirs(MODEL_DIR, exist_ok=True)
 
@@ -40,18 +43,31 @@ def atomic_xgb_save(model, path):
     os.replace(tmp, path)
 
 
-STAGING_DIR = os.path.join(MODEL_DIR, '.staging')
+from datetime import datetime as _run_dt
+import shutil as _shutil
+
+STAGING_DIR = os.path.join(MODEL_DIR, f".staging_{os.getpid()}_{_run_dt.now().strftime('%Y%m%d_%H%M%S')}")
+
+
+def _count_scorable_days(dates, min_per_day=20):
+    _, counts = np.unique(dates, return_counts=True)
+    return int(np.sum(counts >= min_per_day))
 
 
 def _calc_daily_ic(preds, y_true, dates):
+    """[v59.8] 상수·동점·비정상 예측일도 0.0으로 동일 반영 (운 좋은 하루만 남는 착시 차단)"""
     df_e = pd.DataFrame({'d': dates, 'p': preds, 'y': y_true})
     d_ics = []
     for _, g in df_e.groupby('d'):
-        if len(g) < 20 or np.std(g['p'].values) < 1e-9:
+        if len(g) < 20:
             continue
-        ic_d, _ = spearmanr(g['p'].values, g['y'].values)
-        if not np.isnan(ic_d):
-            d_ics.append(float(ic_d))
+        pv = g['p'].values.astype(np.float64)
+        yv = g['y'].values.astype(np.float64)
+        if not np.all(np.isfinite(pv)) or np.std(pv) < 1e-9:
+            d_ics.append(0.0)
+            continue
+        ic_d, _ = spearmanr(pv, yv)
+        d_ics.append(0.0 if np.isnan(ic_d) else float(ic_d))
     return float(np.mean(d_ics)) if d_ics else 0.0
 
 
@@ -74,7 +90,57 @@ def _scale_seq3d(X_raw, scaler):
     return scaler.transform(X_raw.reshape(-1, c)).reshape(n, t, c).astype(np.float32)
 
 
-def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None):
+def _load_live_ensemble_weights():
+    try:
+        conn = pymysql.connect(**DB_CONFIG)
+        try:
+            with conn.cursor(pymysql.cursors.DictCursor) as cur:
+                cur.execute("SELECT weight_lstm, weight_tcn, weight_patchtst, weight_xgb FROM collector_config WHERE id = 1")
+                return resolve_ensemble_weights(cur.fetchone() or {})
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f">>> [Warn] Failed to load collector_config weights ({e}) -> using engine default {DEFAULT_ENSEMBLE_WEIGHTS}")
+    return DEFAULT_ENSEMBLE_WEIGHTS
+
+
+def _calibrate_daily_ens(pl, pt, pp, px, dates, weights):
+    """[v60.1] 운영과 동일: 정상(finite) 표본만으로 일별 Z-score 보정 + 종목별 정상 모델 가중치 재정규화"""
+    wl, wt, wp, wx = weights
+    out = np.full(len(dates), np.nan, dtype=np.float32)
+    df_tmp = pd.DataFrame({'d': dates})
+    arrs = [np.asarray(pl, dtype=np.float64), np.asarray(pt, dtype=np.float64),
+            np.asarray(pp, dtype=np.float64), np.asarray(px, dtype=np.float64)]
+    ws = [wl, wt, wp, wx]
+    for _, idx_grp in df_tmp.groupby('d').groups.items():
+        idxs = np.asarray(idx_grp)
+        scores = []
+        oks = []
+        for a in arrs:
+            v = a[idxs]
+            ok = np.isfinite(v)
+            oks.append(ok)
+            sc = np.full(len(idxs), 50.0, dtype=np.float64)
+            if np.any(ok):
+                vo = v[ok]
+                s = float(np.std(vo))
+                if s < 1e-6:
+                    sc[ok] = np.clip(50.0 + vo * 6.0, 5.0, 95.0)
+                else:
+                    sc[ok] = np.clip(50.0 + ((vo - float(np.mean(vo))) / s) * 15.0, 5.0, 95.0)
+            scores.append(sc)
+        num = np.zeros(len(idxs), dtype=np.float64)
+        den = np.zeros(len(idxs), dtype=np.float64)
+        for sc, ok, w in zip(scores, oks, ws):
+            num[ok] += sc[ok] * w
+            den[ok] += w
+        daily_scores = np.full(len(idxs), 50.0, dtype=np.float64)
+        np.divide(num, den, out=daily_scores, where=den > 0)
+        out[idxs] = daily_scores
+    return out
+
+
+def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None, *, live_weights=None):
     """[v59.6] 버전별 디렉터리에 5개 세트 검증 + 모델별 자체 스케일러 기반 DailyIC 비교 후 active_version.txt 단일 포인터 교체"""
     names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
     for fname in names:
@@ -94,63 +160,94 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
     m_x = xgb.XGBRegressor()
     m_x.load_model(os.path.join(STAGING_DIR, 'stock_xgb_v1.json'))
 
-    # 2) 성능 게이트: 각 모델은 반드시 자기 자신의 스케일러로 변환한 동일 원본 holdout(gate_val)으로 평가
-    if X20_gate_raw is not None and len(X20_gate_raw) > 0 and y_gate is not None and d_gate is not None:
-        X20_new = _scale_seq3d(X20_gate_raw, sc)
-        X20_new_t = torch.FloatTensor(X20_new)
-        X5_new_t = X20_new_t[:, -5:, :]
-        new_ens = (
-            predict_batched(m_l, X5_new_t) * 0.15
-            + predict_batched(m_t, X5_new_t) * 0.40
-            + predict_batched(m_p, X20_new_t) * 0.25
-            + m_x.predict(X20_new[:, -1, :]) * 0.20
-        )
-        new_dic = _calc_daily_ic(new_ens, y_gate, d_gate)
-        live_dir = _live_model_dir()
+    # 2) & 3) [v60.2] 동시 승격 직렬화: live 확인 -> DailyIC 비교 -> 버전 이동 -> active_version.txt 교체를 단일 flock 임계구역으로 보호
+    lock_path = os.path.join(MODEL_DIR, '.promote.lock')
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    with open(lock_path, 'a+', encoding='utf-8') as lock_fp:
+        fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX)
         try:
-            old_sc = joblib.load(os.path.join(live_dir, 'stock_scaler.gz'))
-            old_nf = int(getattr(old_sc, 'n_features_in_', -1))
-            if old_nf == n_feat:
-                ol = StockLSTM(input_size=old_nf).eval()
-                ol.load_state_dict(torch.load(os.path.join(live_dir, 'stock_lstm_v1.pth'), map_location='cpu'))
-                ot = StockTCN(input_size=old_nf).eval()
-                ot.load_state_dict(torch.load(os.path.join(live_dir, 'stock_tcn_v1.pth'), map_location='cpu'))
-                op = StockPatchTST(input_size=old_nf, seq_len=20, patch_len=5).eval()
-                op.load_state_dict(torch.load(os.path.join(live_dir, 'stock_patchtst_v1.pth'), map_location='cpu'))
-                ox = xgb.XGBRegressor()
-                ox.load_model(os.path.join(live_dir, 'stock_xgb_v1.json'))
-                if int(getattr(ox, 'n_features_in_', -1)) == X20_gate_raw.shape[2]:
-                    X20_old = _scale_seq3d(X20_gate_raw, old_sc)
-                    X20_old_t = torch.FloatTensor(X20_old)
-                    X5_old_t = X20_old_t[:, -5:, :]
-                    old_ens = (
-                        predict_batched(ol, X5_old_t) * 0.15
-                        + predict_batched(ot, X5_old_t) * 0.40
-                        + predict_batched(op, X20_old_t) * 0.25
-                        + ox.predict(X20_old[:, -1, :]) * 0.20
-                    )
-                    old_dic = _calc_daily_ic(old_ens, y_gate, d_gate)
-                    print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f} (own-scaler holdout n={len(y_gate):,})")
-                    if new_dic < old_dic - 0.015:
-                        raise RuntimeError(f"Rejected candidate bundle (regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
-        except RuntimeError:
-            raise
-        except Exception as ce:
-            print(f">>> [Promotion Gate] Live model comparison skipped ({ce}) -> promoting validated bundle")
+            live_dir = _live_model_dir()
+            has_pointer = os.path.exists(os.path.join(MODEL_DIR, 'active_version.txt'))
+            live_ver_before = os.path.basename(live_dir) if has_pointer else 'legacy_root'
+            print(f">>> [Promotion Lock] Acquired lock (live_version={live_ver_before})")
 
-    # 3) 버전별 디렉터리에 5개 파일 이동 후 active_version.txt 포인터 단일 원자적 교체
-    from datetime import datetime as _dt
-    ver_name = f"v_{_dt.now().strftime('%Y%m%d_%H%M%S')}"
-    ver_dir = os.path.join(MODEL_DIR, ver_name)
-    os.makedirs(ver_dir, exist_ok=True)
-    for fname in names:
-        os.replace(os.path.join(STAGING_DIR, fname), os.path.join(ver_dir, fname))
-    ptr = os.path.join(MODEL_DIR, 'active_version.txt')
-    ptr_tmp = f"{ptr}.tmp"
-    with open(ptr_tmp, 'w', encoding='utf-8') as f:
-        f.write(ver_name)
-    os.replace(ptr_tmp, ptr)
-    print(f">>> [Bundle Promoted] Verified 5 artifacts -> {ver_dir} (active_version.txt swapped atomically)")
+            if X20_gate_raw is not None and len(X20_gate_raw) > 0 and y_gate is not None and d_gate is not None:
+                if live_weights is None:
+                    live_weights = _load_live_ensemble_weights()
+                X20_new = _scale_seq3d(X20_gate_raw, sc)
+                X20_new_t = torch.FloatTensor(X20_new)
+                X5_new_t = X20_new_t[:, -5:, :]
+                new_ens = _calibrate_daily_ens(
+                    predict_batched(m_l, X5_new_t),
+                    predict_batched(m_t, X5_new_t),
+                    predict_batched(m_p, X20_new_t),
+                    m_x.predict(X20_new[:, -1, :]),
+                    d_gate, live_weights
+                )
+                new_dic = _calc_daily_ic(new_ens, y_gate, d_gate)
+                has_live = has_pointer or any(os.path.exists(os.path.join(live_dir, f)) for f in names)
+                allow_incompat = os.getenv('ALLOW_INCOMPAT_PROMOTE', '0') == '1'
+                if has_live:
+                    scaler_path = os.path.join(live_dir, 'stock_scaler.gz')
+                    if not os.path.exists(scaler_path):
+                        raise RuntimeError(f"Rejected candidate bundle (active/existing model pointer present but scaler missing in {live_dir})")
+                    try:
+                        old_sc = joblib.load(scaler_path)
+                        old_nf = int(getattr(old_sc, 'n_features_in_', -1))
+                        if old_nf != n_feat:
+                            if not allow_incompat:
+                                raise RuntimeError(f"Rejected candidate bundle (feature mismatch live={old_nf} vs new={n_feat}; set ALLOW_INCOMPAT_PROMOTE=1 to override)")
+                            print(f">>> [Promotion Gate] ALLOW_INCOMPAT_PROMOTE=1 (live={old_nf} -> new={n_feat})")
+                        else:
+                            ol = StockLSTM(input_size=old_nf).eval()
+                            ol.load_state_dict(torch.load(os.path.join(live_dir, 'stock_lstm_v1.pth'), map_location='cpu'))
+                            ot = StockTCN(input_size=old_nf).eval()
+                            ot.load_state_dict(torch.load(os.path.join(live_dir, 'stock_tcn_v1.pth'), map_location='cpu'))
+                            op = StockPatchTST(input_size=old_nf, seq_len=20, patch_len=5).eval()
+                            op.load_state_dict(torch.load(os.path.join(live_dir, 'stock_patchtst_v1.pth'), map_location='cpu'))
+                            ox = xgb.XGBRegressor()
+                            ox.load_model(os.path.join(live_dir, 'stock_xgb_v1.json'))
+                            if int(getattr(ox, 'n_features_in_', -1)) != X20_gate_raw.shape[2]:
+                                if not allow_incompat:
+                                    raise RuntimeError(f"Rejected candidate bundle (xgb feature mismatch live={getattr(ox, 'n_features_in_', -1)} vs new={X20_gate_raw.shape[2]}; set ALLOW_INCOMPAT_PROMOTE=1 to override)")
+                                print(f">>> [Promotion Gate] ALLOW_INCOMPAT_PROMOTE=1 (xgb {getattr(ox, 'n_features_in_', -1)} -> {X20_gate_raw.shape[2]})")
+                            else:
+                                X20_old = _scale_seq3d(X20_gate_raw, old_sc)
+                                X20_old_t = torch.FloatTensor(X20_old)
+                                X5_old_t = X20_old_t[:, -5:, :]
+                                old_ens = _calibrate_daily_ens(
+                                    predict_batched(ol, X5_old_t),
+                                    predict_batched(ot, X5_old_t),
+                                    predict_batched(op, X20_old_t),
+                                    ox.predict(X20_old[:, -1, :]),
+                                    d_gate, live_weights
+                                )
+                                old_dic = _calc_daily_ic(old_ens, y_gate, d_gate)
+                                print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f} (weights={tuple(round(w,2) for w in live_weights)}, n={len(y_gate):,})")
+                                if new_dic < old_dic - 0.015:
+                                    raise RuntimeError(f"Rejected candidate bundle (regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
+                    except RuntimeError:
+                        raise
+                    except Exception as ce:
+                        raise RuntimeError(f"Rejected candidate bundle (failed to evaluate live model in {live_dir}: {ce})")
+                else:
+                    print(">>> [Promotion Gate] No existing live model found (initial install) -> promoting validated bundle")
+
+            # 3) 버전별 디렉터리에 5개 파일 이동 후 active_version.txt 포인터 단일 원자적 교체
+            ver_name = f"v_{_run_dt.now().strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
+            ver_dir = os.path.join(MODEL_DIR, ver_name)
+            os.makedirs(ver_dir, exist_ok=True)
+            for fname in names:
+                os.replace(os.path.join(STAGING_DIR, fname), os.path.join(ver_dir, fname))
+            ptr = os.path.join(MODEL_DIR, 'active_version.txt')
+            ptr_tmp = f"{ptr}.tmp_{os.getpid()}"
+            with open(ptr_tmp, 'w', encoding='utf-8') as f:
+                f.write(ver_name)
+            os.replace(ptr_tmp, ptr)
+            _shutil.rmtree(STAGING_DIR, ignore_errors=True)
+            print(f">>> [Bundle Promoted] Verified 5 artifacts -> {ver_dir} (active_version.txt swapped atomically)")
+        finally:
+            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
 
 
 def load_and_build_aligned_dataset(seq_len=20, horizon=3):
@@ -241,9 +338,34 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     df['raw_ret_5d'] = df['raw_ret_5d'].replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
     mkt_ret_5d_map = df.groupby('bsop_date')['raw_ret_5d'].median().fillna(0.0).to_dict()
 
-    # 2) [v59.6] 전역 거래일 달력 기준 정확한 T+3 목표일 매핑 (종목 정지/결측 시 T+5로 밀림 차단)
+    # 2) [v60.1] 운영 채점과 동일한 거래소 달력(주말 + market_holidays 제외) — 조회 실패 시 즉시 학습 중단
+    from datetime import datetime as _dt_cal, timedelta as _td_cal
+    try:
+        hc = pymysql.connect(**DB_CONFIG)
+        try:
+            with hc.cursor() as hcur:
+                hcur.execute("SELECT DATE_FORMAT(holiday_date, '%Y%m%d') FROM market_holidays")
+                holidays = {str(r[0]) for r in hcur.fetchall() if r[0]}
+        finally:
+            hc.close()
+    except Exception as he:
+        raise RuntimeError(f"Failed to load market_holidays for T+3 label generation: {he}")
     global_dates = sorted(df['bsop_date'].unique())
-    t3_date_map = {global_dates[i]: global_dates[i + horizon] for i in range(len(global_dates) - horizon)}
+    t3_date_map = {}
+    for d_str in global_dates:
+        try:
+            cur_d = _dt_cal.strptime(d_str, '%Y%m%d').date()
+            steps = 0
+            while steps < horizon:
+                cur_d += _td_cal(days=1)
+                if cur_d.weekday() >= 5:
+                    continue
+                if cur_d.strftime('%Y%m%d') in holidays:
+                    continue
+                steps += 1
+            t3_date_map[d_str] = cur_d.strftime('%Y%m%d')
+        except Exception:
+            pass
     close_lookup = df.set_index(['stock_code', 'bsop_date'])['close_price']
 
     feat_dfs = []
@@ -428,30 +550,36 @@ def train_torch_model(model, X_tr_t, y_tr_t, w_tr_t, X_va_t, y_va_t, epochs, bat
 
 
 def eval_predictions(name, pred, y_true, dates=None):
-    ic, _ = spearmanr(pred, y_true)
-    if np.isnan(ic):
-        ic = 0.0
-    dir_acc = float(np.mean(np.sign(pred) == np.sign(y_true)) * 100.0)
-    q80 = np.quantile(pred, 0.80)
-    q20 = np.quantile(pred, 0.20)
-    top_ret = float(np.mean(y_true[pred >= q80])) if np.any(pred >= q80) else 0.0
-    bot_ret = float(np.mean(y_true[pred <= q20])) if np.any(pred <= q20) else 0.0
+    valid = np.isfinite(pred) & np.isfinite(y_true)
+    p_valid, y_valid = pred[valid], y_true[valid]
+    ic = 0.0
+    top_ret = bot_ret = 0.0
+    dir_acc = float(np.mean(valid & (np.sign(pred) == np.sign(y_true))) * 100.0) if len(pred) else 0.0
+    if len(p_valid) >= 2 and np.std(p_valid) >= 1e-9:
+        if np.std(y_valid) >= 1e-9:
+            rank_ic, _ = spearmanr(p_valid, y_valid)
+            ic = float(rank_ic) if np.isfinite(rank_ic) else 0.0
+        q80, q20 = np.quantile(p_valid, [0.80, 0.20])
+        top_ret = float(np.mean(y_valid[p_valid >= q80]))
+        bot_ret = float(np.mean(y_valid[p_valid <= q20]))
 
     daily_info = ""
     if dates is not None and len(dates) == len(pred):
-        daily_ics, daily_top10 = [], []
+        scorable_days = _count_scorable_days(dates)
+        daily_top10 = []
         for dt in np.unique(dates):
-            mask = (dates == dt)
-            if mask.sum() < 30:
+            mask = (dates == dt) & valid
+            if mask.sum() < 20:
                 continue
             p_d, y_d = pred[mask], y_true[mask]
-            dic, _ = spearmanr(p_d, y_d)
-            if not np.isnan(dic):
-                daily_ics.append(dic)
-            top10_idx = np.argsort(p_d)[-10:]
-            daily_top10.append(float(np.mean(y_d[top10_idx])))
-        if daily_ics:
-            daily_info = f" | DailyIC: {float(np.mean(daily_ics)):+.4f} | Top10/d: {float(np.mean(daily_top10)):+.2f}% ({len(daily_ics)}d)"
+            if np.std(p_d) >= 1e-9:
+                top10_idx = np.argsort(p_d)[-10:]
+                daily_top10.append(float(np.mean(y_d[top10_idx])))
+        if scorable_days:
+            daily_ic = _calc_daily_ic(pred, y_true, dates)
+            daily_info = f" | DailyIC: {daily_ic:+.4f} ({scorable_days}d)"
+        if daily_top10:
+            daily_info += f" | Top10/d: {float(np.mean(daily_top10)):+.2f}% ({len(daily_top10)}d)"
 
     print(f"{name:<14} | Rank IC: {ic:+.4f} | Dir: {dir_acc:5.2f}% | Top20%: {top_ret:+.2f}% | Bot20%: {bot_ret:+.2f}% | Spread: {top_ret-bot_ret:+.2f}%{daily_info}")
     return ic
@@ -491,7 +619,8 @@ def train():
         gate_split_d = unique_va_d[int(len(unique_va_d) * 0.60)]
         es_mask = (d_va < gate_split_d) & (t_va < gate_split_d)
         gate_mask = (d_va >= gate_split_d)
-        if es_mask.sum() >= 500 and gate_mask.sum() >= 500:
+        gate_days_ok = _count_scorable_days(d_va[gate_mask], min_per_day=20) >= 5
+        if es_mask.sum() >= 500 and gate_mask.sum() >= 500 and gate_days_ok:
             has_independent_gate = True
     if not has_independent_gate:
         es_mask = np.ones(len(d_va), dtype=bool)
@@ -547,19 +676,20 @@ def train():
     print(f">>> [Success] Standalone XGBoost staged (best_iter={xgb_meta.best_iteration}, n_features={X_train_xgb.shape[1]})")
 
     # 5개 모델 세트 전체 로드 검증 + 독립 holdout DailyIC 성능 게이트 통과 시에만 active_version.txt 포인터 교체
-    if has_independent_gate:
-        promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask])
-    else:
+    if not has_independent_gate:
         raise RuntimeError("Promotion aborted: insufficient independent holdout (gate_val) samples")
+    live_weights = _load_live_ensemble_weights()
+    promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask], live_weights=live_weights)
 
-    # --- [3/3] Validation Evaluation (Leak-Free Out-of-Sample Excess Return + Daily Cross-Sectional TOP10) ---
-    print("\n=== [3/3] Out-of-Sample Validation (Chrono Split + 3d Purge + Daily TOP10) ===")
-    eval_predictions("LSTM", val_lstm_pred, y_va, d_va)
-    eval_predictions("TCN", val_tcn_pred, y_va, d_va)
-    eval_predictions("PatchTST", val_patch_pred, y_va, d_va)
-    eval_predictions("XGBoost-16F", val_xgb_pred, y_va, d_va)
-    ens_val = (val_lstm_pred * 0.15) + (val_tcn_pred * 0.40) + (val_patch_pred * 0.25) + (val_xgb_pred * 0.20)
-    eval_predictions("4-Model Ens", ens_val, y_va, d_va)
+    # --- [3/3] Validation Evaluation (v60.1: 독립 holdout gate_val 기준 출력) ---
+    eval_m = gate_mask
+    print(f"\n=== [3/3] Out-of-Sample Validation (Independent Holdout gate_val, n={int(eval_m.sum()):,}) ===")
+    eval_predictions("LSTM", val_lstm_pred[eval_m], y_va[eval_m], d_va[eval_m])
+    eval_predictions("TCN", val_tcn_pred[eval_m], y_va[eval_m], d_va[eval_m])
+    eval_predictions("PatchTST", val_patch_pred[eval_m], y_va[eval_m], d_va[eval_m])
+    eval_predictions("XGBoost-16F", val_xgb_pred[eval_m], y_va[eval_m], d_va[eval_m])
+    ens_val = _calibrate_daily_ens(val_lstm_pred[eval_m], val_tcn_pred[eval_m], val_patch_pred[eval_m], val_xgb_pred[eval_m], d_va[eval_m], live_weights)
+    eval_predictions("4-Model Ens", ens_val, y_va[eval_m], d_va[eval_m])
     print(">>> [Complete] QLTX v59.3 4-Model Ensemble (Standalone XGBoost-16F) Successfully Rebuilt!")
 
 

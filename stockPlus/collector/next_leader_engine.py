@@ -8,12 +8,23 @@ import joblib
 import xgboost as xgb
 from datetime import datetime
 from scipy.stats import spearmanr
-from ai_engine import StockLSTM, StockTCN, AIEngine, MODEL_DIR
+from ai_engine import StockLSTM, StockTCN, AIEngine, MODEL_DIR, DEFAULT_ENSEMBLE_WEIGHTS, resolve_ensemble_weights
 
 # DB 설정
 DB_CONFIG = {
     'host': '127.0.0.1', 'port': 3306, 'user': 'lms', 'password': os.getenv('MYSQL_PASSWORD', ''), 'database': 'stockplus', 'charset': 'utf8mb4'
 }
+
+def _safe_rsi(val, default=50.0):
+    """[v60.2] 결측(None/NaN/inf)만 default로 대체하고 실제 RSI=0.0은 보존."""
+    if val is None:
+        return default
+    try:
+        fv = float(val)
+        return fv if np.isfinite(fv) else default
+    except (TypeError, ValueError):
+        return default
+
 
 class NextLeaderEngine(AIEngine):
     def __init__(self):
@@ -61,8 +72,8 @@ class NextLeaderEngine(AIEngine):
         reasons = []
         price = float(row['price'] or 0)
         prev_price = float(prev_row['price'] or 0) if prev_row is not None else price
-        rsi = float(row['rsi'] or 50)
-        prev_rsi = float(prev_row['rsi'] or 50) if prev_row is not None else 50
+        rsi = _safe_rsi(row.get('rsi') if hasattr(row, 'get') else row['rsi'], 50.0)
+        prev_rsi = _safe_rsi(prev_row.get('rsi') if hasattr(prev_row, 'get') else prev_row['rsi'], 50.0) if prev_row is not None else 50.0
         if prev_rsi <= 35 and rsi > prev_rsi:
             score += 20
             reasons.append("RSI바닥탈출")
@@ -413,15 +424,49 @@ class NextLeaderEngine(AIEngine):
             return 1.0
         return max(0.08, min(1.0, (cur_min - open_min) / float(close_min - open_min)))
 
-    def analyze_next_leaders(self, slot=None):
+    def analyze_next_leaders(self, slot=None, target_batch_id=None):
         if not self.conn or not self.conn.open: self.connect()
         try:
             # [v55.0] 재학습된 모델 자동 핫리로드
             self.reload_models_if_updated()
+            run_loaded_dir = getattr(self, '_loaded_model_dir', MODEL_DIR)
+            ai_models_ready = all([self.scaler is not None, self.lstm_model is not None, self.tcn_model is not None, self.patchtst_model is not None, self.xgb_model is not None])
+            if not ai_models_ready:
+                print(">>> [AI장애·규칙+S전환] 5개 모델 세트 미로딩 — 50점 AI 폴백 대신 순수 규칙+S 점수로 명시 전환")
 
-            # 1. 최신 스냅샷(장중 회차는 당일 시세만 허용, 개장 전 PRE_0700은 최근 7일 허용) + 직전 거래일 마감 스냅샷
-            is_intraday_slot = slot in ('MID_1130', 'AFT_1400')
-            curr_filter = "DATE(captured_at) = CURDATE()" if is_intraday_slot else "captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)"
+            # 1. 최신 스냅샷([v60.2] 장중 회차는 완료된 수집 회차만 허용, 개장 전 PRE_0700은 최근 7일 허용)
+            is_intraday_slot = slot in ('OPEN_0940', 'MID_1130', 'AFT_1400')
+            source_batch_id = None
+            cutoff_sql = ""
+            b_end = None
+            if is_intraday_slot:
+                with self.conn.cursor(pymysql.cursors.DictCursor) as cur_b:
+                    if target_batch_id:
+                        cur_b.execute("""
+                            SELECT batch_id, started_at, finished_at, total_saved
+                            FROM stock_intraday_batch_log
+                            WHERE batch_id = %s AND batch_date = CURDATE() AND status = 'COMPLETED'
+                            LIMIT 1
+                        """, (target_batch_id,))
+                    else:
+                        cur_b.execute("""
+                            SELECT batch_id, started_at, finished_at, total_saved
+                            FROM stock_intraday_batch_log
+                            WHERE batch_date = CURDATE() AND status = 'COMPLETED'
+                            ORDER BY finished_at DESC LIMIT 1
+                        """)
+                    b_row = cur_b.fetchone()
+                if not b_row:
+                    print(f">>> [Batch Guard] No COMPLETED intraday batch found for today (slot={slot}, target_batch_id={target_batch_id}) -> skipping to avoid mixing rounds")
+                    return 0
+                source_batch_id = b_row['batch_id']
+                b_start = b_row['started_at'].strftime('%Y-%m-%d %H:%M:%S')
+                b_end = b_row['finished_at'].strftime('%Y-%m-%d %H:%M:%S')
+                curr_filter = f"captured_at >= '{b_start}' AND captured_at <= '{b_end}'"
+                cutoff_sql = f"AND captured_at <= '{b_end}'"
+                print(f">>> [Batch Guard] Using COMPLETED batch={source_batch_id} ({b_start} ~ {b_end}, saved={b_row['total_saved']})")
+            else:
+                curr_filter = "captured_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)"
             query_curr = f"""
                 SELECT h1.*, m.stock_name
                 FROM stock_intraday_history h1
@@ -438,7 +483,7 @@ class NextLeaderEngine(AIEngine):
             if df_curr.empty: return 0
 
             # 각 종목의 최신 스냅샷 날짜 기준 '이전 거래일' 마지막 스냅샷 조회
-            query_prev = """
+            query_prev = f"""
                 SELECT h.stock_code, h.price, h.volume, h.rsi, h.ma5, h.ma20, h.obv, h.program_net_buy,
                        DATE(h.captured_at) AS bar_date
                 FROM stock_intraday_history h
@@ -450,10 +495,12 @@ class NextLeaderEngine(AIEngine):
                         FROM stock_intraday_history
                         WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
                           AND price > 0 AND volume > 0
+                          {cutoff_sql}
                         GROUP BY stock_code
                     ) ld ON s.stock_code = ld.stock_code AND DATE(s.captured_at) < ld.last_date
                     WHERE s.captured_at >= DATE_SUB(NOW(), INTERVAL 21 DAY)
                       AND s.price > 0 AND s.volume > 0
+                      {cutoff_sql.replace('captured_at', 's.captured_at')}
                     GROUP BY s.stock_code
                 ) p ON h.id = p.prev_id
             """
@@ -491,7 +538,7 @@ class NextLeaderEngine(AIEngine):
                             'prev_ma60': float(closes[-61:-1].mean()),
                         }
 
-            intra_bulk = pd.read_sql("""
+            intra_bulk = pd.read_sql(f"""
                 SELECT h.stock_code,
                        DATE_FORMAT(h.captured_at, '%Y%m%d') AS bsop_date,
                        h.price AS close_price,
@@ -502,6 +549,7 @@ class NextLeaderEngine(AIEngine):
                     SELECT MAX(id) AS max_id
                     FROM stock_intraday_history
                     WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 55 DAY)
+                      {cutoff_sql}
                     GROUP BY stock_code, DATE(captured_at)
                 ) t ON h.id = t.max_id
                 WHERE h.price > 0 AND h.volume > 0
@@ -524,17 +572,14 @@ class NextLeaderEngine(AIEngine):
 
             # 2. [v20.1] AI 전략 및 동적 가중치 로드 (4각 앙상블)
             strategy_mode = 'BALANCED'
-            w_l, w_t, w_p, w_x = 0.20, 0.10, 0.35, 0.35
+            w_l, w_t, w_p, w_x = DEFAULT_ENSEMBLE_WEIGHTS
             try:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
                     cursor.execute("SELECT ai_strategy_mode, weight_lstm, weight_tcn, weight_patchtst, weight_xgb FROM collector_config WHERE id = 1")
                     cfg = cursor.fetchone()
                     if cfg:
                         strategy_mode = cfg['ai_strategy_mode'] or 'BALANCED'
-                        if cfg['weight_lstm'] is not None: w_l = float(cfg['weight_lstm'])
-                        if cfg['weight_tcn'] is not None: w_t = float(cfg['weight_tcn'])
-                        if cfg.get('weight_patchtst') is not None: w_p = float(cfg['weight_patchtst'])
-                        if cfg['weight_xgb'] is not None: w_x = float(cfg['weight_xgb'])
+                        w_l, w_t, w_p, w_x = resolve_ensemble_weights(cfg)
             except Exception as e:
                 print(f">>> [Warning] Failed to load dynamic weights: {e}")
 
@@ -551,10 +596,11 @@ class NextLeaderEngine(AIEngine):
             h52_map = {}
             try:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                    cursor.execute("""
+                    cursor.execute(f"""
                         SELECT stock_code, MAX(price) AS max_p
                         FROM stock_intraday_history
                         WHERE price > 0 AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 365 DAY)
+                          {cutoff_sql}
                         GROUP BY stock_code
                     """)
                     for row in cursor.fetchall():
@@ -619,14 +665,15 @@ class NextLeaderEngine(AIEngine):
                     for r in cursor.fetchall():
                         inv_latest_map[r['stock_code']] = r
 
-                    # 최근 18일 일봉 마감 OBV / 가격 / 프로그램 (커버링 인덱스 MAX(id))
-                    cursor.execute("""
+                    # 최근 18일 일봉 마감 OBV / 가격 / 프로그램 (커버링 인덱스 MAX(id), [v60.2] 배치 종료 시각 상한 고정)
+                    cursor.execute(f"""
                         SELECT h.stock_code, DATE(h.captured_at) AS d, h.obv, h.price, h.volume, h.program_net_buy
                         FROM stock_intraday_history h
                         JOIN (
                             SELECT MAX(id) AS max_id
                             FROM stock_intraday_history
                             WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 18 DAY)
+                              {cutoff_sql}
                             GROUP BY stock_code, DATE(captured_at)
                         ) t ON h.id = t.max_id
                         ORDER BY h.stock_code, d ASC
@@ -646,8 +693,17 @@ class NextLeaderEngine(AIEngine):
                     for c in list(pgm_daily_map.keys()):
                         pgm_daily_map[c] = pgm_daily_map[c][-5:][::-1]  # 최신 -> 과거
 
-                    # 최근 3시간 내 종목별 최근 3틱 프로그램 순매수 (스무딩용)
-                    cursor.execute("""
+                    # 최근 2시간 내 종목별 최근 3틱 프로그램 순매수 (스무딩용, [v60.2] 배치 종료 시각 상한 고정)
+                    pgm_recent_sql = (
+                        f"""
+                        SELECT stock_code, program_net_buy
+                        FROM stock_intraday_history
+                        WHERE captured_at >= DATE_SUB('{b_end}', INTERVAL 2 HOUR)
+                          AND captured_at <= '{b_end}'
+                        ORDER BY stock_code, captured_at DESC
+                        """
+                        if b_end else
+                        """
                         SELECT stock_code, program_net_buy
                         FROM stock_intraday_history
                         WHERE captured_at >= DATE_SUB(
@@ -655,7 +711,9 @@ class NextLeaderEngine(AIEngine):
                             INTERVAL 2 HOUR
                         )
                         ORDER BY stock_code, captured_at DESC
-                    """)
+                        """
+                    )
+                    cursor.execute(pgm_recent_sql)
                     for r in cursor.fetchall():
                         c = r['stock_code']
                         lst = pgm_recent_map.setdefault(c, [])
@@ -719,9 +777,10 @@ class NextLeaderEngine(AIEngine):
                     'f_boost': f_boost,
                     's_score': s_score,
                     'e_data': e_data,
-                    'rsi': float(curr['rsi'] or 50),
+                    'rsi': _safe_rsi(curr.get('rsi') if hasattr(curr, 'get') else curr['rsi'], 50.0),
                     'price': curr_price,
                     'reason': reason,
+                    'source_captured_at': pd.to_datetime(curr['captured_at']).strftime('%Y-%m-%d %H:%M:%S') if curr.get('captured_at') is not None else None,
                 })
 
             if not raw_candidates:
@@ -796,12 +855,15 @@ class NextLeaderEngine(AIEngine):
                 xgb_f = max(0.0, min(100.0, cal_x[i])) if ok_x else 50.0
                 common_f_boost = float(f_boost) * weight_ai
 
-                # [v59.4] 실패 모델은 집계에서 제외하고 정상 모델 가중치만 재정규화
+                # [v59.4 / v59.9] 실패 모델 제외 재정규화 + 전체 AI 미로딩 시 규칙+S 명시 전환 (50점 가짜 혼입 차단)
                 active_pairs = [(lstm_f, w_l, ok_l), (tcn_f, w_t, ok_t), (patch_f, w_p, ok_p), (xgb_f, w_x, ok_x)]
                 w_active_sum = sum(w for _, w, ok in active_pairs if ok)
-                e_score = (sum(s * w for s, w, ok in active_pairs if ok) / w_active_sum) if w_active_sum > 0 else 50.0
-                # [v55.3 / v59.5] 3축 직접 합산 + 공통 실적 가점(common_f_boost)
-                total_score = max(0.0, min(100.0, (algo_score * weight_algo) + (e_score * weight_ai) + (s_score * weight_smart) + common_f_boost))
+                if ai_models_ready and w_active_sum > 0:
+                    e_score = sum(s * w for s, w, ok in active_pairs if ok) / w_active_sum
+                    total_score = max(0.0, min(100.0, (algo_score * weight_algo) + (e_score * weight_ai) + (s_score * weight_smart) + common_f_boost))
+                else:
+                    e_score = 50.0
+                    total_score = max(0.0, min(100.0, (algo_score * w_algo_norm) + (s_score * w_smart_norm) + common_f_boost))
 
                 h52 = h52_map.get(code, price)
                 is_pullback = (price < h52 * 0.85)
@@ -846,8 +908,10 @@ class NextLeaderEngine(AIEngine):
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
                         'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
+                        'ok_flags': f"{int(ok_l)}{int(ok_t)}{int(ok_p)}{int(ok_x)}",
                         'price_at': price, 'reason': final_reason,
-                        'smart_score': s_score
+                        'smart_score': s_score,
+                        'source_captured_at': cand.get('source_captured_at'),
                     }
                     if total_score >= min_threshold or s_score >= 85.0:
                         results.append(item_obj)
@@ -859,8 +923,10 @@ class NextLeaderEngine(AIEngine):
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
                         'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
+                        'ok_flags': f"{int(ok_l)}{int(ok_t)}{int(ok_p)}{int(ok_x)}",
                         'price_at': price, 'reason': f"[보유], {reason}",
-                        'smart_score': s_score
+                        'smart_score': s_score,
+                        'source_captured_at': cand.get('source_captured_at'),
                     })
 
             # [v55.0 / v59.6] 추천 후보에서만 TOP 10 확정 (과열 제외 보유 종목이 TOP 10에 섞이는 것 원천 차단)
@@ -930,40 +996,57 @@ class NextLeaderEngine(AIEngine):
                         weight_ai DOUBLE,
                         weight_smart DOUBLE,
                         reason TEXT,
+                        ok_flags VARCHAR(8) DEFAULT NULL,
+                        source_batch_id VARCHAR(32) DEFAULT NULL,
+                        source_captured_at DATETIME DEFAULT NULL,
                         INDEX idx_nlh_run_at (run_at),
                         INDEX idx_nlh_code_run (stock_code, run_at)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """)
+                for _col_ddl in (
+                    "ALTER TABLE ai_next_leaders_history ADD COLUMN ok_flags VARCHAR(8) DEFAULT NULL",
+                    "ALTER TABLE ai_next_leaders_history ADD COLUMN source_batch_id VARCHAR(32) DEFAULT NULL",
+                    "ALTER TABLE ai_next_leaders_history ADD COLUMN source_captured_at DATETIME DEFAULT NULL",
+                ):
+                    try:
+                        cursor.execute(_col_ddl)
+                    except Exception:
+                        pass
                 run_at_str = datetime.now(self.tz).strftime('%Y-%m-%d %H:%M:%S')
-                model_ver = 'QLTX-v56.4'
-                try:
-                    xgb_path = os.path.join(self._active_model_dir(), 'stock_xgb_v1.json')
-                    if os.path.exists(xgb_path):
-                        mt = datetime.fromtimestamp(os.path.getmtime(xgb_path), tz=self.tz)
-                        model_ver = f"QLTX-v56.4@{mt.strftime('%Y%m%d-%H%M')}"
-                except Exception:
-                    pass
-                cursor.execute("DELETE FROM ai_next_leaders WHERE DATE(captured_at) = CURDATE()")
+                model_ver = 'RULE_ONLY_AI_DOWN' if not ai_models_ready else 'QLTX-v56.4'
+                if ai_models_ready:
+                    try:
+                        xgb_path = os.path.join(run_loaded_dir, 'stock_xgb_v1.json')
+                        if os.path.exists(xgb_path):
+                            mt = datetime.fromtimestamp(os.path.getmtime(xgb_path), tz=self.tz)
+                            model_ver = f"QLTX-v56.4@{mt.strftime('%Y%m%d-%H%M')}"
+                    except Exception:
+                        pass
+                record_only = (slot == 'OPEN_0940')
+                if not record_only:
+                    cursor.execute("DELETE FROM ai_next_leaders WHERE DATE(captured_at) = CURDATE()")
                 for idx, item in enumerate(final_list):
                     is_top10 = 'Y' if item['code'] in top10_codes else 'N'
-                    sql = """INSERT INTO ai_next_leaders
-                             (stock_code, stock_name, total_score, algo_score,
-                              lstm_score, tcn_score, xgb_score, patchtst_score, ensemble_score,
-                              reason, price_at_recom, is_top10, smart_money_score, captured_at)
-                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
-                    cursor.execute(sql, (
-                        item['code'], item['name'], item['total'], item['algo'],
-                        item['lstm'], item['tcn'], item['xgb'], item['patchtst'], item['ensemble'],
-                        item['reason'], item['price_at'], is_top10, item['smart_score']
-                    ))
+                    if not record_only:
+                        sql = """INSERT INTO ai_next_leaders
+                                 (stock_code, stock_name, total_score, algo_score,
+                                  lstm_score, tcn_score, xgb_score, patchtst_score, ensemble_score,
+                                  reason, price_at_recom, is_top10, smart_money_score, captured_at)
+                                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
+                        cursor.execute(sql, (
+                            item['code'], item['name'], item['total'], item['algo'],
+                            item['lstm'], item['tcn'], item['xgb'], item['patchtst'], item['ensemble'],
+                            item['reason'], item['price_at'], is_top10, item['smart_score']
+                        ))
                     hist_sql = """INSERT INTO ai_next_leaders_history
                                   (run_at, stock_code, stock_name, rank_no, is_top10,
                                    total_score, algo_score, smart_money_score, ensemble_score,
                                    lstm_score, tcn_score, patchtst_score, xgb_score,
                                    price_at_recom, model_version,
                                    weight_lstm, weight_tcn, weight_patchtst, weight_xgb,
-                                   weight_algo, weight_ai, weight_smart, reason)
-                                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
+                                   weight_algo, weight_ai, weight_smart, reason, ok_flags,
+                                   source_batch_id, source_captured_at)
+                                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
                     cursor.execute(hist_sql, (
                         run_at_str, item['code'], item['name'], idx + 1, is_top10,
                         item['total'], item['algo'], item['smart_score'], item['ensemble'],
@@ -971,7 +1054,8 @@ class NextLeaderEngine(AIEngine):
                         item['price_at'], model_ver,
                         round(float(w_l), 4), round(float(w_t), 4), round(float(w_p), 4), round(float(w_x), 4),
                         round(float(weight_algo), 4), round(float(weight_ai), 4), round(float(weight_smart), 4),
-                        item['reason']
+                        item['reason'], item['ok_flags'],
+                        source_batch_id, item.get('source_captured_at')
                     ))
                 for r_idx, r_item in enumerate(rule_top10):
                     cursor.execute("""INSERT INTO ai_next_leaders_rule_top10
@@ -1018,8 +1102,11 @@ class NextLeaderEngine(AIEngine):
                         SELECT 1 UNION ALL SELECT n + 1 FROM offs WHERE n < 20
                     ),
                     runs AS (
-                        SELECT DISTINCT run_at FROM ai_next_leaders_history
-                        WHERE run_at >= DATE_SUB(NOW(), INTERVAL 35 DAY)
+                        SELECT DISTINCT h0.run_at FROM ai_next_leaders_history h0
+                        WHERE h0.run_at >= DATE_SUB(NOW(), INTERVAL 35 DAY)
+                          AND h0.run_at NOT IN (
+                              SELECT ran_at FROM ai_next_leaders_run_log WHERE slot = 'OPEN_0940'
+                          )
                     ),
                     run_t3 AS (
                         SELECT r.run_at,
@@ -1031,6 +1118,7 @@ class NextLeaderEngine(AIEngine):
                     )
                     SELECT DATE_FORMAT(h.run_at, '%Y-%m-%d %H:%i:%s') AS run_at,
                            h.lstm_score, h.tcn_score, h.patchtst_score, h.xgb_score,
+                           h.ok_flags AS ok_flags,
                            ((d.close_price - h.price_at_recom) / h.price_at_recom * 100.0) AS ret_3d
                     FROM ai_next_leaders_history h
                     JOIN run_t3 t ON h.run_at = t.run_at AND t.rn = 3
@@ -1038,36 +1126,46 @@ class NextLeaderEngine(AIEngine):
                                                AND d.bsop_date = t.t3_date
                                                AND d.close_price > 0
                     WHERE h.price_at_recom > 0
+                      AND h.ok_flags IS NOT NULL AND CHAR_LENGTH(h.ok_flags) = 4
+                      AND h.model_version <> 'RULE_ONLY_AI_DOWN'
                       AND NOT (h.lstm_score = h.tcn_score AND h.tcn_score = h.patchtst_score AND h.patchtst_score = h.xgb_score)
                 """)
                 rows = cursor.fetchall()
 
             n_samples = len(rows)
             run_ics = {'lstm': [], 'tcn': [], 'patchtst': [], 'xgb': []}
+            per_model_samples = {'lstm': 0, 'tcn': 0, 'patchtst': 0, 'xgb': 0}
             if rows:
                 df_ev = pd.DataFrame(rows)
                 for _, grp in df_ev.groupby('run_at'):
-                    if len(grp) < 8:
-                        continue
-                    y_ret = pd.to_numeric(grp['ret_3d'], errors='coerce').fillna(0.0).values
-                    for key, col in [('lstm', 'lstm_score'), ('tcn', 'tcn_score'), ('patchtst', 'patchtst_score'), ('xgb', 'xgb_score')]:
-                        x_s = pd.to_numeric(grp[col], errors='coerce').fillna(50.0).values
+                    flags_s = grp['ok_flags'].astype(str)
+                    for bit_idx, (key, col) in enumerate([('lstm', 'lstm_score'), ('tcn', 'tcn_score'), ('patchtst', 'patchtst_score'), ('xgb', 'xgb_score')]):
+                        ok_m = flags_s.apply(lambda f: len(f) > bit_idx and f[bit_idx] == '1')
+                        sub = grp[ok_m]
+                        if len(sub) < 8:
+                            continue
+                        y_ret = pd.to_numeric(sub['ret_3d'], errors='coerce').fillna(0.0).values
+                        x_s = pd.to_numeric(sub[col], errors='coerce').fillna(50.0).values
                         if np.std(x_s) < 1e-6:
                             continue
                         ic, _ = spearmanr(x_s, y_ret)
                         if not np.isnan(ic):
                             run_ics[key].append(float(ic))
+                            per_model_samples[key] += len(sub)
 
-            n_runs = max((len(v) for v in run_ics.values()), default=0)
+            min_model_runs = min((len(v) for v in run_ics.values()), default=0)
+            min_model_n = min(per_model_samples.values()) if per_model_samples else 0
+            n_runs = min_model_runs
             ics = {k: (float(np.mean(v)) if v else 0.0) for k, v in run_ics.items()}
 
-            if n_samples < MIN_SAMPLES or n_runs < MIN_RUNS:
-                msg = f"[가중치유지] 표본 부족으로 현재 설정 유지 (회차 {n_runs}/{MIN_RUNS}, 건수 {n_samples}/{MIN_SAMPLES})"
+            if min_model_n < MIN_SAMPLES or min_model_runs < MIN_RUNS:
+                per_cnt = {k: len(v) for k, v in run_ics.items()}
+                msg = f"[가중치유지] 모델별 최소 유효 표본 미달로 현재 설정 유지 (회차={per_cnt}/{MIN_RUNS}, 건수={per_model_samples}/{MIN_SAMPLES})"
                 with self.conn.cursor() as cursor:
                     cursor.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('INFO', %s, NOW())", (msg,))
                 self.conn.commit()
                 print(f">>> {msg}")
-                return True
+                return 'KEPT'
 
             pos_ics = {k: max(0.0, v) for k, v in ics.items()}
             sum_pos = sum(pos_ics.values())
@@ -1078,7 +1176,7 @@ class NextLeaderEngine(AIEngine):
                     cursor.execute("INSERT INTO collector_logs (log_level, message, created_at) VALUES ('INFO', %s, NOW())", (msg,))
                 self.conn.commit()
                 print(f">>> {msg}")
-                return True
+                return 'KEPT'
 
             # 최소 10% 바닥 + 양의 Rank IC 비례 배분 + 최대잔여 방식(합계 정확히 100%)
             keys = ['lstm', 'tcn', 'patchtst', 'xgb']
@@ -1103,7 +1201,7 @@ class NextLeaderEngine(AIEngine):
 
             self.conn.commit()
             print(f">>> [Success] {tuning_reason}")
-            return True
+            return 'UPDATED'
         except Exception as e:
             print(f">>> [Auto-Optimization Error] {e}")
             return False

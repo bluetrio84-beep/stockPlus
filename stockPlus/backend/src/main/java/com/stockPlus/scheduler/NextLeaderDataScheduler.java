@@ -19,6 +19,7 @@ public class NextLeaderDataScheduler {
     private final KisStockService kisStockService;
     private final JdbcTemplate jdbcTemplate;
     private final com.stockPlus.mapper.AdminMapper adminMapper; // [v17.8] 추가
+    private final java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /**
      * [v21.3 -> v22.0] 스케줄링 정밀화 (KRX & NXT 애프터마켓 오후 8시까지 대응)
@@ -52,12 +53,70 @@ public class NextLeaderDataScheduler {
         executeFullSnapshot();
     }
 
+    private void ensureBatchLogTable() {
+        jdbcTemplate.execute("""
+            CREATE TABLE IF NOT EXISTS stock_intraday_batch_log (
+                batch_id VARCHAR(32) PRIMARY KEY,
+                batch_date DATE NOT NULL,
+                started_at DATETIME NOT NULL,
+                finished_at DATETIME DEFAULT NULL,
+                total_saved INT DEFAULT 0,
+                status VARCHAR(16) NOT NULL,
+                INDEX idx_sibl_date_status (batch_date, status, finished_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """);
+    }
+
     private void executeFullSnapshot() {
+        if (!running.compareAndSet(false, true)) {
+            log.warn(">>> [NextLeaders] Previous snapshot batch is still running — skipping overlapping trigger.");
+            return;
+        }
+        try {
+            executeFullSnapshotInternal();
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private void executeFullSnapshotInternal() {
         log.info(">>> [NextLeaders] Starting 2,050 Stocks Analysis Snapshot...");
-        List<String> kospi800 = getTopStocks("KOSPI", 800);
-        List<String> kosdaq1250 = getTopStocks("KOSDAQ", 1250);
-        processStockBatch(kospi800, "J");
-        processStockBatch(kosdaq1250, "W");
+        String batchId = LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+        try {
+            ensureBatchLogTable();
+            jdbcTemplate.update(
+                "INSERT INTO stock_intraday_batch_log (batch_id, batch_date, started_at, status) VALUES (?, CURDATE(), NOW(), 'RUNNING')",
+                batchId
+            );
+        } catch (Exception e) {
+            log.warn(">>> [NextLeaders] Failed to log batch start {}: {}", batchId, e.getMessage());
+        }
+
+        int totalSaved = 0;
+        try {
+            List<String> kospi800 = getTopStocks("KOSPI", 800);
+            List<String> kosdaq1250 = getTopStocks("KOSDAQ", 1250);
+            totalSaved += processStockBatch(kospi800, "J");
+            totalSaved += processStockBatch(kosdaq1250, "W");
+            try {
+                jdbcTemplate.update(
+                    "UPDATE stock_intraday_batch_log SET finished_at = NOW(), total_saved = ?, status = 'COMPLETED' WHERE batch_id = ?",
+                    totalSaved, batchId
+                );
+                log.info(">>> [NextLeaders] Batch {} COMPLETED (totalSaved={})", batchId, totalSaved);
+            } catch (Exception e) {
+                log.warn(">>> [NextLeaders] Failed to log batch completion {}: {}", batchId, e.getMessage());
+            }
+        } catch (Exception e) {
+            try {
+                jdbcTemplate.update(
+                    "UPDATE stock_intraday_batch_log SET finished_at = NOW(), total_saved = ?, status = 'FAILED' WHERE batch_id = ?",
+                    totalSaved, batchId
+                );
+            } catch (Exception ignored) {}
+            throw e;
+        }
     }
 
     private List<String> getTopStocks(String marketType, int limit) {
@@ -65,7 +124,7 @@ public class NextLeaderDataScheduler {
         return jdbcTemplate.queryForList(sql, String.class, marketType, limit);
     }
 
-    private void processStockBatch(List<String> codes, String exchangeCode) {
+    private int processStockBatch(List<String> codes, String exchangeCode) {
         log.info(">>> [NextLeaders] Scanning Batch: {} stocks (Ex: {})", codes.size(), exchangeCode);
         int success = 0;
         for (String code : codes) {
@@ -82,6 +141,7 @@ public class NextLeaderDataScheduler {
             } catch (Exception e) {}
         }
         log.info(">>> [NextLeaders] Batch finished. Saved: {}", success);
+        return success;
     }
 
     private void saveWithIndicators(String code, StockPriceDto dto) {

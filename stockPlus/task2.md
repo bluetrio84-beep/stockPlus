@@ -51,7 +51,87 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v59.7) - Codex 4차 마감 4건 수정 (단일 버전 스냅샷 로딩 · `es_val`/`gate_val` T+3 비중첩 분리 · 피처 시퀀스 보존 · 회차별 `is_top10='Y'` 통일) ✅ 🛡️
+## 🚀 최신 업데이트 현황 (v60.2) - Codex 9차 마감 4건 수정 (동시 승격 `flock` 직렬화 · 완료 수집 회차 분리 및 원본 시각/회차 ID 기록 · RSI `0.0` 보존 · 주말 재학습→가중치 최적화 연계) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **동시 모델 승격 직렬화**: `promote_staged_bundle()`의 `live` 버전 확인 → DailyIC 비교 → 버전 디렉터리 이동 → `active_version.txt` 원자적 교체 전체 구간을 `models/.promote.lock` 배타 락(`fcntl.flock LOCK_EX`)으로 보호. 후보 C가 A와 비교하는 사이 B가 먼저 승격해 덮어쓰는 경쟁 상태 원천 차단.
+
+### 2. [NextLeaderDataScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/NextLeaderDataScheduler.java) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- **완료 회차 단위 조회 및 배치 중첩 차단**: 대용량 `stock_intraday_history`(370만 행) 스키마 변경 대신 경량 `stock_intraday_batch_log` (`batch_id`, `batch_date`, `started_at`, `finished_at`, `total_saved`, `status`) 테이블을 추가하고, `NextLeaderDataScheduler`에 `AtomicBoolean running` 가드를 두어 수집 배치 중첩을 원천 차단.
+- 장중 회차(`OPEN_0940`, `MID_1130`, `AFT_1400`)는 현재가(`query_curr`)뿐 아니라 **모든 피처 조회(`query_prev`, `intra_bulk`, `h52_map`, `obv_daily`, `pgm_recent_map`)**에 `captured_at <= b_end` 상한을 적용해 배치 종료 이후 틱 혼입을 차단. 미완료 시 해당 회차 스킵.
+- `ai_next_leaders_history`에 `source_batch_id`, `source_captured_at` 컬럼 추가 및 저장 완료.
+
+### 3. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- **RSI `0.0` 보존**: `_safe_rsi()` 헬퍼를 추가해 `None`/`NaN`/`inf`만 `50.0`으로 대체하고 실제 `0.0`은 유지 (검증: `rsi=0 → 60.0 과매도진입`, `rsi=0.01 → 60.0 과매도진입`, `rsi=None → 50.0`).
+
+### 4. [main.py](file:///Projects/stockPlus/collector/main.py)
+- **주말 가중치 최적화 누락 방지**: 일요일 `21:05` 하드컷을 제거하고 주차 키(`YYYY-Www`) + DB 로그 마커(`[주말재학습처리:...]`, `[주말가중치처리:...]`) 기반으로 변경. 재학습이 길어져도 종료 직후 `optimize_weights()`가 반드시 1회 실행되도록 연계.
+- **`OPEN_0940` 기록용(관측 전용) 회차 추가**: `09:40` 정각이 아니라 `stock_intraday_batch_log`에서 `09:40:00 ~ 10:10:00` 사이에 시작해 **`COMPLETED`** 된 배치 ID를 직접 `analyze_next_leaders(slot='OPEN_0940', target_batch_id=open_batch_id)`로 전달해 실행(지연 시 `10:40` 배치를 끌어오는 문제 차단). **`record_only=True`**로 운영 `ai_next_leaders`는 건드리지 않고, 주말 `optimize_weights()`에서도 `OPEN_0940` 회차를 제외해 순수 관측 데이터로만 보존.
+- 수집기(`ai_engine.py`, `train_model.py`, `next_leader_engine.py`, `main.py`) 동기화·재기동 및 백엔드 리빌드·재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.1) - Codex 8차 마감 5건 수정 (휴장일 조회 실패 시 학습 중단 · 승격 Z-score 단일 NaN 격리 및 DB 기본 비중 통일 · 레거시 `ok_flags=NULL` 정리 · 기여도 `10 vs 10` 엄격 집계 · 독립 홀드아웃 성적표 출력) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **휴장일 조회 실패 시 중단**: `market_holidays` 쿼리 예외를 삼키고 휴장일 0일로 계속 진행하던 로직을 **`raise RuntimeError`**로 전환해 잘못된 T+3 라벨 학습 차단.
+- **승격 심사/운영 점수 계산 통일**: `_calibrate_daily_ens()`가 모델별 `finite` 값만으로 평균·표준편차를 계산하고, 종목별로 정상 모델의 가중치만 재정규화하도록 수정(단일 XGB `NaN` 주입 모의 검증: **`20/20 finite`, `ens[0]=25.29, ens[1]=27.38, ens[19]=74.7`**). `_load_live_ensemble_weights()`의 DB 조회 실패 폴백도 운영 기본값 **`(0.20, 0.10, 0.35, 0.35)`**로 통일.
+- **최종 성적표 독립 구간 출력**: `[3/3] Out-of-Sample Validation` 출력 대상을 조기 종료 포함 전체 검증셋이 아닌 **독립 홀드아웃 `gate_mask`**로 분리.
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · 운영 DB
+- **레거시 `ok_flags` 미확인 처리**: `CREATE TABLE`/`ALTER TABLE` 기본값을 **`DEFAULT NULL`**로 변경하고 `optimize_weights()`에서 `COALESCE(ok_flags, '1111')`를 제거(`ok_flags IS NOT NULL AND CHAR_LENGTH(ok_flags) = 4`).
+- **운영 DB 마이그레이션 및 검증 완료**: `ai_next_leaders_history.ok_flags` 컬럼 `DEFAULT NULL` 변경 및 기존 레거시 **264건**을 `'1111' → NULL`로 갱신. `optimize_weights()` 호출 시 **`0/3회차 · 0/40건` → `'KEPT'`** 정상 유지 확인.
+
+### 3. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java)
+- **AI 기여도 엄격 `10 vs 10` 비교**: `buildRollingContribSummary()`에서 `rRows.size() == 10 && aRows.size() == 10 && runRCnt == 10 && runACnt == 10` 조건을 모두 충족하는 회차만 누적 집계하도록 강화. 백엔드 컨테이너 리빌드/재기동 완료.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.0) - Codex 7차 최종 마감 6건 수정 (삭제된 스케일러 승격 차단 · 운영 동일 Z-score/DB 비중 승격 게이트 · `ok_flags` 이력 저장 · 거래소 달력 T+3 · 전체 채점 pair 집계 · 가중치 실패/유지/변경 로그 분기) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **포인터 존재와 파일 정상 여부 분리**: `has_live = has_pointer or any(file exists)`. 포인터/기존 모델 존재 시 `stock_scaler.gz`가 삭제돼도 최초 설치로 처리하지 않고 **`RuntimeError`로 승격 보류**.
+- **운영 동일 승격 게이트**: 고정 `15/40/25/20` 원시 예측 대신 **`_load_live_ensemble_weights()`(DB 비중) + `_calibrate_daily_ens()`(일별 횡단면 Z-score 보정)** 적용.
+- **거래소 달력 T+3 라벨**: 데이터 존재 날짜 대신 **주말 + `market_holidays` 제외** 거래소 거래일 3일 뒤로 목표일 계산 (전체 수집 누락일이 있어도 T+4로 밀리지 않음).
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [main.py](file:///Projects/stockPlus/collector/main.py)
+- **`ok_flags` 영구 저장 & 필터**: `ai_next_leaders_history.ok_flags` (`1111` 4비트 문자열) 컬럼 추가/마이그레이션 및 저장. `optimize_weights()`가 **`ok_flags` 비트='1'** 인 정상 추론 표본만으로 모델별 회차(`>=3`)와 건수(`>=40`) 집계 + `RULE_ONLY_AI_DOWN` 제외.
+- **스케줄러 결과 로그 3분기**: `optimize_weights()` 반환값 `'UPDATED'` / `'KEPT'` / `False`에 따라 `INFO 반영 성공` · `INFO 기존 설정 유지` · `ERROR 실패` 정확히 구분 기록.
+
+### 3. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java)
+- `buildRollingContribSummary()`: `RULE_ONLY_AI_DOWN` 회차 제외 + **`runRCnt == rRows.size() && runACnt == aRows.size()`** 양쪽 Top10 전체가 채점된 회차만 비교 집계.
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.9) - Codex 6차 마감 5건 수정 (PID별 스테이징 분리 · 기존 모델 비교 실패 시 승격 보류 · 미로딩 `RULE_ONLY_AI_DOWN` 전환 · 실제 채점일 5일 보장 · 모델별 최소 유효 회차) ✅ 🛡️
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **고유 스테이징 디렉터리**: 공용 `.staging` → **`.staging_<PID>_<YYYYMMDD_HHMMSS>`** 분리 (수동/정기 재학습 동시 실행 충돌 차단, 승격 후 자동 정리).
+- **fail-closed 승격 게이트**: 기존 운영 모델(`has_live`)이 존재할 때 스케일러/모델 로드 실패 또는 피처 불일치 시 **`RuntimeError`로 승격 보류** (`ALLOW_INCOMPAT_PROMOTE=1` 명시 시에만 호환 전환 허용).
+- **실제 채점 가능일 5일 보장**: `_count_scorable_days(dates, min_per_day=20) >= 5` 적용 (`496/1/1/1/1` → `1`일 판정 단위 검증 통과).
+
+### 2. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- **전체 모델 미로딩 명시 전환**: 5개 세트 중 미로딩 시 50점 AI 가짜 혼입 대신 **`RULE_ONLY_AI_DOWN`** 버전 기록 + 순수 **`규칙+S` 정규화 점수**로 명시 전환.
+- **모델별 최소 유효 회차 적용**: `optimize_weights()`에서 `max` → **`min`** (`모든 모델 >= 3회차`) 기준으로 변경해 일부 모델만 1회차 IC로 과도 배정되는 현상 차단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.8) - Codex 5차 마감 4건 수정 (5종 전체 원자적 메모리 교체 · 동점/상수 예측일 `0.0` 반영 · `N` 전용 회차 빈 TOP10 · 메모리 로드 버전 기록) ✅ 🛡️
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) 부분 로드 실패 시 기존 세트 유지
+- `reload_models_if_updated()`가 `scaler` + `LSTM` + `TCN` + `PatchTST` + `XGB` **5개 전부 로드 성공 시에만** 메모리 모델과 `_loaded_model_dir`를 원자적으로 교체. 하나라도 실패하면 기존 정상 세트를 유지하고 `False` 반환.
+
+### 2. [train_model.py](file:///Projects/stockPlus/collector/train_model.py) 상수/동점 예측일 `0.0` 채점 & 최소 일수 체크
+- `_calc_daily_ic()`: `std < 1e-9` 또는 비정상 예측이 나온 날을 제외하지 않고 **`0.0`** 으로 동일 반영 (`3일 동점 + 1일 완벽` 단위 테스트 **`+0.2500`** 검증 통과).
+- `has_independent_gate`: `gate_val` 최소 표본(`500건`) + **최소 `5거래일`** 조건 추가.
+
+### 3. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- `getLeaderAiContrib()`: 전부 `'N'`인 보유 전용 회차는 빈 추천 `[]` 유지 (flag 자체가 없는 구형 회차만 폴백).
+- `analyze_next_leaders()`: 시작 시 메모리에 로드된 `run_loaded_dir = self._loaded_model_dir`를 고정해 이력 `model_version`에 기록 (추론 중 승격과 버전 불일치 방지).
+
+---
+
+## 🚀 이전 업데이트 현황 (v59.7) - Codex 4차 마감 4건 수정 (단일 버전 스냅샷 로딩 · `es_val`/`gate_val` T+3 비중첩 분리 · 피처 시퀀스 보존 · 회차별 `is_top10='Y'` 통일) ✅ 🛡️
 
 ### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) 버전 혼합 로딩 원천 차단
 - `reload_models_if_updated()` 시작 시 `active_dir = self._active_model_dir()`를 **1회만 확정**하고 5개 파일 모두 동일 `active_dir`에서 로드 → 포인터 교체 중 A/B 버전 혼합 불가.

@@ -1471,14 +1471,19 @@ public class StockAnalyticsController {
                 ruleTop10 = byRule.subList(0, Math.min(10, byRule.size()));
             }
 
-            // [v59.7] 회차별 API도 누적 집계와 동일하게 저장된 is_top10='Y'만 사용 (보유 강제 포함 종목 혼입 차단)
+            // [v59.8] 저장된 is_top10='Y'만 조회 (전부 'N'인 보유 전용 회차는 빈 추천 유지, flag 자체가 없는 구형 회차만 폴백)
             List<Map<String, Object>> aiTop10 = new ArrayList<>();
+            boolean hasAnyFlag = false;
             for (Map<String, Object> p : pool) {
-                if ("Y".equalsIgnoreCase(String.valueOf(p.get("isTop10")))) {
-                    aiTop10.add(p);
+                Object flag = p.get("isTop10");
+                if (flag != null && !String.valueOf(flag).isBlank()) {
+                    hasAnyFlag = true;
+                    if ("Y".equalsIgnoreCase(String.valueOf(flag))) {
+                        aiTop10.add(p);
+                    }
                 }
             }
-            if (aiTop10.isEmpty()) {
+            if (!hasAnyFlag) {
                 aiTop10 = new ArrayList<>(pool);
             }
             aiTop10.sort((a, b) -> Integer.compare((int) toLong(a.get("rankNo")), (int) toLong(b.get("rankNo"))));
@@ -1543,9 +1548,12 @@ public class StockAnalyticsController {
                 });
                 if (cMap.isEmpty()) continue;
                 List<Map<String, Object>> rRows = jdbcTemplate.queryForList(
-                        "SELECT stock_code, price_at_recom FROM ai_next_leaders_rule_top10 WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ?", rAt);
+                        "SELECT stock_code, price_at_recom FROM ai_next_leaders_rule_top10 " +
+                        "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? AND COALESCE(model_version, '') <> 'RULE_ONLY_AI_DOWN'", rAt);
                 List<Map<String, Object>> aRows = jdbcTemplate.queryForList(
-                        "SELECT stock_code, price_at_recom FROM ai_next_leaders_history WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? AND is_top10 = 'Y'", rAt);
+                        "SELECT stock_code, price_at_recom FROM ai_next_leaders_history " +
+                        "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ? AND is_top10 = 'Y' AND COALESCE(model_version, '') <> 'RULE_ONLY_AI_DOWN'", rAt);
+                if (rRows.isEmpty() || aRows.isEmpty()) continue;
                 int runRCnt = 0, runACnt = 0;
                 double runRSum = 0.0, runASum = 0.0;
                 for (Map<String, Object> row : rRows) {
@@ -1564,8 +1572,8 @@ public class StockAnalyticsController {
                         runACnt++;
                     }
                 }
-                // [v59.4] 양쪽 모두 채점된 동일 회차(pair)만 평균 비교에 반영 (한쪽 편향 제거)
-                if (runRCnt > 0 && runACnt > 0) {
+                // [v60.1] Top 10 전략 간 공정 비교: 양쪽 모두 10종목 전체 채점된 회차만 집계
+                if (rRows.size() == 10 && aRows.size() == 10 && runRCnt == 10 && runACnt == 10) {
                     pairedRuleAvgSum += (runRSum / runRCnt);
                     pairedAiAvgSum += (runASum / runACnt);
                     gradedRuleCnt += runRCnt;
