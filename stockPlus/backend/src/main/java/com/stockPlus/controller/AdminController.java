@@ -38,9 +38,15 @@ public class AdminController {
         validateAdmin(authentication);
         Map<String, Object> res = new LinkedHashMap<>();
 
-        // 1. 업종 AI 적중률
-        Double industryHitRate = adminMapper.getAiHitRate();
-        res.put("industryHitRate", industryHitRate != null ? industryHitRate : 0.0);
+        // 1. 업종 AI 적중률 ([v61.1] 이력 테이블 미생성/배포 순서 차이 시 리포트 전체 실패 방지)
+        Double industryHitRate = 0.0;
+        try {
+            Double fetched = adminMapper.getAiHitRate();
+            industryHitRate = fetched != null ? fetched : 0.0;
+        } catch (Exception e) {
+            log.warn(">>> [Admin] getAiHitRate fallback to 0.0: {}", e.getMessage());
+        }
+        res.put("industryHitRate", industryHitRate);
 
         // 2. Next Leaders 모델별 요약 및 검증 결과 (hit_result 기준)
         try {
@@ -308,8 +314,14 @@ public class AdminController {
         response.put("breadth", adminMapper.getMarketBreadth());
         response.put("aiSignals", adminMapper.getLatestAiSignals());
         response.put("indices", adminMapper.getLatestIndices()); // [v15.1] 최신 지수 및 환율 데이터 추가
-        Double hitRate = adminMapper.getAiHitRate();
-        response.put("hitRate", hitRate != null ? hitRate : 0.0);
+        Double hitRate = 0.0;
+        try {
+            Double fetched = adminMapper.getAiHitRate();
+            hitRate = fetched != null ? fetched : 0.0;
+        } catch (Exception e) {
+            log.warn(">>> [Admin] getAiHitRate fallback to 0.0: {}", e.getMessage());
+        }
+        response.put("hitRate", hitRate);
         return response;
     }
 
@@ -730,14 +742,23 @@ public class AdminController {
     }
 
     @GetMapping("/tmuxhub/download")
-    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> downloadTmuxHubApk() {
-        java.io.File apkFile = new java.io.File("/Projects/private/tMuxHub.apk");
-        if (!apkFile.exists()) {
+    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> downloadTmuxHubApk(
+            @RequestParam(defaultValue = "classic") String edition) {
+        String fileName = switch (edition) {
+            case "classic" -> "tMuxHub.apk";
+            case "codex" -> "tMuxHub-codex.apk";
+            default -> null;
+        };
+        if (fileName == null) {
+            return org.springframework.http.ResponseEntity.badRequest().build();
+        }
+        java.io.File apkFile = new java.io.File("/Projects/private", fileName);
+        if (!apkFile.isFile()) {
             return org.springframework.http.ResponseEntity.notFound().build();
         }
         org.springframework.core.io.FileSystemResource resource = new org.springframework.core.io.FileSystemResource(apkFile);
         return org.springframework.http.ResponseEntity.ok()
-                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"tMuxHub.apk\"")
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
                 .contentType(org.springframework.http.MediaType.parseMediaType("application/vnd.android.package-archive"))
                 .contentLength(apkFile.length())
                 .body(resource);

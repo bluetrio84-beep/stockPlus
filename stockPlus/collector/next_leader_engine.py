@@ -8,7 +8,7 @@ import joblib
 import xgboost as xgb
 from datetime import datetime
 from scipy.stats import spearmanr
-from ai_engine import StockLSTM, StockTCN, AIEngine, MODEL_DIR, DEFAULT_ENSEMBLE_WEIGHTS, resolve_ensemble_weights, build_market_regime_maps, build_exchange_date_index_map
+from ai_engine import StockLSTM, StockTCN, AIEngine, MODEL_DIR, DEFAULT_ENSEMBLE_WEIGHTS, resolve_ensemble_weights, resolve_strategy_mode_weights, build_market_regime_maps, build_exchange_date_index_map
 
 # DB 설정
 DB_CONFIG = {
@@ -604,12 +604,8 @@ class NextLeaderEngine(AIEngine):
             except Exception as e:
                 print(f">>> [Warning] Failed to load dynamic weights: {e}")
 
-            # [v58.9] 전략 모드별 Q / AI / SmartMoney 실연동 (SmartMoney 20% 고정 — 상승장 편향 방지)
-            if strategy_mode == 'STABLE':       weight_algo, weight_ai, weight_smart, min_threshold = 0.50, 0.30, 0.20, 65.0
-            elif strategy_mode == 'NEUTRAL':    weight_algo, weight_ai, weight_smart, min_threshold = 0.40, 0.40, 0.20, 60.0
-            elif strategy_mode == 'AGGRESSIVE': weight_algo, weight_ai, weight_smart, min_threshold = 0.30, 0.50, 0.20, 55.0
-            elif strategy_mode == 'DEEP_AI':    weight_algo, weight_ai, weight_smart, min_threshold = 0.25, 0.55, 0.20, 55.0
-            else:                               weight_algo, weight_ai, weight_smart, min_threshold = 0.35, 0.45, 0.20, 65.0
+            # [v58.9 / v61.1] 전략 모드별 Q / AI / SmartMoney 실연동 (공용 resolve_strategy_mode_weights)
+            weight_algo, weight_ai, weight_smart, min_threshold = resolve_strategy_mode_weights(strategy_mode)
 
             print(f">>> [NextLeader v55.3] Mode: {strategy_mode} (Q:{int(weight_algo*100)}% AI:{int(weight_ai*100)}% S:{int(weight_smart*100)}%) | Weights: L({int(w_l*100)}%) T({int(w_t*100)}%) P({int(w_p*100)}%) X({int(w_x*100)}%) | mkt_ret_1d={curr_mkt_ret_1d:+.2f}%")
 
@@ -967,16 +963,16 @@ class NextLeaderEngine(AIEngine):
                         'source_captured_at': cand.get('source_captured_at'),
                     })
 
-            # [v55.0 / v59.6 / v60.3] 원점수(total_raw)로 TOP 10 확정 (반올림 경계 역전 차단)
-            sorted_results = sorted(results, key=lambda x: x.get('total_raw', x['total']), reverse=True)
+            # [v55.0 / v59.6 / v60.3 / v61.9] 원점수(total_raw) + 고정 동점 기준(-smart_score, code ASC)으로 결정적 TOP 10 확정
+            sorted_results = sorted(results, key=lambda x: (-x.get('total_raw', x['total']), -float(x.get('smart_score', 0.0)), str(x['code'])))
             top10_codes = {item['code'] for item in sorted_results[:10]}
             top_by_total = sorted_results[:20]
             high_smart_money = [r for r in sorted_results if r['smart_score'] >= 85.0]
             merged_map = {item['code']: item for item in (top_by_total + high_smart_money + held_forced)}
-            final_list = sorted(merged_map.values(), key=lambda x: x.get('total_raw', x['total']), reverse=True)
+            final_list = sorted(merged_map.values(), key=lambda x: (-x.get('total_raw', x['total']), -float(x.get('smart_score', 0.0)), str(x['code'])))
 
-            # [v57.7 / v60.3] 원점수(rule_score_raw)로 규칙 TOP 10 확정
-            rule_top10 = sorted(rule_candidates, key=lambda x: x.get('rule_score_raw', x['rule_score']), reverse=True)[:10]
+            # [v57.7 / v60.3 / v61.9] 원점수(rule_score_raw) + 고정 동점 기준(-smart_score, code ASC)으로 규칙 TOP 10 확정
+            rule_top10 = sorted(rule_candidates, key=lambda x: (-x.get('rule_score_raw', x['rule_score']), -float(x.get('smart_score', 0.0)), str(x['code'])))[:10]
 
             with self.conn.cursor() as cursor:
                 cursor.execute("""

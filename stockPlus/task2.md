@@ -51,7 +51,145 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v60.20) - 최종 앙상블 날짜별 횡단면 분산 및 최소 Top10 채점일 검사 추가 (상쇄 동점 후보 승격 차단) 🏆 ✅
+## 🚀 최신 업데이트 현황 (v61.17) - 투자일지 편집기 글자색(`foreColor`) 정확 범위 적용 (옆 글자 번짐 · 숫자 흰색 잔류 버그 수정) 🏆 ✅
+
+### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx)
+- 브라우저 기본 `document.execCommand('foreColor')`가 `<span style="font-size:...">` / `<font>` 중첩 경계에서 옆 글자까지 칠하고 선택 숫자는 흰색으로 남기던 버그 수정.
+- `range.extractContents()`로 정확히 선택한 범위만 추출 → 내부 기존 `color` / `<font color>` 제거(`stripInnerColors`) → `<span style="color:...">`로 감싸 재삽입 + `scheduleDraftSave()` 즉시 호출.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.16) - 업종 AI 7일 적중률을 신호 시점 대비 실제 지수 수준(`eval_q.index_value > base_q.index_value`) 비교로 전환 🏆 ✅
+
+### 1. [main.py](file:///Projects/stockPlus/collector/main.py) · [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml)
+- WICS 수집 시 `txt[1]`에서 실제 업종 지수(`index_value`)를 파싱해 `industry_quotes_history.index_value`에 저장.
+- `getAiHitRate`가 당일 등락률 부호(`change_rate > 0`) 대신 **신호 당시 최신 지수(`base_q`, `<= created_at`) vs `24~72h` 후 최초 지수(`eval_q`)**를 직접 비교(`eval_q.index_value > base_q.index_value`)하도록 수정(예: `105 → 101`은 평가일 `+1%`여도 오답 처리).
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.14) - 재학습 완료 로그 `Top10/d`에도 미클리핑 T+3 수익률(`y_unclipped`) 통일 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `eval_predictions(..., y_unclipped=...)`를 추가해 완료 로그 `Top10/d(cand-all)`도 승격 게이트와 동일한 미클리핑 T+3 초과수익률로 표시(`+6.14% → +8.14%` 일치)하고, 로그 라벨로 후보 전체 일수 기준임을 명시.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.13) - 승격 게이트 Top10 검증에 미클리핑 실제 T+3 초과수익률(`y_gate_unclipped`) 적용 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- 학습용 타깃(`±20%` 클리핑)은 그대로 유지하되, 별도로 **`target_3d_unclipped`**를 보존해 승격 게이트의 AI/Q+AI+S Top 10 수익률 비교에 전달(`+8.14% vs +6.34%` 하락을 `±20%` 상한이 가리던 문제 해소).
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.12) - 재학습 완료 로그 `DailyIC` 표시 채점일 수를 유효 표본(`dates[valid]`) 기준으로 일치 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `eval_predictions()`에서 `scorable_days = _count_scorable_days(dates[valid])`로 변경해 실제 `DailyIC` 채점일 수와 로그 표시 `(Nd)`를 일치시킴(`6d → 5d`, `0일 → 표시 생략`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.11) - 재학습 완료 로그 `DailyIC` 유효 표본(`valid`) 필터 통일 (단일 NaN 0점 회귀 차단) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `eval_predictions()`에서 `_calc_daily_ic(pred[valid], y_true[valid], dates[valid])`로 호출해 하루 1종목 NaN 실패 때문에 완료 로그 `DailyIC`가 `0.0000`으로 떨어지던 문제 해소.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.10) - 재학습 완료 로그 `4-Model Ens`에 승격 게이트 동일 유효 추론 마스크(`valid_mask`) 적용 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `[3/3] Out-of-Sample Validation` 완료 로그에서도 `_calibrate_daily_ens(..., return_valid_mask=True)`를 사용해 전 모델 실패(50점 폴백) 종목을 `np.nan` 처리한 뒤 `eval_predictions()`에 전달.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.9) - 운영 추천 결정적 동점 기준(`-smart_score, code ASC`) & 완료 로그 `Top10/d` 동점 순서 독립 평균 통일 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- `sorted_results`, `final_list`, `rule_top10` 정렬에 고정 동점 기준 **`(-원점수, -smart_score, code ASC)`**를 적용해 입력 순서가 바뀌어도 매번 동일한 Top 10 조합을 반환.
+
+### 2. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- 완료 로그 `Top10/d` 계산도 승격 게이트와 동일한 **동점 경계 기댓값 평균**으로 통일해 로그 흔들림(`+4.99% ~ +5.83%`) 제거.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.8) - 승격 게이트 10위 경계 동점 행 순서 독립 평균(`_topk_mean_tie_invariant`) 적용 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `_topk_mean_tie_invariant()`를 도입해 10위 경계 동점 종목들의 평균 수익률 기댓값으로 Top 10 성과를 계산(입력 행 순서가 바뀌어도 `pair`·`full` 모두 결과 100% 동일).
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.7) - 승격 게이트 동일 공통 거래일 내 AI·종합(Q+AI+S) 공통+전체 유효 종목 Top10 4중 비교 마감 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `_calc_paired_top10_ret()`가 **동일 공통 거래일 집합**에서 `(pair_new, pair_old, full_new, full_old, days, miss)`를 한 번에 반환.
+- AI Top10(pair·full)과 **종합 Q+AI+S Top10(pair·full)** 모두 동일한 공통 거래일 기준으로 비교해 날짜 어긋남 및 종합 상위 5종목 선택적 추론 실패를 모두 차단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.6) - 승격 게이트 전체 유효 종목 Top10 병행 비교 & 초기 설치 최소 5채점일 강제 마감 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- 기존 공통 종목(paired) Top10 비교와 함께 **각 모델이 실제로 추론 가능한 전체 종목 기준 `AI_Top10(full)`**도 비교해(`new_top10 < old_full_ai - 0.25%p` 시 거부), 상위 5종목만 선택적으로 추론 실패하는 경우까지 차단.
+- 초기 설치(`has_live=False`) 경로에도 **`new_top10_days >= 5`** 조건을 공통 강제.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.5) - 승격 게이트 공통 채점일 최소 5일 강제 및 공통 표본 부족일 누락 처리 마감 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `_calc_paired_top10_ret()`에서 양쪽 각각 20종목 이상이지만 공통 유효 종목이 20 미만인 날도 `miss_days`에 포함.
+- 기존 모델과 비교 시 **`p_ic_days >= 5`, `p_ai_days >= 5`, `p_qas_days >= 5`** 조건을 모두 충족해야만 승격 허용(공통 0일 통과 차단).
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.4) - 승격 게이트 Daily IC도 공통 유효 종목(Paired Finite) 비교로 통일 (단일 NaN 0점 회귀 차단) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `_calc_paired_daily_ic()`를 추가해 후보·운영 모델 모두 **동일 날짜의 공통 유효 종목**만으로 Spearman Rank IC를 산출.
+- 하루 1종목 NaN 실패 때문에 해당일 전체 IC가 `0.000`으로 떨어져 과탈락하거나 약한 후보가 승격되던 회귀 해소.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.3) - 승격 게이트 실제 추론 성공 마스크(`valid_mask`) 및 날짜별 유효 비율(`>=95%`) 검사 추가 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `_calibrate_daily_ens(..., return_valid_mask=True)`로 전 모델 실패(50점 폴백) 종목을 `np.nan` 처리해 `DailyIC`·`Top10`·`QAS_Top10` 비교에서 원천 제외.
+- 날짜별(`len >= 20`) 유효 추론 비율이 **`0.95` 미만**인 날이 1일이라도 있으면 즉시 `RuntimeError`로 승격 차단(특정 하루 25종목 전 모델 실패 시 승격되던 경로 차단).
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.2) - 승격 게이트 동일 공통 거래일(Paired Days) Top10 비교 및 누락일 거부 마감 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- `_calc_paired_top10_ret()`로 후보·운영 모델을 **동일한 공통 거래일·동일 유효 종목** 집합에서만 AI Top10 및 Q+AI+S Top10 비교.
+- 운영 모델이 순위를 만든 날 중 후보가 순위를 만들지 못한 날(`p_ai_miss > 0` or `p_qas_miss > 0`)이 1일이라도 있으면 즉시 승격 거부.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.1) - 공용 전략 모드 가중치 통일(`resolve_strategy_mode_weights`) · 업종 적중률 24~72h 평가 창 제한 · 관리자 API 예외 방어 🏆 ✅
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **`resolve_strategy_mode_weights()` 단일 진실 공급원**: `STABLE(50/30/20)`, `NEUTRAL(40/40/20)`, `AGGRESSIVE(30/50/20)`, `DEEP_AI(25/55/20)`, `BALANCED(35/45/20)` 가중치를 공용 함수로 통일해 승격 게이트와 운영 가중치 불일치 해소.
+
+### 2. [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml) · [AdminController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/AdminController.java)
+- `getAiHitRate` 평가 창을 **`24h ~ 72h`** (`INTERVAL 1 DAY` ~ `INTERVAL 3 DAY`)로 제한해 지연 시세 혼입 차단.
+- `AdminController` 두 호출부 모두 예외 방어(`0.0` 폴백)를 추가해 배포 순서 차이로 리포트 전체가 실패하지 않도록 보호.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.0) - 구조적 과제 2건 완료 (`industry_quotes_history` 스냅샷 이력 기반 T+1 고정 업종 AI 적중률 · 승격 게이트 `Q+AI+S` 종합 점수 Top10 리플레이 추가) 🏆 ✅
+
+### 1. [main.py](file:///Projects/stockPlus/collector/main.py) · [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml)
+- **`industry_quotes_history` 스냅샷 이력 테이블 도입**: 업종 시세 수집 시마다 `industry_quotes` 갱신과 동시에 이력 행을 적재.
+- **`getAiHitRate` 고정 평가 시점(T+1) 채점**: `ai_prediction`의 각 `BUY` 신호 이후 **최소 24시간 뒤 최초 스냅샷(`h.captured_at >= DATE_ADD(ap.created_at, INTERVAL 1 DAY)`, `ROW_NUMBER() = 1`)**으로 1회만 채점해 후행 시세 갱신으로 적중률이 뒤집히는 문제(`100% → 0%`) 원천 차단.
+
+### 2. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **승격 게이트 `Q+AI+S` 종합 점수 Top 10 동시 검증**: `_load_live_pillar_weights()` + `_build_gate_composite_scores()`로 원시 피처 기반 `Q/S` 프록시·RSI 과열 감점을 적용해, **Daily IC (`>= live - 0.015`) · AI Top10 (`>= live - 0.25%p`) · Q+AI+S 종합 Top10 (`>= live - 0.25%p`)** 3중 통과 시에만 승격 허용.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.20) - 최종 앙상블 날짜별 횡단면 분산 및 최소 Top10 채점일 검사 추가 (상쇄 동점 후보 승격 차단) 🏆 ✅
 
 ### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
 - 4개 모델 개별 검사뿐 아니라 **최종 앙상블(`new_ens`)**에도 날짜별 횡단면 분산(`var_days >= ceil(sc_days * 0.5)`) 검사 추가.

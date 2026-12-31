@@ -21,6 +21,7 @@ from ai_engine import (
     StockTCN,
     StockPatchTST,
     resolve_ensemble_weights,
+    resolve_strategy_mode_weights,
 )
 os.makedirs(MODEL_DIR, exist_ok=True)
 
@@ -105,10 +106,73 @@ def _load_live_ensemble_weights():
     return DEFAULT_ENSEMBLE_WEIGHTS
 
 
-def _calibrate_daily_ens(pl, pt, pp, px, dates, weights):
-    """[v60.1] 운영과 동일: 정상(finite) 표본만으로 일별 Z-score 보정 + 종목별 정상 모델 가중치 재정규화"""
+def _load_live_pillar_weights():
+    """[v61.0 / v61.1] 운영 collector_config의 3축(Q/AI/S) 가중치 조회 (공용 resolve_strategy_mode_weights)"""
+    try:
+        conn = pymysql.connect(**DB_CONFIG)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT ai_strategy_mode FROM collector_config WHERE id = 1")
+                row = cur.fetchone()
+                if row and row[0]:
+                    wq, wai, ws, _ = resolve_strategy_mode_weights(row[0])
+                    return (wq, wai, ws)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    wq, wai, ws, _ = resolve_strategy_mode_weights('BALANCED')
+    return (wq, wai, ws)
+
+
+def _build_gate_composite_scores(X20_gate_raw, ai_ens, pillar_weights):
+    """[v61.0] 원시 피처 기반 Q/S 프록시 + RSI 과열 감점으로 운영 종합점수(Q+AI+S) 리플레이 산출"""
+    wq, wai, ws = pillar_weights
+    last_f = np.asarray(X20_gate_raw[:, -1, :], dtype=np.float64)
+    idx_map = {c: i for i, c in enumerate(FEATURE_COLS)}
+    def _col(name, default=0.0):
+        i = idx_map.get(name)
+        if i is None or i >= last_f.shape[1]:
+            return np.full(len(last_f), default, dtype=np.float64)
+        return np.nan_to_num(last_f[:, i], nan=default, posinf=default, neginf=default)
+
+    rsi = np.clip(_col('rsi14_norm', 0.0) * 25.0 + 50.0, 0.0, 100.0)
+    ma5_gap = _col('ma5_ma20_gap', 0.0)
+    vol_surge = _col('vol_surge', 1.0)
+    pos_20h = _col('pos_20d_high', 0.0)
+    q_proxy = np.clip(
+        40.0
+        + np.where(rsi <= 35.0, 15.0, 0.0)
+        + np.where(np.abs(ma5_gap) < 2.0, 10.0, 0.0)
+        + np.where(ma5_gap < 0.0, -10.0, 6.0)
+        + np.where(vol_surge >= 2.0, 15.0, np.where(vol_surge >= 1.3, 6.0, 0.0)),
+        0.0, 100.0,
+    )
+    f_r = _col('foreign_ratio', 0.0)
+    i_r = _col('institution_ratio', 0.0)
+    p_r = _col('program_ratio', 0.0)
+    sp5 = _col('smart_persist_5d', 0.0)
+    s_proxy = np.clip(
+        20.0
+        + np.clip(p_r * 10.0, 0.0, 30.0)
+        + np.where((f_r > 0) & (i_r > 0), 18.0, np.where((f_r > 0) | (i_r > 0), 8.0, 0.0))
+        + np.clip(sp5 * 20.0, 0.0, 20.0)
+        + np.clip(vol_surge * 4.0, 0.0, 12.0),
+        0.0, 100.0,
+    )
+    rsi_mult = np.where(
+        pos_20h < -15.0, 1.0,
+        np.where(rsi >= 75.0, 0.70, np.where(rsi >= 65.0, 0.90, np.where(rsi >= 60.0, 0.96, 1.0))),
+    )
+    base = np.clip((q_proxy * wq) + (np.asarray(ai_ens, dtype=np.float64) * wai) + (s_proxy * ws), 0.0, 100.0)
+    return base * rsi_mult
+
+
+def _calibrate_daily_ens(pl, pt, pp, px, dates, weights, return_valid_mask=False):
+    """[v60.1 / v61.3] 운영과 동일: 정상(finite) 표본만으로 일별 Z-score 보정 + 종목별 정상 모델 가중치 재정규화"""
     wl, wt, wp, wx = weights
     out = np.full(len(dates), np.nan, dtype=np.float32)
+    valid_mask = np.zeros(len(dates), dtype=bool)
     df_tmp = pd.DataFrame({'d': dates})
     arrs = [np.asarray(pl, dtype=np.float64), np.asarray(pt, dtype=np.float64),
             np.asarray(pp, dtype=np.float64), np.asarray(px, dtype=np.float64)]
@@ -138,10 +202,11 @@ def _calibrate_daily_ens(pl, pt, pp, px, dates, weights):
         daily_scores = np.full(len(idxs), 50.0, dtype=np.float64)
         np.divide(num, den, out=daily_scores, where=den > 0)
         out[idxs] = daily_scores
-    return out
+        valid_mask[idxs] = (den > 0)
+    return (out, valid_mask) if return_valid_mask else out
 
 
-def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None, *, live_weights=None):
+def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None, *, live_weights=None, y_gate_unclipped=None):
     """[v59.6] 버전별 디렉터리에 5개 세트 검증 + 모델별 자체 스케일러 기반 DailyIC 비교 후 active_version.txt 단일 포인터 교체"""
     names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
     for fname in names:
@@ -203,16 +268,21 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                     if _sc_days > 0 and _var_days < max(1, int(np.ceil(_sc_days * 0.5))):
                         raise RuntimeError(f"Rejected candidate bundle (cross-sectional constant {_mn}: var_days={_var_days}/{_sc_days})")
 
-                new_ens = _calibrate_daily_ens(p_new_l, p_new_t, p_new_p, p_new_x, d_gate, live_weights)
-                _ens_fin = np.isfinite(new_ens)
-                if (float(_ens_fin.mean()) if len(new_ens) > 0 else 0.0) < 0.95 or float(np.std(new_ens[_ens_fin])) < 1e-6:
-                    raise RuntimeError("Rejected candidate bundle (degenerate ensemble scores)")
+                new_ens, new_valid_mask = _calibrate_daily_ens(p_new_l, p_new_t, p_new_p, p_new_x, d_gate, live_weights, return_valid_mask=True)
+                new_ens_eval = np.where(new_valid_mask, new_ens, np.nan).astype(np.float32)
+                _ens_fin = np.isfinite(new_ens_eval)
+                if (float(_ens_fin.mean()) if len(new_ens_eval) > 0 else 0.0) < 0.95 or float(np.std(new_ens_eval[_ens_fin])) < 1e-6:
+                    raise RuntimeError("Rejected candidate bundle (degenerate or failed ensemble scores)")
 
-                # [v60.20] 최종 앙상블 점수에도 날짜별 횡단면 분산 및 최소 유효 채점일 검사 적용 (서로 상쇄돼 매일 동점인 후보 차단)
-                _ens_df = pd.DataFrame({'s': new_ens, 'd': d_gate})
+                # [v60.20 / v61.3] 최종 앙상블 점수에도 날짜별 유효 비율(>=95%)·횡단면 분산 검사 적용
+                _ens_df = pd.DataFrame({'s': new_ens_eval, 'v': new_valid_mask, 'd': d_gate})
                 _ens_sc_days = 0
                 _ens_var_days = 0
-                for _, _dg in _ens_df.groupby('d'):
+                for _dk, _dg in _ens_df.groupby('d'):
+                    if len(_dg) >= 20:
+                        _day_vr = float(_dg['v'].mean())
+                        if _day_vr < 0.95:
+                            raise RuntimeError(f"Rejected candidate bundle (day {_dk} valid inference ratio={_day_vr:.3f} < 0.95)")
                     _gv = _dg['s'][np.isfinite(_dg['s'])]
                     if len(_gv) >= 20:
                         _ens_sc_days += 1
@@ -221,6 +291,15 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                 if _ens_sc_days == 0 or _ens_var_days < max(1, int(np.ceil(_ens_sc_days * 0.5))):
                     raise RuntimeError(f"Rejected candidate bundle (cross-sectional constant ensemble: var_days={_ens_var_days}/{_ens_sc_days})")
 
+                def _topk_mean_tie_invariant(_gdf, _score_col, k=10):
+                    """[v61.8] 10위 경계 동점 시 입력 행 순서 의존성 제거 (기댓값 평균)"""
+                    _sv = np.sort(_gdf[_score_col].values)[::-1]
+                    _cut = _sv[k - 1]
+                    _above = _gdf[_gdf[_score_col] > _cut]['y'].values
+                    _tied = _gdf[_gdf[_score_col] == _cut]['y'].values
+                    _rem = k - len(_above)
+                    return float((_above.sum() + (float(_tied.mean()) * _rem if len(_tied) > 0 and _rem > 0 else 0.0)) / float(k))
+
                 def _calc_daily_top10_ret(_scores, _ys, _dates, k=10):
                     _df = pd.DataFrame({'s': _scores, 'y': _ys, 'd': _dates})
                     _rets = []
@@ -228,13 +307,17 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                         _gv = _grp[np.isfinite(_grp['s']) & np.isfinite(_grp['y'])]
                         if len(_gv) < max(20, k) or float(np.std(_gv['s'])) < 1e-6:
                             continue
-                        _rets.append(float(_gv.sort_values('s', ascending=False).head(k)['y'].mean()))
+                        _rets.append(_topk_mean_tie_invariant(_gv, 's', k))
                     return (float(np.mean(_rets)), len(_rets)) if _rets else (None, 0)
 
-                new_dic = _calc_daily_ic(new_ens, y_gate, d_gate)
-                new_top10, new_top10_days = _calc_daily_top10_ret(new_ens, y_gate, d_gate)
-                if new_top10_days == 0 or new_top10 is None:
-                    raise RuntimeError(f"Rejected candidate bundle (no scorable Top10 days: valid_days={new_top10_days})")
+                y_top10_eval = y_gate_unclipped if (y_gate_unclipped is not None and len(y_gate_unclipped) == len(y_gate)) else y_gate
+                new_dic = _calc_daily_ic(new_ens_eval, y_gate, d_gate)
+                new_top10, new_top10_days = _calc_daily_top10_ret(new_ens_eval, y_top10_eval, d_gate)
+                if new_top10_days < 5 or new_top10 is None:
+                    raise RuntimeError(f"Rejected candidate bundle (insufficient scorable Top10 days: valid_days={new_top10_days}; need >=5)")
+                pillar_weights = _load_live_pillar_weights()
+                new_comp = _build_gate_composite_scores(X20_gate_raw, new_ens_eval, pillar_weights)
+                new_comp_top10, new_comp_days = _calc_daily_top10_ret(new_comp, y_gate, d_gate)
                 has_live = has_pointer or any(os.path.exists(os.path.join(live_dir, f)) for f in names)
                 allow_incompat = os.getenv('ALLOW_INCOMPAT_PROMOTE', '0') == '1'
                 if has_live:
@@ -265,20 +348,92 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                                 X20_old = _scale_seq3d(X20_gate_raw, old_sc)
                                 X20_old_t = torch.FloatTensor(X20_old)
                                 X5_old_t = X20_old_t[:, -5:, :]
-                                old_ens = _calibrate_daily_ens(
+                                old_ens, old_valid_mask = _calibrate_daily_ens(
                                     predict_batched(ol, X5_old_t),
                                     predict_batched(ot, X5_old_t),
                                     predict_batched(op, X20_old_t),
                                     ox.predict(X20_old[:, -1, :]),
-                                    d_gate, live_weights
+                                    d_gate, live_weights, return_valid_mask=True
                                 )
-                                old_dic = _calc_daily_ic(old_ens, y_gate, d_gate)
-                                old_top10, old_top10_days = _calc_daily_top10_ret(old_ens, y_gate, d_gate)
-                                print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f} | new_Top10={new_top10:+.2f}% ({new_top10_days}d) vs live_Top10={old_top10 if old_top10 is not None else 0.0:+.2f}% ({old_top10_days}d) (weights={tuple(round(w,2) for w in live_weights)}, n={len(y_gate):,})")
+                                old_ens_eval = np.where(old_valid_mask, old_ens, np.nan).astype(np.float32)
+                                def _calc_paired_top10_ret(_s_new, _s_old, _ys, _dates, k=10):
+                                    """[v61.2 / v61.7] 동일 공통 거래일에서 (공통 종목 Top10 + 각 모델 전체 유효 종목 Top10) 동시 비교"""
+                                    _df = pd.DataFrame({'sn': _s_new, 'so': _s_old, 'y': _ys, 'd': _dates})
+                                    _rn, _ro, _fn, _fo = [], [], [], []
+                                    _old_only_days = 0
+                                    for _, _grp in _df.groupby('d'):
+                                        _gy = _grp[np.isfinite(_grp['y'])]
+                                        _gn = _gy[np.isfinite(_gy['sn'])]
+                                        _go = _gy[np.isfinite(_gy['so'])]
+                                        _ok_n = len(_gn) >= max(20, k) and float(np.std(_gn['sn'])) >= 1e-6
+                                        _ok_o = len(_go) >= max(20, k) and float(np.std(_go['so'])) >= 1e-6
+                                        if _ok_o and not _ok_n:
+                                            _old_only_days += 1
+                                        if _ok_n and _ok_o:
+                                            _common = _gy[np.isfinite(_gy['sn']) & np.isfinite(_gy['so'])]
+                                            if len(_common) >= max(20, k) and float(np.std(_common['sn'])) >= 1e-6 and float(np.std(_common['so'])) >= 1e-6:
+                                                _rn.append(_topk_mean_tie_invariant(_common, 'sn', k))
+                                                _ro.append(_topk_mean_tie_invariant(_common, 'so', k))
+                                                _fn.append(_topk_mean_tie_invariant(_gn, 'sn', k))
+                                                _fo.append(_topk_mean_tie_invariant(_go, 'so', k))
+                                            else:
+                                                _old_only_days += 1
+                                    return (
+                                        (float(np.mean(_rn)) if _rn else None),
+                                        (float(np.mean(_ro)) if _ro else None),
+                                        (float(np.mean(_fn)) if _fn else None),
+                                        (float(np.mean(_fo)) if _fo else None),
+                                        len(_rn),
+                                        _old_only_days,
+                                    )
+
+                                def _calc_paired_daily_ic(_s_new, _s_old, _ys, _dates, min_per_day=20):
+                                    """[v61.4] 후보·운영 모델을 동일한 공통 유효 종목(paired finite)으로 일별 Rank IC 비교"""
+                                    _df = pd.DataFrame({'sn': _s_new, 'so': _s_old, 'y': _ys, 'd': _dates})
+                                    _in, _io = [], []
+                                    for _, _grp in _df.groupby('d'):
+                                        _c = _grp[np.isfinite(_grp['sn']) & np.isfinite(_grp['so']) & np.isfinite(_grp['y'])]
+                                        if len(_c) < min_per_day:
+                                            continue
+                                        _yn = _c['y'].values
+                                        _sn = _c['sn'].values
+                                        _so = _c['so'].values
+                                        if np.std(_yn) < 1e-9:
+                                            continue
+                                        _ic_n = 0.0 if np.std(_sn) < 1e-9 else float(spearmanr(_sn, _yn).statistic)
+                                        _ic_o = 0.0 if np.std(_so) < 1e-9 else float(spearmanr(_so, _yn).statistic)
+                                        _in.append(_ic_n if np.isfinite(_ic_n) else 0.0)
+                                        _io.append(_ic_o if np.isfinite(_ic_o) else 0.0)
+                                    return (
+                                        (float(np.mean(_in)) if _in else 0.0),
+                                        (float(np.mean(_io)) if _io else 0.0),
+                                        len(_in),
+                                    )
+
+                                new_dic, old_dic, p_ic_days = _calc_paired_daily_ic(new_ens_eval, old_ens_eval, y_gate, d_gate)
+                                old_comp = _build_gate_composite_scores(X20_gate_raw, old_ens_eval, pillar_weights)
+                                p_ai_new, p_ai_old, f_ai_new, f_ai_old, p_ai_days, p_ai_miss = _calc_paired_top10_ret(new_ens_eval, old_ens_eval, y_top10_eval, d_gate)
+                                p_qas_new, p_qas_old, f_qas_new, f_qas_old, p_qas_days, p_qas_miss = _calc_paired_top10_ret(new_comp, old_comp, y_top10_eval, d_gate)
+                                print(
+                                    f">>> [Promotion Gate] PairedIC({p_ic_days}d) new={new_dic:+.4f} vs live={old_dic:+.4f} "
+                                    f"| AI_Top10({p_ai_days}d, miss={p_ai_miss}d) pair={p_ai_new if p_ai_new is not None else 0.0:+.2f}%/{p_ai_old if p_ai_old is not None else 0.0:+.2f}% full={f_ai_new if f_ai_new is not None else 0.0:+.2f}%/{f_ai_old if f_ai_old is not None else 0.0:+.2f}% "
+                                    f"| QAS_Top10({p_qas_days}d, miss={p_qas_miss}d) pair={p_qas_new if p_qas_new is not None else 0.0:+.2f}%/{p_qas_old if p_qas_old is not None else 0.0:+.2f}% full={f_qas_new if f_qas_new is not None else 0.0:+.2f}%/{f_qas_old if f_qas_old is not None else 0.0:+.2f}% "
+                                    f"(pillars={pillar_weights}, n={len(y_gate):,})"
+                                )
+                                if p_ai_miss > 0 or p_qas_miss > 0:
+                                    raise RuntimeError(f"Rejected candidate bundle (candidate missed scorable days: ai_miss={p_ai_miss}, qas_miss={p_qas_miss})")
+                                if p_ic_days < 5 or p_ai_days < 5 or p_qas_days < 5:
+                                    raise RuntimeError(f"Rejected candidate bundle (insufficient paired comparison days: ic={p_ic_days}, ai_top10={p_ai_days}, qas_top10={p_qas_days}; need >=5)")
                                 if new_dic < old_dic - 0.015:
                                     raise RuntimeError(f"Rejected candidate bundle (IC regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
-                                if old_top10_days > 0 and old_top10 is not None and new_top10 < old_top10 - 0.25:
-                                    raise RuntimeError(f"Rejected candidate bundle (Top10 regression: new={new_top10:+.2f}% < live={old_top10:+.2f}% - 0.25%p)")
+                                if p_ai_new is not None and p_ai_old is not None and p_ai_new < p_ai_old - 0.25:
+                                    raise RuntimeError(f"Rejected candidate bundle (AI Top10 paired regression: new={p_ai_new:+.2f}% < live={p_ai_old:+.2f}% - 0.25%p over {p_ai_days}d)")
+                                if f_ai_new is not None and f_ai_old is not None and f_ai_new < f_ai_old - 0.25:
+                                    raise RuntimeError(f"Rejected candidate bundle (AI Top10 full regression: new={f_ai_new:+.2f}% < live={f_ai_old:+.2f}% - 0.25%p over {p_ai_days}d)")
+                                if p_qas_new is not None and p_qas_old is not None and p_qas_new < p_qas_old - 0.25:
+                                    raise RuntimeError(f"Rejected candidate bundle (Composite Q+AI+S Top10 paired regression: new={p_qas_new:+.2f}% < live={p_qas_old:+.2f}% - 0.25%p over {p_qas_days}d)")
+                                if f_qas_new is not None and f_qas_old is not None and f_qas_new < f_qas_old - 0.25:
+                                    raise RuntimeError(f"Rejected candidate bundle (Composite Q+AI+S Top10 full regression: new={f_qas_new:+.2f}% < live={f_qas_old:+.2f}% - 0.25%p over {p_qas_days}d)")
                     except RuntimeError:
                         raise
                     except Exception as ce:
@@ -439,6 +594,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
         base_closes = g['confirmed_close'].values.astype(np.float64)
         with np.errstate(divide='ignore', invalid='ignore'):
             raw_t3 = np.where((t_closes_arr > 0) & (base_closes > 0), (t_closes_arr - base_closes) / base_closes * 100.0, np.nan)
+        g['raw_target_3d_unclipped'] = raw_t3
         g['raw_target_3d'] = np.clip(raw_t3, -20.0, 20.0)
         feat_dfs.append(g)
 
@@ -448,9 +604,11 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     # [v59.7] 피처용 과거 봉 유지: T+3 라벨 결측은 시퀀스 마지막 행에서만 제외 (운영 추론 시퀀스와 100% 일치)
     all_df = pd.concat(feat_dfs, ignore_index=True).dropna(subset=FEATURE_COLS)
 
-    # 3) 타깃을 시장 초과수익률(종목 3일 수익 - 당일 유니버스 중앙값)로 변환
+    # 3) 타깃을 시장 초과수익률(종목 3일 수익 - 당일 유니버스 중앙값)로 변환 (+ [v61.13] 승격 Top10 검증용 미클리핑 수익률 보존)
     mkt_fwd_3d = all_df.groupby('bsop_date')['raw_target_3d'].median().to_dict()
+    mkt_fwd_3d_unclipped = all_df.groupby('bsop_date')['raw_target_3d_unclipped'].median().to_dict()
     all_df['target_3d'] = (all_df['raw_target_3d'] - all_df['bsop_date'].map(mkt_fwd_3d)).clip(-20.0, 20.0)
+    all_df['target_3d_unclipped'] = all_df['raw_target_3d_unclipped'] - all_df['bsop_date'].map(mkt_fwd_3d_unclipped)
 
     valid_label_dates = sorted(all_df.loc[all_df['target_3d'].notna(), 'bsop_date'].unique())
     all_dates = sorted(all_df['bsop_date'].unique())
@@ -483,7 +641,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     # 6) 정렬된 20D 시퀀스 생성 ([v59.7] 마지막 행 라벨 유효성만 검사 + 실제 target_date 보관)
     date_to_idx = {d: i for i, d in enumerate(all_dates)}
     X20_tr, y_tr, d_tr = [], [], []
-    X20_va, y_va, d_va, t_va = [], [], [], []
+    X20_va, y_va, y_va_unclipped, d_va, t_va = [], [], [], [], []
     X20_va_raw = []
 
     for code, grp in all_df.groupby('stock_code', sort=False):
@@ -491,12 +649,14 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
         raw_vals = grp[FEATURE_COLS].values.astype(np.float32)
         vals = scaler.transform(raw_vals)
         targs = grp['target_3d'].values.astype(np.float32)
+        targs_unclipped = grp['target_3d_unclipped'].values.astype(np.float32)
         dates = grp['bsop_date'].values
         t_dates = grp['target_date'].values
         if len(vals) < seq_len:
             continue
         for i in range(len(vals) - seq_len + 1):
             y_last = targs[i + seq_len - 1]
+            y_last_unc = targs_unclipped[i + seq_len - 1]
             lbl_d = t_dates[i + seq_len - 1]
             if not np.isfinite(y_last) or not isinstance(lbl_d, str):
                 continue
@@ -509,6 +669,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
                 X20_va.append(vals[i:i + seq_len])
                 X20_va_raw.append(raw_vals[i:i + seq_len])
                 y_va.append(y_last)
+                y_va_unclipped.append(y_last_unc if np.isfinite(y_last_unc) else y_last)
                 d_va.append(date_to_idx[end_d])
                 t_va.append(date_to_idx.get(lbl_d, 10**9))
 
@@ -518,6 +679,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     X20_va = np.asarray(X20_va, dtype=np.float32)
     X20_va_raw = np.asarray(X20_va_raw, dtype=np.float32)
     y_va = np.asarray(y_va, dtype=np.float32)
+    y_va_unclipped = np.asarray(y_va_unclipped, dtype=np.float32)
     d_va = np.asarray(d_va, dtype=np.int32)
     t_va = np.asarray(t_va, dtype=np.int32)
 
@@ -526,7 +688,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     w_tr = np.exp(-0.008 * (max_tr_d - d_tr)).astype(np.float32)
 
     print(f">>> [Dataset Ready] Train 20D: {len(X20_tr):,} | Val 20D: {len(X20_va):,} | Features: {len(FEATURE_COLS)}")
-    return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler, X20_va_raw, t_va
+    return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler, X20_va_raw, t_va, y_va_unclipped
 
 
 def predict_batched(model, tensor_x, bs=2048):
@@ -609,7 +771,7 @@ def train_torch_model(model, X_tr_t, y_tr_t, w_tr_t, X_va_t, y_va_t, epochs, bat
     return model
 
 
-def eval_predictions(name, pred, y_true, dates=None):
+def eval_predictions(name, pred, y_true, dates=None, y_unclipped=None):
     valid = np.isfinite(pred) & np.isfinite(y_true)
     p_valid, y_valid = pred[valid], y_true[valid]
     ic = 0.0
@@ -625,21 +787,29 @@ def eval_predictions(name, pred, y_true, dates=None):
 
     daily_info = ""
     if dates is not None and len(dates) == len(pred):
-        scorable_days = _count_scorable_days(dates)
+        # [v61.12] 표시 채점일 수도 실제 DailyIC 계산과 동일한 유효 표본(dates[valid]) 기준
+        scorable_days = _count_scorable_days(dates[valid])
+        y_top_src = y_unclipped if (y_unclipped is not None and len(y_unclipped) == len(y_true)) else y_true
         daily_top10 = []
         for dt in np.unique(dates):
-            mask = (dates == dt) & valid
+            mask = (dates == dt) & valid & np.isfinite(y_top_src)
             if mask.sum() < 20:
                 continue
-            p_d, y_d = pred[mask], y_true[mask]
+            p_d, y_d = pred[mask], y_top_src[mask]
             if np.std(p_d) >= 1e-9:
-                top10_idx = np.argsort(p_d)[-10:]
-                daily_top10.append(float(np.mean(y_d[top10_idx])))
+                # [v61.9] 완료 로그 Top10/d도 승격 게이트와 동일한 동점 순서 독립 기댓값 평균 적용
+                _sv = np.sort(p_d)[::-1]
+                _cut = _sv[9]
+                _above = y_d[p_d > _cut]
+                _tied = y_d[p_d == _cut]
+                _rem = 10 - len(_above)
+                daily_top10.append(float((_above.sum() + (float(_tied.mean()) * _rem if len(_tied) > 0 and _rem > 0 else 0.0)) / 10.0))
         if scorable_days:
-            daily_ic = _calc_daily_ic(pred, y_true, dates)
+            # [v61.11] 완료 로그 DailyIC도 승격 게이트와 동일하게 유효 표본(valid)만 사용 (단일 NaN 0점 회귀 차단)
+            daily_ic = _calc_daily_ic(pred[valid], y_true[valid], dates[valid])
             daily_info = f" | DailyIC: {daily_ic:+.4f} ({scorable_days}d)"
         if daily_top10:
-            daily_info += f" | Top10/d: {float(np.mean(daily_top10)):+.2f}% ({len(daily_top10)}d)"
+            daily_info += f" | Top10/d(cand-all): {float(np.mean(daily_top10)):+.2f}% ({len(daily_top10)}d)"
 
     print(f"{name:<14} | Rank IC: {ic:+.4f} | Dir: {dir_acc:5.2f}% | Top20%: {top_ret:+.2f}% | Bot20%: {bot_ret:+.2f}% | Spread: {top_ret-bot_ret:+.2f}%{daily_info}")
     return ic
@@ -649,7 +819,7 @@ def train():
     dataset = load_and_build_aligned_dataset(seq_len=20, horizon=3)
     if dataset is None:
         return
-    X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, _, X20_va_raw, t_va = dataset
+    X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, _, X20_va_raw, t_va, y_va_unclipped = dataset
 
     input_size = len(FEATURE_COLS)
     torch.set_num_threads(2)
@@ -739,17 +909,21 @@ def train():
     if not has_independent_gate:
         raise RuntimeError("Promotion aborted: insufficient independent holdout (gate_val) samples")
     live_weights = _load_live_ensemble_weights()
-    promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask], live_weights=live_weights)
+    promote_staged_bundle(input_size, X20_va_raw[gate_mask], y_va[gate_mask], d_va[gate_mask], live_weights=live_weights, y_gate_unclipped=y_va_unclipped[gate_mask])
 
     # --- [3/3] Validation Evaluation (v60.1: 독립 holdout gate_val 기준 출력) ---
     eval_m = gate_mask
     print(f"\n=== [3/3] Out-of-Sample Validation (Independent Holdout gate_val, n={int(eval_m.sum()):,}) ===")
-    eval_predictions("LSTM", val_lstm_pred[eval_m], y_va[eval_m], d_va[eval_m])
-    eval_predictions("TCN", val_tcn_pred[eval_m], y_va[eval_m], d_va[eval_m])
-    eval_predictions("PatchTST", val_patch_pred[eval_m], y_va[eval_m], d_va[eval_m])
-    eval_predictions("XGBoost-16F", val_xgb_pred[eval_m], y_va[eval_m], d_va[eval_m])
-    ens_val = _calibrate_daily_ens(val_lstm_pred[eval_m], val_tcn_pred[eval_m], val_patch_pred[eval_m], val_xgb_pred[eval_m], d_va[eval_m], live_weights)
-    eval_predictions("4-Model Ens", ens_val, y_va[eval_m], d_va[eval_m])
+    eval_predictions("LSTM", val_lstm_pred[eval_m], y_va[eval_m], d_va[eval_m], y_unclipped=y_va_unclipped[eval_m])
+    eval_predictions("TCN", val_tcn_pred[eval_m], y_va[eval_m], d_va[eval_m], y_unclipped=y_va_unclipped[eval_m])
+    eval_predictions("PatchTST", val_patch_pred[eval_m], y_va[eval_m], d_va[eval_m], y_unclipped=y_va_unclipped[eval_m])
+    eval_predictions("XGBoost-16F", val_xgb_pred[eval_m], y_va[eval_m], d_va[eval_m], y_unclipped=y_va_unclipped[eval_m])
+    ens_val, ens_valid_mask = _calibrate_daily_ens(
+        val_lstm_pred[eval_m], val_tcn_pred[eval_m], val_patch_pred[eval_m], val_xgb_pred[eval_m],
+        d_va[eval_m], live_weights, return_valid_mask=True,
+    )
+    ens_val_eval = np.where(ens_valid_mask, ens_val, np.nan).astype(np.float32)
+    eval_predictions("4-Model Ens", ens_val_eval, y_va[eval_m], d_va[eval_m], y_unclipped=y_va_unclipped[eval_m])
     print(">>> [Complete] QLTX v59.3 4-Model Ensemble (Standalone XGBoost-16F) Successfully Rebuilt!")
 
 

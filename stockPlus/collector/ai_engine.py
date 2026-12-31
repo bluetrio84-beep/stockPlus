@@ -49,6 +49,21 @@ ENSEMBLE_WEIGHT_COLUMNS = ('weight_lstm', 'weight_tcn', 'weight_patchtst', 'weig
 DEFAULT_ENSEMBLE_WEIGHTS = (0.20, 0.10, 0.35, 0.35)
 
 
+STRATEGY_MODE_CONFIG = {
+    'STABLE': (0.50, 0.30, 0.20, 65.0),
+    'NEUTRAL': (0.40, 0.40, 0.20, 60.0),
+    'AGGRESSIVE': (0.30, 0.50, 0.20, 55.0),
+    'DEEP_AI': (0.25, 0.55, 0.20, 55.0),
+    'BALANCED': (0.35, 0.45, 0.20, 65.0),
+}
+
+
+def resolve_strategy_mode_weights(mode):
+    """[v61.1] 학습 승격 게이트·운영 NextLeaders 공용 전략 모드별 (Q, AI, S, min_threshold)"""
+    key = str(mode or 'BALANCED').strip().upper()
+    return STRATEGY_MODE_CONFIG.get(key, STRATEGY_MODE_CONFIG['BALANCED'])
+
+
 def resolve_ensemble_weights(config):
     weights = []
     for column, default in zip(ENSEMBLE_WEIGHT_COLUMNS, DEFAULT_ENSEMBLE_WEIGHTS):

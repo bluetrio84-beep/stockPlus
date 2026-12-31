@@ -150,19 +150,34 @@
 
     <select id="getAiHitRate" resultType="double">
         SELECT
-            COALESCE(ROUND((COUNT(CASE WHEN eval_q.change_rate &gt; 0 THEN 1 END) / NULLIF(COUNT(*), 0)) * 100, 1), 0) AS hit_rate
+            COALESCE(ROUND((COUNT(CASE WHEN eval_q.index_value &gt; base_q.index_value THEN 1 END) / NULLIF(COUNT(*), 0)) * 100, 1), 0) AS hit_rate
         FROM (
             SELECT ap.id,
-                   i.change_rate,
-                   ROW_NUMBER() OVER (PARTITION BY ap.id ORDER BY i.updated_at ASC, i.industry_name ASC) AS rn
+                   h.index_value,
+                   ROW_NUMBER() OVER (PARTITION BY ap.id ORDER BY h.captured_at DESC, h.id DESC) AS rn
             FROM ai_prediction ap
-            JOIN industry_quotes i
-              ON i.industry_name = ap.target_name
-             AND i.updated_at &gt; ap.created_at
+            JOIN industry_quotes_history h
+              ON h.industry_name = ap.target_name
+             AND h.captured_at &lt;= ap.created_at
+             AND h.index_value &gt; 0
+            WHERE ap.signal_type = 'BUY'
+              AND ap.created_at &gt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
+        ) base_q
+        JOIN (
+            SELECT ap.id,
+                   h.index_value,
+                   ROW_NUMBER() OVER (PARTITION BY ap.id ORDER BY h.captured_at ASC, h.id ASC) AS rn
+            FROM ai_prediction ap
+            JOIN industry_quotes_history h
+              ON h.industry_name = ap.target_name
+             AND h.captured_at &gt;= DATE_ADD(ap.created_at, INTERVAL 1 DAY)
+             AND h.captured_at &lt;= DATE_ADD(ap.created_at, INTERVAL 3 DAY)
+             AND h.index_value &gt; 0
             WHERE ap.signal_type = 'BUY'
               AND ap.created_at &gt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
         ) eval_q
-        WHERE eval_q.rn = 1
+          ON eval_q.id = base_q.id AND eval_q.rn = 1
+        WHERE base_q.rn = 1
     </select>
 
     <select id="getLeadStocksByIndustryName" resultType="string">

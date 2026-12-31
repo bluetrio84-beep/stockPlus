@@ -133,7 +133,9 @@ class MegaCollector:
                                 rate_str = next((p for p in txt if '%' in p), "0.0")
                                 rate_m = re.search(r'([-+]?\d*\.?\d+)', rate_str)
                                 rate_val = float(rate_m.group(1)) if rate_m else 0.0
-                                all_sects.append({'name': name, 'rate': rate_val, 'amt': int(txt[6].replace(',','')), 'link': href})
+                                idx_m = re.search(r'(\d[\d,]*\.?\d*)', txt[1].strip()) if len(txt) > 1 else None
+                                idx_val = float(idx_m.group(1).replace(',', '')) if idx_m else 0.0
+                                all_sects.append({'name': name, 'rate': rate_val, 'idx': idx_val, 'amt': int(txt[6].replace(',','')), 'link': href})
                     except: continue
         except: pass
         try:
@@ -170,8 +172,25 @@ class MegaCollector:
                     conn = self.get_db_connection()
                     try:
                         with conn.cursor() as cursor:
+                            cursor.execute("""
+                                CREATE TABLE IF NOT EXISTS industry_quotes_history (
+                                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                                    industry_name VARCHAR(100) NOT NULL,
+                                    index_value DOUBLE DEFAULT 0,
+                                    change_rate DOUBLE DEFAULT 0,
+                                    trade_amount VARCHAR(64) DEFAULT '',
+                                    captured_at DATETIME NOT NULL,
+                                    INDEX idx_iqh_name_time (industry_name, captured_at)
+                                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                            """)
+                            try:
+                                cursor.execute("ALTER TABLE industry_quotes_history ADD COLUMN index_value DOUBLE DEFAULT 0 AFTER industry_name")
+                            except Exception:
+                                pass
                             for idx in indices: cursor.execute("INSERT INTO market_index_history (index_name, index_value, change_val, change_rate, captured_at) VALUES (%s, %s, %s, %s, NOW())", (idx['name'], idx['val'], idx['change'], idx['rate']))
-                            for s in sects: cursor.execute("INSERT INTO industry_quotes (industry_name, change_rate, trade_amount, detail_url, updated_at) VALUES (%s, %s, %s, %s, NOW()) ON DUPLICATE KEY UPDATE change_rate=%s, trade_amount=%s, detail_url=%s, updated_at=NOW()", (s['name'], s['rate'], s['amt'], s['link'], s['rate'], s['amt'], s['link']))
+                            for s in sects:
+                                cursor.execute("INSERT INTO industry_quotes (industry_name, change_rate, trade_amount, detail_url, updated_at) VALUES (%s, %s, %s, %s, NOW()) ON DUPLICATE KEY UPDATE change_rate=%s, trade_amount=%s, detail_url=%s, updated_at=NOW()", (s['name'], s['rate'], s['amt'], s['link'], s['rate'], s['amt'], s['link']))
+                                cursor.execute("INSERT INTO industry_quotes_history (industry_name, index_value, change_rate, trade_amount, captured_at) VALUES (%s, %s, %s, %s, NOW())", (s['name'], s.get('idx', 0.0), s['rate'], str(s['amt'])))
                             for t in themes: cursor.execute("INSERT INTO market_themes (theme_name, avg_change_rate, updated_at) VALUES (%s, %s, NOW()) ON DUPLICATE KEY UPDATE avg_change_rate=%s, updated_at=NOW()", (t['name'], t['rate'], t['rate']))
                             conn.commit()
                             self.log_to_db("INFO", f"[메가수집] WICS({len(sects)})/테마({len(themes)})/지수({len(indices)}) 반영 완료")

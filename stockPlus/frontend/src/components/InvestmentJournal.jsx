@@ -233,15 +233,76 @@ const InvestmentJournal = () => {
         }
     }, [isEditing, selectedNote?.id]);
 
-    // [v35.90] 타이핑 방해 금지 (Uncontrolled Mode)
+    // [v35.90 / v61.17] 타이핑 방해 금지 (Uncontrolled Mode) + foreColor 정확 범위 적용(옆 글자 번짐/내부 흰색 잔류 차단)
+    const stripInnerColors = (root) => {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('*').forEach((node) => {
+            if (node.style && node.style.color) {
+                node.style.color = '';
+                if (!node.getAttribute('style')) node.removeAttribute('style');
+            }
+            if (node.tagName === 'FONT' && node.hasAttribute('color')) {
+                node.removeAttribute('color');
+            }
+        });
+    };
+
     const execCommand = (command, value = null) => {
+        const el = editorRef.current;
+        if (command === 'foreColor' && el) {
+            el.focus();
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+                const range = sel.getRangeAt(0);
+                if (!range.collapsed) {
+                    try {
+                        const frag = range.extractContents();
+                        if (frag.childNodes.length === 0) return;
+                        stripInnerColors(frag);
+                        if (value === 'var(--theme-text)') {
+                            const wrapper = document.createElement('span');
+                            wrapper.style.color = 'var(--theme-text)';
+                            wrapper.appendChild(frag);
+                            range.insertNode(wrapper);
+                            const nextRange = document.createRange();
+                            nextRange.selectNodeContents(wrapper);
+                            sel.removeAllRanges();
+                            sel.addRange(nextRange);
+                        } else {
+                            const spanEl = document.createElement('span');
+                            spanEl.style.color = value;
+                            spanEl.appendChild(frag);
+                            range.insertNode(spanEl);
+                            const nextRange = document.createRange();
+                            nextRange.selectNodeContents(spanEl);
+                            sel.removeAllRanges();
+                            sel.addRange(nextRange);
+                        }
+                        scheduleDraftSave();
+                        return;
+                    } catch (_) {}
+                } else {
+                    const spanEl = document.createElement('span');
+                    spanEl.style.color = value;
+                    spanEl.appendChild(document.createTextNode('\u200B'));
+                    range.insertNode(spanEl);
+                    const nextRange = document.createRange();
+                    nextRange.setStart(spanEl.firstChild, 1);
+                    nextRange.collapse(true);
+                    sel.removeAllRanges();
+                    sel.addRange(nextRange);
+                    scheduleDraftSave();
+                    return;
+                }
+            }
+        }
         if (command === 'foreColor' && value === 'var(--theme-text)') {
-            // [v16.11] 엉뚱한 자주색 방지: 색상 초기화 시에는 서식 제거 활용
             document.execCommand('removeFormat', false, null);
         } else {
             document.execCommand(command, false, value);
         }
-        if (editorRef.current) editorRef.current.focus();
+        if (el) el.focus();
+        scheduleDraftSave();
     };
 
     const applyFontSizePx = (px) => {
