@@ -160,18 +160,50 @@ def fetch_global_metrics():
     """KOSPI/KOSDAQ + 주요 글로벌 지수·국채·환율·원자재·VIX 전일 대비 실시간/종가 수집"""
     hdr = {"User-Agent": "Mozilla/5.0"}
     metrics = []
-    for k in ["KOSPI", "KOSDAQ"]:
+    for k, yahoo_sym in [("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11")]:
+        cp, ratio = "", ""
         try:
             r = requests.get(f"https://m.stock.naver.com/api/index/{k}/basic", headers=hdr, timeout=5)
             if r.status_code == 200:
                 d = r.json()
-                cp = d.get("closePrice", "")
-                diff = str(d.get("compareToPreviousClosePrice", ""))
-                ratio = str(d.get("fluctuationsRatio", ""))
-                sign = "+" if (ratio and not ratio.startswith("-") and ratio != "0.00") else ""
-                metrics.append({"label": k, "value": cp, "change": f"{sign}{ratio}%"})
+                cp = str(d.get("closePrice", "") or "").strip()
+                ratio = str(d.get("fluctuationsRatio", "") or "").strip()
         except Exception:
             pass
+        # [v62.2] 08:25 장전에는 basic API의 fluctuationsRatio가 0.00으로 초기화되므로 price(최근 거래일 확정 종가) 우선 보강
+        def _is_zero_ratio(val):
+            try:
+                return val == "" or abs(float(str(val).replace(",", ""))) < 1e-9
+            except Exception:
+                return True
+        if not cp or _is_zero_ratio(ratio):
+            try:
+                r2 = requests.get(f"https://m.stock.naver.com/api/index/{k}/price?pageSize=5&page=1", headers=hdr, timeout=5)
+                if r2.status_code == 200:
+                    rows = r2.json() or []
+                    picked = next((x for x in rows if x.get("closePrice") and not _is_zero_ratio(x.get("fluctuationsRatio"))), None)
+                    if picked is None and rows:
+                        picked = rows[0]
+                    if picked:
+                        cp = str(picked.get("closePrice", "") or "").strip()
+                        ratio = str(picked.get("fluctuationsRatio", "") or "").strip()
+            except Exception:
+                pass
+        if not cp or _is_zero_ratio(ratio):
+            try:
+                ry = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_sym}?range=5d&interval=1d", headers=hdr, timeout=6)
+                if ry.status_code == 200:
+                    closes = [c for c in ry.json()["chart"]["result"][0]["indicators"]["quote"][0]["close"] if c is not None]
+                    if len(closes) >= 2 and closes[-2]:
+                        pct = (closes[-1] - closes[-2]) / closes[-2] * 100.0
+                        cp = f"{closes[-1]:,.2f}"
+                        ratio = f"{pct:.2f}"
+            except Exception:
+                pass
+        if cp:
+            ratio_clean = ratio if ratio else "0.00"
+            sign = "+" if (ratio_clean and not ratio_clean.startswith("-") and not _is_zero_ratio(ratio_clean)) else ""
+            metrics.append({"label": k, "value": cp, "change": f"{sign}{ratio_clean}%"})
 
     yahoo_list = [
         ("다우", "^DJI", False),
@@ -791,10 +823,21 @@ def render_cards_only(target_date_str: str):
         conn.close()
 
 
-def run_generation(target_date_str: str):
+def run_generation(target_date_str: str, *, if_missing: bool = False):
     conn = get_db_connection()
     try:
         ensure_table(conn)
+        if if_missing:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT report_count FROM daily_report_magazine WHERE report_date = %s AND status = 'READY'",
+                    (target_date_str,),
+                )
+                existing = cursor.fetchone()
+            if existing:
+                return {"status": "SUCCESS", "reportDate": target_date_str, "reportCount": existing[0], "skipped": True}
+            conn.commit()
+
         selected_by_cat, total_count = fetch_naver_researches(target_date_str)
         if total_count == 0:
             return {"status": "ERROR", "message": f"{target_date_str} 기준 수집된 네이버 리서치 리포트가 없습니다."}
@@ -850,11 +893,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", help="Target date YYYY-MM-DD (default: today KST)", default=None)
     parser.add_argument("--render-only", action="store_true", help="Render card images from existing DB row without Gemini")
+    parser.add_argument("--if-missing", action="store_true", help="Skip generation if the date already has a published magazine")
     args = parser.parse_args()
 
     target_date = args.date or datetime.now(KST).strftime("%Y-%m-%d")
     try:
-        result = render_cards_only(target_date) if args.render_only else run_generation(target_date)
+        result = render_cards_only(target_date) if args.render_only else run_generation(target_date, if_missing=args.if_missing)
         print(json.dumps(result, ensure_ascii=False))
         sys.exit(0 if result.get("status") == "SUCCESS" else 1)
     except Exception as exc:
