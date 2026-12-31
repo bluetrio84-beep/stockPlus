@@ -51,7 +51,17 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v61.17) - 투자일지 편집기 글자색(`foreColor`) 정확 범위 적용 (옆 글자 번짐 · 숫자 흰색 잔류 버그 수정) 🏆 ✅
+## 🚀 최신 업데이트 현황 (v61.18) - 투자일지 편집기 선택 영역 보존(`savedRangeRef`) · 중첩 `font-size` 제거 · 블록 경계 보존 스타일 적용 🏆 ✅
+
+### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx) · [InvestmentJournal_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Desktop.jsx) · [InvestmentJournal_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Mobile.jsx)
+- **`<select>` 포커스 유실 차단**: 폰트 크기 드롭다운 `onMouseDown`/`onFocus` 시 `savedRangeRef`에 선택 영역을 저장하고 `applyFontSizePx()`에서 복원.
+- **중첩 `font-size` 제거**: `stripInnerFontSize()`로 기존 크기 span이 새 크기를 덮던 버그 해결.
+- **블록 경계 보존**: `applyStyleToFragment()`로 여러 줄(`<div>`/`<p>`/`<li>`) 선택 시에도 인라인 `<span>`으로 블록을 감싸는 잘못된 HTML 생성 차단(텍스트 노드 단위로만 적용).
+- **깔끔한 색상 초기화**: `var(--theme-text)` 초기화 시 불필요한 `<span>` 래핑 없이 내부 색상만 제거.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.17) - 투자일지 편집기 글자색(`foreColor`) 정확 범위 적용 (옆 글자 번짐 · 숫자 흰색 잔류 버그 수정) 🏆 ✅
 
 ### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx)
 - 브라우저 기본 `document.execCommand('foreColor')`가 `<span style="font-size:...">` / `<font>` 중첩 경계에서 옆 글자까지 칠하고 선택 숫자는 흰색으로 남기던 버그 수정.

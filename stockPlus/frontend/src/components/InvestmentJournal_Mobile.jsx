@@ -11,7 +11,7 @@ const InvestmentJournalMobile = ({
     isEditing, setIsEditing, handleSaveNote, confirmDelete, 
     searchTerm, setSearchTerm, filterCategory, setCategory,
     currentPage, setCurrentPage, totalPages, paginatedNotes,
-    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, applyFontSizePx, 
+    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, applyFontSizePx, saveEditorRange, 
     notification, notifType, isLoading,
     searchStocks, stockSearchResults, showStockSearch, selectStock,
     isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
@@ -271,6 +271,8 @@ const InvestmentJournalMobile = ({
                             <div className="flex items-center gap-1 shrink-0">
                                 <select 
                                     defaultValue="14"
+                                    onMouseDown={saveEditorRange}
+                                    onFocus={saveEditorRange}
                                     onChange={(e) => applyFontSizePx(e.target.value)} 
                                     className="bg-[var(--theme-bg)] text-[10px] text-[var(--theme-text)] font-black outline-none px-2 h-8 border border-[var(--theme-border)] rounded-lg transition-colors cursor-pointer"
                                     title="글자 크기 (px)"

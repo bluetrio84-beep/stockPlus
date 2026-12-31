@@ -28,6 +28,7 @@ const InvestmentJournal = () => {
 
     const editorRef = useRef(null);
     const editorInitKeyRef = useRef(null);
+    const savedRangeRef = useRef(null);
     const fileInputRef = useRef(null);
     const isComposing = useRef(false); // [v35.60] 한글 조합 상태 추적
     const draftTimerRef = useRef(null);
@@ -233,7 +234,34 @@ const InvestmentJournal = () => {
         }
     }, [isEditing, selectedNote?.id]);
 
-    // [v35.90 / v61.17] 타이핑 방해 금지 (Uncontrolled Mode) + foreColor 정확 범위 적용(옆 글자 번짐/내부 흰색 잔류 차단)
+    // [v61.18] <select> 클릭 시 포커스 이동 전 선택 영역 보존
+    const saveEditorRange = () => {
+        const el = editorRef.current;
+        if (!el) return;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+            savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+        }
+    };
+
+    const getActiveEditorRange = () => {
+        const el = editorRef.current;
+        if (!el) return null;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+            return { sel, range: sel.getRangeAt(0) };
+        }
+        if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+            el.focus();
+            const restored = savedRangeRef.current.cloneRange();
+            sel.removeAllRanges();
+            sel.addRange(restored);
+            return { sel, range: restored };
+        }
+        return null;
+    };
+
+    // [v35.90 / v61.17 / v61.18] 블록 경계 보존 + 중첩 color/font-size 제거로 정확한 범위 스타일 적용
     const stripInnerColors = (root) => {
         if (!root || !root.querySelectorAll) return;
         root.querySelectorAll('*').forEach((node) => {
@@ -247,37 +275,76 @@ const InvestmentJournal = () => {
         });
     };
 
+    const stripInnerFontSize = (root) => {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('*').forEach((node) => {
+            if (node.style && (node.style.fontSize || node.style.lineHeight)) {
+                node.style.fontSize = '';
+                node.style.lineHeight = '';
+                if (!node.getAttribute('style')) node.removeAttribute('style');
+            }
+            if (node.tagName === 'FONT' && node.hasAttribute('size')) {
+                node.removeAttribute('size');
+            }
+        });
+    };
+
+    const applyStyleToFragment = (frag, applyFn) => {
+        const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TD', 'TH', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'HR', 'PRE']);
+        const hasBlock = Array.from(frag.childNodes).some(
+            (n) => n.nodeType === 1 && (BLOCK_TAGS.has(n.tagName) || (n.querySelector && n.querySelector('div,p,li,table,tr,td,th,hr')))
+        );
+        if (!hasBlock) {
+            const spanEl = document.createElement('span');
+            applyFn(spanEl);
+            spanEl.appendChild(frag);
+            return spanEl;
+        }
+        const walkText = (node) => {
+            Array.from(node.childNodes).forEach((child) => {
+                if (child.nodeType === 3) {
+                    if (child.nodeValue && child.nodeValue.length > 0) {
+                        const sp = document.createElement('span');
+                        applyFn(sp);
+                        sp.textContent = child.nodeValue;
+                        node.replaceChild(sp, child);
+                    }
+                } else if (child.nodeType === 1 && !['IMG', 'BR', 'HR'].includes(child.tagName)) {
+                    walkText(child);
+                }
+            });
+        };
+        walkText(frag);
+        return frag;
+    };
+
     const execCommand = (command, value = null) => {
         const el = editorRef.current;
         if (command === 'foreColor' && el) {
-            el.focus();
-            const sel = window.getSelection();
-            if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-                const range = sel.getRangeAt(0);
+            const ctx = getActiveEditorRange();
+            if (ctx) {
+                const { sel, range } = ctx;
                 if (!range.collapsed) {
                     try {
                         const frag = range.extractContents();
                         if (frag.childNodes.length === 0) return;
                         stripInnerColors(frag);
                         if (value === 'var(--theme-text)') {
-                            const wrapper = document.createElement('span');
-                            wrapper.style.color = 'var(--theme-text)';
-                            wrapper.appendChild(frag);
-                            range.insertNode(wrapper);
-                            const nextRange = document.createRange();
-                            nextRange.selectNodeContents(wrapper);
-                            sel.removeAllRanges();
-                            sel.addRange(nextRange);
+                            range.insertNode(frag);
                         } else {
-                            const spanEl = document.createElement('span');
-                            spanEl.style.color = value;
-                            spanEl.appendChild(frag);
-                            range.insertNode(spanEl);
-                            const nextRange = document.createRange();
-                            nextRange.selectNodeContents(spanEl);
-                            sel.removeAllRanges();
-                            sel.addRange(nextRange);
+                            const wrapped = applyStyleToFragment(frag, (s) => { s.style.color = value; });
+                            const firstNode = wrapped.nodeType === 11 ? wrapped.firstChild : wrapped;
+                            const lastNode = wrapped.nodeType === 11 ? wrapped.lastChild : wrapped;
+                            range.insertNode(wrapped);
+                            if (firstNode && lastNode) {
+                                const nextRange = document.createRange();
+                                nextRange.setStartBefore(firstNode);
+                                nextRange.setEndAfter(lastNode);
+                                sel.removeAllRanges();
+                                sel.addRange(nextRange);
+                            }
                         }
+                        savedRangeRef.current = null;
                         scheduleDraftSave();
                         return;
                     } catch (_) {}
@@ -291,6 +358,7 @@ const InvestmentJournal = () => {
                     nextRange.collapse(true);
                     sel.removeAllRanges();
                     sel.addRange(nextRange);
+                    savedRangeRef.current = null;
                     scheduleDraftSave();
                     return;
                 }
@@ -308,24 +376,28 @@ const InvestmentJournal = () => {
     const applyFontSizePx = (px) => {
         const sizePx = Number(px);
         if (!sizePx || !editorRef.current) return;
-        const el = editorRef.current;
-        el.focus();
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-            const range = sel.getRangeAt(0);
+        const ctx = getActiveEditorRange();
+        if (ctx) {
+            const { sel, range } = ctx;
             if (!range.collapsed) {
                 try {
-                    const spanEl = document.createElement('span');
-                    spanEl.style.fontSize = `${sizePx}px`;
-                    spanEl.style.lineHeight = '1.5';
                     const frag = range.extractContents();
                     if (frag.childNodes.length === 0) return;
-                    spanEl.appendChild(frag);
-                    range.insertNode(spanEl);
-                    const nextRange = document.createRange();
-                    nextRange.selectNodeContents(spanEl);
-                    sel.removeAllRanges();
-                    sel.addRange(nextRange);
+                    stripInnerFontSize(frag);
+                    const wrapped = applyStyleToFragment(frag, (s) => {
+                        s.style.fontSize = `${sizePx}px`;
+                        s.style.lineHeight = '1.5';
+                    });
+                    const firstNode = wrapped.nodeType === 11 ? wrapped.firstChild : wrapped;
+                    const lastNode = wrapped.nodeType === 11 ? wrapped.lastChild : wrapped;
+                    range.insertNode(wrapped);
+                    if (firstNode && lastNode) {
+                        const nextRange = document.createRange();
+                        nextRange.setStartBefore(firstNode);
+                        nextRange.setEndAfter(lastNode);
+                        sel.removeAllRanges();
+                        sel.addRange(nextRange);
+                    }
                 } catch (_) {
                     const selectedText = range.toString();
                     if (selectedText) {
@@ -349,6 +421,7 @@ const InvestmentJournal = () => {
                 sel.removeAllRanges();
                 sel.addRange(nextRange);
             }
+            savedRangeRef.current = null;
             scheduleDraftSave();
         }
     };
@@ -745,7 +818,7 @@ const InvestmentJournal = () => {
         isEditing, setIsEditing, handleSaveNote, confirmDelete, 
         searchTerm, setSearchTerm, filterCategory, setCategory,
         currentPage, setCurrentPage, totalPages, paginatedNotes,
-        createNewNote, handleEditStart, editorRef, fileInputRef, execCommand, applyFontSizePx, 
+        createNewNote, handleEditStart, editorRef, fileInputRef, execCommand, applyFontSizePx, saveEditorRange, 
         notification, notifType, isLoading,
         searchStocks, stockSearchResults, showStockSearch, setShowStockSearch, selectStock,
         isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,

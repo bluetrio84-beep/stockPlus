@@ -12,7 +12,7 @@ const InvestmentJournalDesktop = ({
     isEditing, setIsEditing, handleSaveNote, confirmDelete, 
     searchTerm, setSearchTerm, filterCategory, setCategory,
     currentPage, setCurrentPage, totalPages, paginatedNotes,
-    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, applyFontSizePx, 
+    createNewNote, handleEditStart, editorRef, fileInputRef, quillRef, execCommand, applyFontSizePx, saveEditorRange, 
     notification, notifType,
     searchStocks, stockSearchResults, showStockSearch, setShowStockSearch, selectStock,
     isDeleteModalOpen, setIsDeleteModalOpen, handleDeleteNote, handleImageUpload,
@@ -223,6 +223,8 @@ const InvestmentJournalDesktop = ({
                                                     <div className="w-px h-4 bg-[var(--theme-border)] mx-1" />
                                                     <select 
                                                         defaultValue="18"
+                                                        onMouseDown={saveEditorRange}
+                                                        onFocus={saveEditorRange}
                                                         onChange={(e) => applyFontSizePx(e.target.value)} 
                                                         className="bg-[var(--theme-bg)] text-[10px] text-[var(--theme-text)] font-black outline-none px-2 h-8 border border-[var(--theme-border)] rounded-lg hover:border-[var(--theme-point)] transition-colors cursor-pointer" 
                                                         title="글자 크기 (px)"
