@@ -65,27 +65,97 @@ public class KisVtsTradeService {
     private final java.util.concurrent.atomic.AtomicBoolean bgRefreshInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final int DAILY_STOP_LOSS_MAX = 2; // 당일 손절 2회 이상 시 당일 신규 매수 중단
     private volatile LocalDate stopLossCountDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
-    private int dailyStopLossCount = 0;
+    private final Set<String> dailyStopLossOrderNos = new HashSet<>();
+    private volatile LocalDate pendingBuyDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
+    private final Map<String, Double> pendingBuyEstPrices = new ConcurrentHashMap<>();
     private volatile LocalDate crashLockDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
     private volatile boolean crashLockActive = false;
     private int crashRecoveryStreak = 0;
 
-    private synchronized void recordDailyStopLoss() {
+    private synchronized void recordDailyStopLoss(String orderNo) {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         if (!today.equals(stopLossCountDate)) {
             stopLossCountDate = today;
-            dailyStopLossCount = 0;
+            dailyStopLossOrderNos.clear();
         }
-        dailyStopLossCount++;
+        if (orderNo != null && !orderNo.isBlank()) {
+            dailyStopLossOrderNos.add(orderNo.trim());
+        }
     }
 
     private synchronized int getTodayStopLossCount() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         if (!today.equals(stopLossCountDate)) {
             stopLossCountDate = today;
-            dailyStopLossCount = 0;
+            dailyStopLossOrderNos.clear();
         }
-        return dailyStopLossCount;
+        return dailyStopLossOrderNos.size();
+    }
+
+    private Map<String, Object> fetchTodayOpenBuyReservations(String cano, String acntPrdtCd) {
+        LocalDate todayKst = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        if (!todayKst.equals(pendingBuyDate)) {
+            pendingBuyDate = todayKst;
+            pendingBuyEstPrices.clear();
+        }
+        Set<String> openCodes = new HashSet<>();
+        long reservedWon = 0L;
+        boolean ok = false;
+        if (!isConfigured() || cano == null || cano.isBlank()) {
+            return Map.of("ok", false, "openCodes", openCodes, "reservedWon", reservedWon);
+        }
+        try {
+            String today = todayKst.format(DateTimeFormatter.BASIC_ISO_DATE);
+            String ordUrl = UriComponentsBuilder.fromHttpUrl(baseUrl + "/uapi/domestic-stock/v1/trading/inquire-daily-ccld")
+                    .queryParam("CANO", cano)
+                    .queryParam("ACNT_PRDT_CD", acntPrdtCd)
+                    .queryParam("INQR_STRT_DT", today)
+                    .queryParam("INQR_END_DT", today)
+                    .queryParam("SLL_BUY_DVSN_CD", "02")
+                    .queryParam("INQR_DVSN", "00")
+                    .queryParam("PDNO", "")
+                    .queryParam("CCLD_DVSN", "02")
+                    .queryParam("ORD_GNO_BRNO", "")
+                    .queryParam("ODNO", "")
+                    .queryParam("INQR_DVSN_3", "00")
+                    .queryParam("INQR_DVSN_1", "")
+                    .queryParam("CTX_AREA_FK100", "")
+                    .queryParam("CTX_AREA_NK100", "")
+                    .toUriString();
+            ResponseEntity<String> ordRes = callVtsWithRetry(
+                    ordUrl, HttpMethod.GET, new HttpEntity<>(createAuthHeaders("VTTC8001R")));
+            JsonNode ordRoot = objectMapper.readTree(ordRes.getBody());
+            if (!"0".equals(ordRoot.path("rt_cd").asText(""))) {
+                log.warn(">>> [KIS VTS] Open buy reservation non-zero rt_cd={} msg_cd={} msg1={}",
+                        ordRoot.path("rt_cd").asText(""), ordRoot.path("msg_cd").asText(""), ordRoot.path("msg1").asText(""));
+                return Map.of("ok", false, "openCodes", openCodes, "reservedWon", reservedWon);
+            }
+            JsonNode ordArr = ordRoot.path("output1");
+            if (ordArr.isArray()) {
+                for (JsonNode o : ordArr) {
+                    if ("Y".equalsIgnoreCase(o.path("cncl_yn").asText(""))) continue;
+                    int rmnQty = (int) parseDouble(o.path("rmn_qty").asText("0"));
+                    if (rmnQty <= 0) {
+                        int ordQty = (int) parseDouble(o.path("ord_qty").asText("0"));
+                        int execQty = (int) parseDouble(o.path("tot_ccld_qty").asText("0"));
+                        rmnQty = Math.max(0, ordQty - execQty);
+                    }
+                    if (rmnQty <= 0) continue;
+                    String pdno = o.path("pdno").asText("").trim();
+                    String odno = o.path("odno").asText("").trim();
+                    if (!pdno.isEmpty()) openCodes.add(pdno);
+                    double estUnitPrice = parseDouble(o.path("ord_unpr").asText("0"));
+                    if (estUnitPrice <= 0) estUnitPrice = parseDouble(o.path("avg_prvs").asText("0"));
+                    if (estUnitPrice <= 0 && !odno.isEmpty()) estUnitPrice = pendingBuyEstPrices.getOrDefault(odno, 0.0);
+                    if (estUnitPrice <= 0) estUnitPrice = pendingBuyEstPrices.getOrDefault(pdno, 0.0);
+                    if (estUnitPrice > 0) reservedWon += Math.round(estUnitPrice * rmnQty);
+                }
+            }
+            ok = true;
+        } catch (Exception e) {
+            log.warn(">>> [KIS VTS] Open buy reservation fetch warning: {}", e.getMessage());
+        }
+        return Map.of("ok", ok, "openCodes", openCodes, "reservedWon", reservedWon);
     }
 
     @Value("${kis.vts.base-url:https://openapivts.koreainvestment.com:29443}")
@@ -992,13 +1062,13 @@ public class KisVtsTradeService {
                 Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                 if (Boolean.TRUE.equals(ordRes.get("success"))) {
                     peakReturnRates.remove(code);
-                    if (stopLoss) recordDailyStopLoss();
                     double estPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
                     String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
                     Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, ordQty, estPrice);
                     String fillStatus = String.valueOf(exec.getOrDefault("fillStatus", "PENDING"));
                     boolean confirmedFill = "FILLED".equals(fillStatus) || "PARTIAL".equals(fillStatus);
                     int recQty = confirmedFill ? ((Number) exec.get("execQty")).intValue() : 0;
+                    if (stopLoss && confirmedFill && recQty > 0) recordDailyStopLoss(odno);
                     double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
                     long recAmt = confirmedFill ? Math.round(recPrice * recQty) : 0L;
                     long pnl = confirmedFill ? Math.round((recPrice - avgPrice) * recQty) : 0L;
@@ -1064,14 +1134,23 @@ public class KisVtsTradeService {
         String marketToneDesc = String.format("코스피 %+.2f%% · 코스닥 %+.2f%%", kospiRate, kosdaqRate);
         LocalTime nowKst = LocalTime.now(ZoneId.of("Asia/Seoul"));
         boolean isOpeningVolatility = nowKst.isBefore(LocalTime.of(9, 10));
+        // 장중 매수 판단 직전 당일 체결 동기화 (늦게 체결된 손절 주문 반영 — 실패 시 신규 매수 보류)
+        boolean execSyncOk = syncTodayExecutedOrdersInternal();
         int todayStops = getTodayStopLossCount();
         boolean isDailyStopLimitReached = todayStops >= DAILY_STOP_LOSS_MAX;
 
         // 2-5. 보유 중인 스윙/단타 종목의 점수 급등 시 상위 슬롯(MID/LONG) 여석이 있으면 자동 승격
         promoteHoldingsIfEligible(heldCodes, leaders, actions);
 
-        // 3. 최대 매수 한도(8,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터)
-        long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal);
+        // 3. 최대 매수 한도(8,000만원) 내 AI 상위 종목 신규 매수 (실시간 캔들/이평/거래량 검증 + Gemini 악재 필터 + 미체결 매수 예약 반영)
+        Map<String, Object> openBuyInfo = fetchTodayOpenBuyReservations(cano, acntPrdtCd);
+        boolean openBuyFetchOk = Boolean.TRUE.equals(openBuyInfo.get("ok"));
+        @SuppressWarnings("unchecked")
+        Set<String> openBuyCodes = (Set<String>) openBuyInfo.get("openCodes");
+        long openBuyReservedWon = ((Number) openBuyInfo.get("reservedWon")).longValue();
+        heldCodes.addAll(openBuyCodes);
+        long remainingLimit = Math.max(0L, MAX_TOTAL_EXPOSURE_WON - purchaseTotal - openBuyReservedWon);
+        cashBalance = Math.max(0L, cashBalance - openBuyReservedWon);
         int buyCount = 0;
         int currentHoldingsCount = heldCodes.size();
         boolean isManualBuyHold = isBuyHoldEnabled();
@@ -1079,6 +1158,10 @@ public class KisVtsTradeService {
             actions.add("[수동관망중·신규매수중단] 사용자 관망 설정 적용중 (보유종목 손절·익절 감시는 정상 유지)");
         } else if (indexFetchFailed) {
             actions.add("[지수조회실패·매수보류] 코스피/코스닥 등락률 조회 실패로 안전 관망 (보유종목 감시는 유지)");
+        } else if (!execSyncOk) {
+            actions.add("[체결동기화실패·매수보류] 당일 체결 동기화 실패로 지연 손절 누락 방지 관망 (보유종목 감시는 유지)");
+        } else if (!openBuyFetchOk) {
+            actions.add("[미체결조회실패·매수보류] 미체결 매수 주문 조회 실패로 중복 매수 방지 관망 (보유종목 감시는 유지)");
         } else if (isCrashMarket) {
             actions.add(String.format("[하락장관망·매수중단] %s (%s)", marketToneDesc, crashStatusNote));
         } else if (isOpeningVolatility) {
@@ -1146,6 +1229,8 @@ public class KisVtsTradeService {
                 stockStyles.put(code, assignedStyle);
                 saveStyleToDb(code, assignedStyle);
                 String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
+                if (!odno.isEmpty()) pendingBuyEstPrices.put(odno, livePrice);
+                pendingBuyEstPrices.put(code, livePrice);
                 Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, qty, livePrice);
                 String buyFillStatus = String.valueOf(exec.getOrDefault("fillStatus", "PENDING"));
                 boolean buyConfirmed = "FILLED".equals(buyFillStatus) || "PARTIAL".equals(buyFillStatus);
@@ -1233,13 +1318,13 @@ public class KisVtsTradeService {
                     Map<String, Object> ordRes = placeOrder(code, "SELL", ordQty, 0L, "01");
                     if (Boolean.TRUE.equals(ordRes.get("success"))) {
                         peakReturnRates.remove(code);
-                        if (isStop) recordDailyStopLoss();
                         double estPrice = parseDouble(String.valueOf(h.getOrDefault("currentPrice", 0)));
                         String odno = String.valueOf(ordRes.getOrDefault("orderNo", ""));
                         Map<String, Object> exec = fetchExecutionByOrderNo(odno, code, ordQty, estPrice);
                         String fillStatus = String.valueOf(exec.getOrDefault("fillStatus", "PENDING"));
                         boolean confirmedFill = "FILLED".equals(fillStatus) || "PARTIAL".equals(fillStatus);
                         int recQty = confirmedFill ? ((Number) exec.get("execQty")).intValue() : 0;
+                        if (isStop && confirmedFill && recQty > 0) recordDailyStopLoss(odno);
                         double recPrice = parseDouble(String.valueOf(exec.get("execPrice")));
                         long recAmt = confirmedFill ? Math.round(recPrice * recQty) : 0L;
                         long pnl = confirmedFill ? Math.round((recPrice - avgPrice) * recQty) : 0L;
@@ -1603,8 +1688,12 @@ public class KisVtsTradeService {
      */
     @Scheduled(cron = "0 45 15 * * MON-FRI", zone = "Asia/Seoul")
     public void syncTodayExecutedOrdersToDb() {
+        syncTodayExecutedOrdersInternal();
+    }
+
+    private boolean syncTodayExecutedOrdersInternal() {
         try {
-            if (!isConfigured()) return;
+            if (!isConfigured()) return false;
             LocalDate todayDate = LocalDate.now(ZoneId.of("Asia/Seoul"));
             String startDt = todayDate.minusDays(7).format(DateTimeFormatter.BASIC_ISO_DATE);
             String today = todayDate.format(DateTimeFormatter.BASIC_ISO_DATE);
@@ -1631,12 +1720,12 @@ public class KisVtsTradeService {
             if (!"0".equals(root.path("rt_cd").asText(""))) {
                 log.warn(">>> [KIS VTS Sync] VTTC8001R non-zero rt_cd={} msg={}",
                         root.path("rt_cd").asText(""), root.path("msg1").asText(""));
-                return;
+                return false;
             }
             JsonNode arr = root.path("output1");
             if (!arr.isArray() || arr.isEmpty()) {
                 log.info(">>> [KIS VTS Sync] 최근 7일 주문 내역 없음 (0건)");
-                return;
+                return true;
             }
 
             int updated = 0, inserted = 0;
@@ -1762,6 +1851,11 @@ public class KisVtsTradeService {
                                         "UPDATE ai_paper_trades SET quantity = ?, price = ?, total_amount = ?, reason = ? WHERE id = ?",
                                         execQty, execPrice, amt, newReason, id);
                             }
+                            if ("SELL".equals(side) && (isFilled || isPartial) && execQty > 0
+                                    && r.contains("손절")
+                                    && LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE).equals(ordDt)) {
+                                recordDailyStopLoss(odno);
+                            }
                             updated++;
                         }
                     }
@@ -1792,8 +1886,10 @@ public class KisVtsTradeService {
                 }
             }
             log.info(">>> [KIS VTS Sync] 완료: 상태 보정 {}건 / 누락 체결 추가 {}건", updated, inserted);
+            return true;
         } catch (Exception e) {
             log.warn(">>> [KIS VTS Sync] 동기화 경고: {}", e.getMessage());
+            return false;
         }
     }
 

@@ -169,6 +169,8 @@ class MegaCollector:
                     sects, themes = self.scrape_lists(page)
                     indices = self.fetch_market_indices() # [v15.1] 원복: 무거운 스크래핑 제외
                     sc_cnt = len(sects) + len(themes) + len(indices)
+                    if sc_cnt == 0:
+                        raise RuntimeError("퀵싱크 수집 결과 0건 (업종·테마·지수 모두 비어있음)")
                     conn = self.get_db_connection()
                     try:
                         with conn.cursor() as cursor:
@@ -196,11 +198,14 @@ class MegaCollector:
                             self.log_to_db("INFO", f"[메가수집] WICS({len(sects)})/테마({len(themes)})/지수({len(indices)}) 반영 완료")
                     finally: conn.close()
                 finally: context.close(); browser.close()
-        except Exception as e: print(f">>> [Quick Sync Error] {e}")
+        except Exception as e:
+            print(f">>> [Quick Sync Error] {e}", flush=True)
+            raise
         return sects, themes, sc_cnt
 
     def run_deep_analysis(self, sects, themes):
         upd_cnt = 0
+        chunk_failures = 0
         if sects:
             chunk_size = 20
             for i in range(0, len(sects), chunk_size):
@@ -249,7 +254,10 @@ class MegaCollector:
                                     conn.commit()
                             finally: conn.close()
                         finally: context.close(); browser.close()
-                except: continue
+                except Exception as e:
+                    chunk_failures += 1
+                    print(f">>> [Deep Analysis Sector Chunk Error] {e}", flush=True)
+                    continue
         if themes:
             themes_sorted = sorted(themes, key=lambda x: x['rate'], reverse=True)[:100]
             chunk_size = 25
@@ -286,7 +294,12 @@ class MegaCollector:
                                     conn.commit()
                             finally: conn.close()
                         finally: context.close(); browser.close()
-                except: continue
+                except Exception as e:
+                    chunk_failures += 1
+                    print(f">>> [Deep Analysis Theme Chunk Error] {e}", flush=True)
+                    continue
+        if chunk_failures > 0:
+            raise RuntimeError(f"심층분석 청크 실패 ({chunk_failures}건, 반영 {upd_cnt}건)")
         self.log_to_db("INFO", f"[메가수집] (테마/업종)주도주 전수 갱신 완료")
         return upd_cnt
 
@@ -409,11 +422,16 @@ def run_realtime_cycle():
     start_time = datetime.now()
     total_collected = 0
     sects, themes = [], []
+    quick_ok = False
+    deep_ok = False
+    analyze_ok = False
     try:
         sects, themes, q_cnt = mega.run_quick_sync()
         total_collected += (q_cnt if q_cnt else 0)
+        quick_ok = True
     except Exception as e:
         print(f">>> [Quick Sync Error] {e}", flush=True)
+        mega.log_to_db("ERROR", f"[수집오류] 퀵싱크 실패: {e}")
     # [v54.4] Daum 모바일 거래원 크롤러(stock_supply_demand)는 2026-10-26 이후 미사용/0건 상태로 비활성화
     # try:
     #     t_cnt = trader.run_relay_cycle(mega)
@@ -423,15 +441,29 @@ def run_realtime_cycle():
     try:
         d_cnt = mega.run_deep_analysis(sects, themes)
         total_collected += (d_cnt if d_cnt else 0)
+        deep_ok = True
     except Exception as e:
         print(f">>> [Deep Analysis Error] {e}", flush=True)
+        mega.log_to_db("ERROR", f"[수집오류] 심층분석 실패: {e}")
     try:
         duration = (datetime.now() - start_time).seconds
         mega.update_stats(total_collected)
-        mega.log_to_db("INFO", f"[수집완료] {total_collected}건 처리 완료 ({duration}초 소요)")
-        engine.analyze_market()
+        if quick_ok and deep_ok and total_collected > 0:
+            mega.log_to_db("INFO", f"[수집완료] {total_collected}건 처리 완료 ({duration}초 소요)")
+            updated_industries = [s['name'] for s in (sects or []) if s.get('name')]
+            if not updated_industries:
+                mega.log_to_db("WARN", "[업종수집0건] 이번 회차 갱신된 업종이 없어 업종 신호 발행을 생략합니다")
+            pred_cnt = engine.analyze_market(updated_industries=updated_industries)
+            if not pred_cnt or pred_cnt <= 0:
+                raise RuntimeError("AI 분석 저장 건수 0건")
+            analyze_ok = True
+        else:
+            mega.log_to_db("WARN", f"[수집부분실패] quick={quick_ok}, deep={deep_ok}, {total_collected}건 ({duration}초 소요) - 시장분석 생략")
     except Exception as e:
         print(f">>> [Post Cycle Error] {e}", flush=True)
+        mega.log_to_db("ERROR", f"[분석오류] 후처리/시장분석 실패: {e}")
+    if not (quick_ok and deep_ok and total_collected > 0 and analyze_ok):
+        sys.exit(1)
 
 def main():
     mega = MegaCollector()
@@ -755,14 +787,19 @@ def main():
                 if is_blackbox_hours and (time.time() - last_blackbox_ts >= 1800):
                     try:
                         mega.log_to_db("INFO", "[지능가동] AI 관제탑 블랙박스 정밀 분석 수행")
-                        run_subtask(["python3", "blackbox_analyst.py"], timeout_sec=180, label="블랙박스분석", mega=mega)
-                        mega.log_to_db("INFO", "[지능완료] AI 관제탑 정밀 분석 및 리포트 생성 완료")
-                        last_blackbox_ts = time.time()
+                        bb_ok = run_subtask(["python3", "blackbox_analyst.py"], timeout_sec=180, label="블랙박스분석", mega=mega)
+                        if bb_ok:
+                            mega.log_to_db("INFO", "[지능완료] AI 관제탑 정밀 분석 및 리포트 생성 완료")
+                            last_blackbox_ts = time.time()
+                        else:
+                            mega.log_to_db("ERROR", "[분석오류] 블랙박스 분석 실패 또는 타임아웃 (다음 주기 재시도)")
                     except Exception as e:
                         mega.log_to_db("ERROR", f"[분석오류] {str(e)}")
 
                 # [재발방지] Playwright 크롤링 사이클을 서브프로세스로 격리 실행 (최대 12분 타임아웃)
-                run_subtask(["python3", "main.py", "--run-realtime-cycle"], timeout_sec=720, label="통합수집사이클", mega=mega)
+                rt_ok = run_subtask(["python3", "main.py", "--run-realtime-cycle"], timeout_sec=720, label="통합수집사이클", mega=mega)
+                if not rt_ok:
+                    mega.log_to_db("ERROR", "[수집실패] 통합 수집 사이클 비정상 종료 또는 타임아웃")
                 generate_magazine_if_due(now_str)
                 time.sleep(interval)
             else:

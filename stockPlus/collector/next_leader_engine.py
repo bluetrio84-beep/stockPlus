@@ -586,10 +586,13 @@ class NextLeaderEngine(AIEngine):
             """, self.conn)
             intra_groups = {c: g.reset_index(drop=True) for c, g in intra_bulk.groupby('stock_code', sort=False)} if not intra_bulk.empty else {}
 
-            # [v60.8 / v60.9] 일별 시장 레짐 + 거래소 달력 인덱스 공용 산출 (학습/블랙박스 100% 동일)
-            mkt_ret_map, mkt_ret_5d_map = build_market_regime_maps(inv_df=inv_bulk, intra_df=intra_bulk)
-            _all_d = sorted(set(mkt_ret_map.keys()))
-            date_index_map = build_exchange_date_index_map(self.conn, _all_d[0], _all_d[-1]) if _all_d else {}
+            # [v60.8 / v60.9 / v61.22] 거래소 달력 인덱스 먼저 산출 후 공용 시장 레짐에 전달 (전 종목 결측일 점프 차단)
+            _cal_dates = sorted(
+                set(inv_bulk['bsop_date'].astype(str).tolist() if not inv_bulk.empty else [])
+                | set(intra_bulk['bsop_date'].astype(str).tolist() if not intra_bulk.empty else [])
+            )
+            date_index_map = build_exchange_date_index_map(self.conn, _cal_dates[0], _cal_dates[-1]) if _cal_dates else {}
+            mkt_ret_map, mkt_ret_5d_map = build_market_regime_maps(inv_df=inv_bulk, intra_df=intra_bulk, date_index_map=date_index_map)
 
             # 2. [v20.1] AI 전략 및 동적 가중치 로드 (4각 앙상블)
             strategy_mode = 'BALANCED'
@@ -845,7 +848,6 @@ class NextLeaderEngine(AIEngine):
                         SELECT stock_code, SUM(CASE WHEN side='BUY' THEN quantity ELSE -quantity END) AS net_qty
                         FROM ai_paper_trades
                         WHERE usr_id LIKE '%KIS%'
-                          AND traded_at >= '2026-12-28 12:00:00'
                         GROUP BY stock_code
                         HAVING net_qty > 0
                     """)
@@ -1041,6 +1043,9 @@ class NextLeaderEngine(AIEngine):
                     "ALTER TABLE ai_next_leaders_history ADD COLUMN ok_flags VARCHAR(8) DEFAULT NULL",
                     "ALTER TABLE ai_next_leaders_history ADD COLUMN source_batch_id VARCHAR(32) DEFAULT NULL",
                     "ALTER TABLE ai_next_leaders_history ADD COLUMN source_captured_at DATETIME DEFAULT NULL",
+                    "ALTER TABLE ai_next_leaders_run_log ADD COLUMN source_batch_id VARCHAR(32) DEFAULT NULL",
+                    "ALTER TABLE ai_next_leaders_run_log ADD COLUMN model_version VARCHAR(64) DEFAULT NULL",
+                    "ALTER TABLE ai_next_leaders_run_log ADD COLUMN valid_infer_cnt INT DEFAULT NULL",
                 ):
                     try:
                         cursor.execute(_col_ddl)
@@ -1096,11 +1101,19 @@ class NextLeaderEngine(AIEngine):
                 if slot:
                     run_date_str = run_at_str[:10]
                     st_val = 'SUCCESS' if len(final_list) > 0 else 'EMPTY'
+                    valid_infer_cnt = sum(1 for it in results if it.get('ok_flags') and it['ok_flags'] != '0000')
                     cursor.execute("""
-                        INSERT INTO ai_next_leaders_run_log (run_date, slot, saved_count, status, ran_at)
-                        VALUES (%s, %s, %s, %s, %s)
-                        ON DUPLICATE KEY UPDATE saved_count=VALUES(saved_count), status=VALUES(status), ran_at=VALUES(ran_at)
-                    """, (run_date_str, slot, len(final_list), st_val, run_at_str))
+                        INSERT INTO ai_next_leaders_run_log
+                            (run_date, slot, saved_count, status, ran_at, source_batch_id, model_version, valid_infer_cnt)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        ON DUPLICATE KEY UPDATE
+                            saved_count=VALUES(saved_count),
+                            status=VALUES(status),
+                            ran_at=VALUES(ran_at),
+                            source_batch_id=VALUES(source_batch_id),
+                            model_version=VALUES(model_version),
+                            valid_infer_cnt=VALUES(valid_infer_cnt)
+                    """, (run_date_str, slot, len(final_list), st_val, run_at_str, source_batch_id, model_ver, valid_infer_cnt))
             self.conn.commit()
             print(f">>> [Success] {model_ver} Sync + History + RuleTop10 Saved (saved={len(final_list)} / rule_pool={len(rule_candidates)} / candidates={len(results)} / run_at={run_at_str}).")
             return len(final_list)

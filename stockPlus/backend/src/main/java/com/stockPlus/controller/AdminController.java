@@ -48,30 +48,69 @@ public class AdminController {
         }
         res.put("industryHitRate", industryHitRate);
 
-        // 2. Next Leaders 모델별 요약 및 검증 결과 (hit_result 기준)
+        // 2. Next Leaders 모델별 요약 및 검증 결과 (회차별 이력 ai_next_leaders_history + 배치별 최신 run_at 단일화 + 거래일 달력 T+3)
+        String historyT3Cte =
+            "WITH RECURSIVE offsets AS ( " +
+            "  SELECT 1 AS n UNION ALL SELECT n + 1 FROM offsets WHERE n < 20 " +
+            "), latest_batch_runs AS ( " +
+            "  SELECT COALESCE(NULLIF(source_batch_id, ''), CONCAT('RUN_', DATE_FORMAT(run_at, '%Y%m%d%H%i%s'))) AS batch_key, " +
+            "         MAX(run_at) AS latest_run_at " +
+            "  FROM ai_next_leaders_history " +
+            "  WHERE is_top10 = 'Y' " +
+            "    AND COALESCE(model_version, '') <> 'RULE_ONLY_AI_DOWN' " +
+            "    AND run_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) " +
+            "  GROUP BY batch_key " +
+            "), scored AS ( " +
+            "  SELECT h.id, h.run_at, h.total_score, h.lstm_score, h.tcn_score, h.patchtst_score, h.xgb_score, " +
+            "         h.smart_money_score, h.price_at_recom, d.close_price AS price_after_3d, " +
+            "         CASE " +
+            "           WHEN h.price_at_recom > 0 AND d.close_price > h.price_at_recom THEN 'SUCCESS' " +
+            "           WHEN h.price_at_recom > 0 AND d.close_price > 0 THEN 'FAIL' " +
+            "           ELSE 'PENDING' " +
+            "         END AS hit_result " +
+            "  FROM ai_next_leaders_history h " +
+            "  JOIN latest_batch_runs lb " +
+            "    ON lb.batch_key = COALESCE(NULLIF(h.source_batch_id, ''), CONCAT('RUN_', DATE_FORMAT(h.run_at, '%Y%m%d%H%i%s'))) " +
+            "   AND lb.latest_run_at = h.run_at " +
+            "  LEFT JOIN daily_stock_investor d " +
+            "    ON d.stock_code COLLATE utf8mb4_unicode_ci = h.stock_code COLLATE utf8mb4_unicode_ci " +
+            "   AND d.close_price > 0 " +
+            "   AND d.bsop_date = ( " +
+            "     SELECT DATE_FORMAT(DATE_ADD(DATE(h.run_at), INTERVAL o.n DAY), '%Y%m%d') " +
+            "     FROM offsets o " +
+            "     WHERE DAYOFWEEK(DATE_ADD(DATE(h.run_at), INTERVAL o.n DAY)) NOT IN (1, 7) " +
+            "       AND DATE_ADD(DATE(h.run_at), INTERVAL o.n DAY) NOT IN (SELECT holiday_date FROM market_holidays) " +
+            "     ORDER BY o.n ASC LIMIT 1 OFFSET 2 " +
+            "   ) " +
+            "  WHERE h.is_top10 = 'Y' " +
+            "    AND COALESCE(h.model_version, '') <> 'RULE_ONLY_AI_DOWN' " +
+            "    AND h.run_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) " +
+            ") ";
         try {
             Map<String, Object> nlSummary = jdbcTemplate.queryForMap(
+                historyT3Cte +
                 "SELECT COUNT(*) AS totalCount, " +
                 "SUM(CASE WHEN hit_result = 'SUCCESS' THEN 1 ELSE 0 END) AS hitCount, " +
                 "SUM(CASE WHEN hit_result = 'FAIL' THEN 1 ELSE 0 END) AS missCount, " +
-                "SUM(CASE WHEN hit_result = 'PENDING' OR hit_result IS NULL THEN 1 ELSE 0 END) AS pendingCount, " +
+                "SUM(CASE WHEN hit_result = 'PENDING' THEN 1 ELSE 0 END) AS pendingCount, " +
                 "ROUND(AVG(lstm_score), 1) AS avgLstm, " +
                 "ROUND(AVG(tcn_score), 1) AS avgTcn, " +
                 "ROUND(AVG(patchtst_score), 1) AS avgPatchtst, " +
                 "ROUND(AVG(xgb_score), 1) AS avgXgb, " +
                 "ROUND(AVG(smart_money_score), 1) AS avgSmartMoney, " +
                 "ROUND(AVG(CASE WHEN price_at_recom > 0 AND price_after_3d > 0 THEN ((price_after_3d - price_at_recom) / price_at_recom) * 100 END), 2) AS avgReturn3d " +
-                "FROM ai_next_leaders WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)"
+                "FROM scored"
             );
             res.put("modelSummary", nlSummary);
         } catch (Exception e) {
             res.put("modelSummary", Collections.emptyMap());
         }
 
-        // 3. 일자별 모델 평균 점수 추이 (최근 14일)
+        // 3. 일자별 모델 평균 점수 추이 (최근 14일, 회차별 이력 기준)
         try {
             List<Map<String, Object>> dailyTrend = jdbcTemplate.queryForList(
-                "SELECT DATE_FORMAT(captured_at, '%m.%d') AS dt, " +
+                historyT3Cte +
+                "SELECT DATE_FORMAT(run_at, '%m.%d') AS dt, " +
                 "COUNT(*) AS cnt, " +
                 "SUM(CASE WHEN total_score >= 65 THEN 1 ELSE 0 END) AS ge65Count, " +
                 "SUM(CASE WHEN hit_result = 'SUCCESS' THEN 1 ELSE 0 END) AS hitCount, " +
@@ -82,9 +121,9 @@ public class AdminController {
                 "ROUND(AVG(patchtst_score), 1) AS avgPatchtst, " +
                 "ROUND(AVG(xgb_score), 1) AS avgXgb, " +
                 "ROUND(AVG(smart_money_score), 1) AS avgSmartMoney " +
-                "FROM ai_next_leaders " +
-                "WHERE captured_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) " +
-                "GROUP BY DATE(captured_at), DATE_FORMAT(captured_at, '%m.%d') ORDER BY DATE(captured_at) ASC"
+                "FROM scored " +
+                "WHERE run_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) " +
+                "GROUP BY DATE(run_at), DATE_FORMAT(run_at, '%m.%d') ORDER BY DATE(run_at) ASC"
             );
             res.put("dailyModelTrend", dailyTrend);
         } catch (Exception e) {

@@ -206,6 +206,66 @@ def _calibrate_daily_ens(pl, pt, pp, px, dates, weights, return_valid_mask=False
     return (out, valid_mask) if return_valid_mask else out
 
 
+def _record_promotion_history(candidate_version, live_version, gate_start, gate_end,
+                              paired_days=None, ic_new=None, ic_live=None,
+                              ai_top10_new=None, ai_top10_old=None,
+                              qas_top10_new=None, qas_top10_old=None,
+                              valid_ratio=None, decision='REJECTED', reason=''):
+    """[v62.0] 재학습·승격 심사 결과를 ai_model_promotion_history 테이블에 영구 기록"""
+    try:
+        hc = pymysql.connect(**DB_CONFIG)
+        try:
+            with hc.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_model_promotion_history (
+                        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        ran_at DATETIME NOT NULL,
+                        candidate_version VARCHAR(64),
+                        live_version VARCHAR(64),
+                        gate_start_date VARCHAR(16),
+                        gate_end_date VARCHAR(16),
+                        paired_days INT,
+                        ic_new DOUBLE,
+                        ic_live DOUBLE,
+                        ai_top10_new DOUBLE,
+                        ai_top10_old DOUBLE,
+                        qas_top10_new DOUBLE,
+                        qas_top10_old DOUBLE,
+                        valid_ratio DOUBLE,
+                        decision VARCHAR(24) NOT NULL,
+                        reason TEXT,
+                        INDEX idx_mph_ran_at (ran_at)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                """)
+                cur.execute("""
+                    INSERT INTO ai_model_promotion_history
+                        (ran_at, candidate_version, live_version, gate_start_date, gate_end_date,
+                         paired_days, ic_new, ic_live, ai_top10_new, ai_top10_old,
+                         qas_top10_new, qas_top10_old, valid_ratio, decision, reason)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    str(candidate_version or '')[:64],
+                    str(live_version or '')[:64],
+                    str(gate_start or '')[:16],
+                    str(gate_end or '')[:16],
+                    int(paired_days) if paired_days is not None else None,
+                    float(ic_new) if ic_new is not None and np.isfinite(ic_new) else None,
+                    float(ic_live) if ic_live is not None and np.isfinite(ic_live) else None,
+                    float(ai_top10_new) if ai_top10_new is not None and np.isfinite(ai_top10_new) else None,
+                    float(ai_top10_old) if ai_top10_old is not None and np.isfinite(ai_top10_old) else None,
+                    float(qas_top10_new) if qas_top10_new is not None and np.isfinite(qas_top10_new) else None,
+                    float(qas_top10_old) if qas_top10_old is not None and np.isfinite(qas_top10_old) else None,
+                    float(valid_ratio) if valid_ratio is not None and np.isfinite(valid_ratio) else None,
+                    str(decision)[:24],
+                    str(reason or '')[:1000],
+                ))
+            hc.commit()
+        finally:
+            hc.close()
+    except Exception as _pe:
+        print(f">>> [Warn] Failed to record promotion history: {_pe}")
+
+
 def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None, *, live_weights=None, y_gate_unclipped=None):
     """[v59.6] 버전별 디렉터리에 5개 세트 검증 + 모델별 자체 스케일러 기반 DailyIC 비교 후 active_version.txt 단일 포인터 교체"""
     names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
@@ -235,6 +295,15 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
             live_dir = _live_model_dir()
             has_pointer = os.path.exists(os.path.join(MODEL_DIR, 'active_version.txt'))
             live_ver_before = os.path.basename(live_dir) if has_pointer else 'legacy_root'
+            ver_name = f"v_{_run_dt.now().strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
+            _gate_start = str(min(d_gate)) if d_gate is not None and len(d_gate) > 0 else ''
+            _gate_end = str(max(d_gate)) if d_gate is not None and len(d_gate) > 0 else ''
+            _promo_stats = {
+                'paired_days': None, 'ic_new': None, 'ic_live': None,
+                'ai_top10_new': None, 'ai_top10_old': None,
+                'qas_top10_new': None, 'qas_top10_old': None,
+                'valid_ratio': None,
+            }
             print(f">>> [Promotion Lock] Acquired lock (live_version={live_ver_before})")
 
             if X20_gate_raw is not None and len(X20_gate_raw) > 0 and y_gate is not None and d_gate is not None:
@@ -414,6 +483,12 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                                 old_comp = _build_gate_composite_scores(X20_gate_raw, old_ens_eval, pillar_weights)
                                 p_ai_new, p_ai_old, f_ai_new, f_ai_old, p_ai_days, p_ai_miss = _calc_paired_top10_ret(new_ens_eval, old_ens_eval, y_top10_eval, d_gate)
                                 p_qas_new, p_qas_old, f_qas_new, f_qas_old, p_qas_days, p_qas_miss = _calc_paired_top10_ret(new_comp, old_comp, y_top10_eval, d_gate)
+                                _promo_stats.update({
+                                    'paired_days': p_ic_days, 'ic_new': new_dic, 'ic_live': old_dic,
+                                    'ai_top10_new': p_ai_new, 'ai_top10_old': p_ai_old,
+                                    'qas_top10_new': p_qas_new, 'qas_top10_old': p_qas_old,
+                                    'valid_ratio': float(np.mean(new_valid_mask)) * 100.0 if len(new_valid_mask) > 0 else None,
+                                })
                                 print(
                                     f">>> [Promotion Gate] PairedIC({p_ic_days}d) new={new_dic:+.4f} vs live={old_dic:+.4f} "
                                     f"| AI_Top10({p_ai_days}d, miss={p_ai_miss}d) pair={p_ai_new if p_ai_new is not None else 0.0:+.2f}%/{p_ai_old if p_ai_old is not None else 0.0:+.2f}% full={f_ai_new if f_ai_new is not None else 0.0:+.2f}%/{f_ai_old if f_ai_old is not None else 0.0:+.2f}% "
@@ -434,15 +509,23 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                                     raise RuntimeError(f"Rejected candidate bundle (Composite Q+AI+S Top10 paired regression: new={p_qas_new:+.2f}% < live={p_qas_old:+.2f}% - 0.25%p over {p_qas_days}d)")
                                 if f_qas_new is not None and f_qas_old is not None and f_qas_new < f_qas_old - 0.25:
                                     raise RuntimeError(f"Rejected candidate bundle (Composite Q+AI+S Top10 full regression: new={f_qas_new:+.2f}% < live={f_qas_old:+.2f}% - 0.25%p over {p_qas_days}d)")
-                    except RuntimeError:
+                    except RuntimeError as _re:
+                        _record_promotion_history(
+                            ver_name, live_ver_before, _gate_start, _gate_end,
+                            decision='REJECTED', reason=str(_re), **_promo_stats
+                        )
                         raise
                     except Exception as ce:
-                        raise RuntimeError(f"Rejected candidate bundle (failed to evaluate live model in {live_dir}: {ce})")
+                        _msg = f"Rejected candidate bundle (failed to evaluate live model in {live_dir}: {ce})"
+                        _record_promotion_history(
+                            ver_name, live_ver_before, _gate_start, _gate_end,
+                            decision='ERROR', reason=_msg, **_promo_stats
+                        )
+                        raise RuntimeError(_msg)
                 else:
                     print(">>> [Promotion Gate] No existing live model found (initial install) -> promoting validated bundle")
 
             # 3) 버전별 디렉터리에 5개 파일 이동 후 active_version.txt 포인터 단일 원자적 교체
-            ver_name = f"v_{_run_dt.now().strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
             ver_dir = os.path.join(MODEL_DIR, ver_name)
             os.makedirs(ver_dir, exist_ok=True)
             for fname in names:
@@ -453,6 +536,11 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                 f.write(ver_name)
             os.replace(ptr_tmp, ptr)
             _shutil.rmtree(STAGING_DIR, ignore_errors=True)
+            _record_promotion_history(
+                ver_name, live_ver_before, _gate_start, _gate_end,
+                decision='PROMOTED' if has_pointer or os.path.exists(os.path.join(MODEL_DIR, 'stock_scaler.gz')) else 'INITIAL_INSTALL',
+                reason='승격 게이트 전 항목 통과', **_promo_stats
+            )
             print(f">>> [Bundle Promoted] Verified 5 artifacts -> {ver_dir} (active_version.txt swapped atomically)")
         finally:
             fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
@@ -538,10 +626,7 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
 
     print(f">>> [Merged Data] Investor: {len(df_inv):,} | Intraday bars: {len(df_intra):,} | Unique bars: {len(df):,} | Stocks: {df['stock_code'].nunique()}")
 
-    # 1) [v60.9] 공용 build_market_regime_maps()로 시장 레짐(1d/5d 중앙값) 산출 — 운영 추론과 100% 동일 함수
-    mkt_ret_map, mkt_ret_5d_map = build_market_regime_maps(inv_df=df_inv, intra_df=df_intra)
-
-    # 2) [v60.1] 운영 채점과 동일한 거래소 달력(주말 + market_holidays 제외) — 조회 실패 시 즉시 학습 중단
+    # 1) [v60.1] 운영 채점과 동일한 거래소 달력(주말 + market_holidays 제외) — 조회 실패 시 즉시 학습 중단
     from datetime import datetime as _dt_cal, timedelta as _td_cal
     try:
         hc = pymysql.connect(**DB_CONFIG)
@@ -582,6 +667,9 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
                 date_index_map[_ds] = _idx
                 _idx += 1
             _cal_cur += _td_cal(days=1)
+
+    # 2) [v60.9 / v61.22] 거래소 달력(date_index_map)을 전달해 전 종목 결측일 점프까지 제외한 시장 레짐(1d/5d 중앙값) 산출
+    mkt_ret_map, mkt_ret_5d_map = build_market_regime_maps(inv_df=df_inv, intra_df=df_intra, date_index_map=date_index_map)
 
     feat_dfs = []
     for code, grp in df.groupby('stock_code', sort=False):

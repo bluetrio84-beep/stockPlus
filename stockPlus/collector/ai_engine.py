@@ -104,8 +104,8 @@ def build_exchange_date_index_map(conn, start_yyyymmdd, end_yyyymmdd):
     return out
 
 
-def build_market_regime_maps(inv_df=None, intra_df=None):
-    """[v60.8] 학습·NextLeaders·블랙박스 공용 시장 레짐(1d/5d 중앙값) 산출 — 확정 일봉 우선, 당일/결측은 장중 스냅샷 보완"""
+def build_market_regime_maps(inv_df=None, intra_df=None, date_index_map=None):
+    """[v60.8/v61.22] 학습·NextLeaders·블랙박스 공용 시장 레짐(1d/5d 중앙값) 산출 — 확정 일봉 우선, 결측 거래일 점프 제외"""
     frames = []
     if intra_df is not None and len(intra_df) > 0:
         a = intra_df[['stock_code', 'bsop_date', 'close_price']].copy()
@@ -129,6 +129,22 @@ def build_market_regime_maps(inv_df=None, intra_df=None):
     )
     m['_r1'] = (m.groupby('stock_code')['close_price'].pct_change() * 100.0).replace([np.inf, -np.inf], np.nan).clip(-15.0, 15.0)
     m['_r5'] = (m.groupby('stock_code')['close_price'].pct_change(5) * 100.0).replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
+    # [v61.22] 거래일 달력 기준 결측 거래일을 건너뛴 수익률은 시장 중앙값에서 제외
+    _dim = date_index_map
+    if _dim is None:
+        _unique_d = sorted(m['bsop_date'].unique())
+        if len(_unique_d) > 10:
+            _dim = {d: i for i, d in enumerate(_unique_d)}
+    if _dim is not None:
+        _tidx = m['bsop_date'].map(_dim)
+        _gap_1d_bad = (_tidx.groupby(m['stock_code']).diff() > 1).fillna(False)
+        _gap_5d_bad = (_tidx.groupby(m['stock_code']).diff(5) > 5).fillna(False)
+    else:
+        _dt = pd.to_datetime(m['bsop_date'], format='%Y%m%d', errors='coerce')
+        _gap_1d_bad = (_dt.groupby(m['stock_code']).diff().dt.days > 4).fillna(False)
+        _gap_5d_bad = (_dt.groupby(m['stock_code']).diff(5).dt.days > 10).fillna(False)
+    m.loc[_gap_1d_bad, '_r1'] = np.nan
+    m.loc[_gap_5d_bad, '_r5'] = np.nan
     return (
         m.groupby('bsop_date')['_r1'].median().fillna(0.0).to_dict(),
         m.groupby('bsop_date')['_r5'].median().fillna(0.0).to_dict(),
@@ -735,7 +751,7 @@ class AIEngine:
         
         return 9 <= now.hour < 16
 
-    def analyze_market(self):
+    def analyze_market(self, updated_industries=None):
         if not self.conn: self.connect()
         try:
             now = datetime.now(self.tz)
@@ -744,13 +760,29 @@ class AIEngine:
             with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
                 predictions = []
                 
-                # 1. 업종 순환매 분석 & 마켓 게이지
-                cursor.execute("""
-                    SELECT industry_name, AVG(change_rate) as avg_change, AVG(trade_amount) as avg_amount
-                    FROM (SELECT industry_name, change_rate, trade_amount FROM industry_quotes ORDER BY updated_at DESC LIMIT 300) as recent_data
-                    GROUP BY industry_name
-                """)
-                industries = cursor.fetchall(); market_scores = []
+                # 1. 업종 순환매 분석 & 마켓 게이지 (이번 회차 실제 갱신된 업종만 대상)
+                if updated_industries is None:
+                    cursor.execute("""
+                        SELECT industry_name, AVG(change_rate) as avg_change, AVG(trade_amount) as avg_amount
+                        FROM (SELECT industry_name, change_rate, trade_amount FROM industry_quotes ORDER BY updated_at DESC LIMIT 300) as recent_data
+                        GROUP BY industry_name
+                    """)
+                    industries = cursor.fetchall()
+                elif len(updated_industries) > 0:
+                    placeholders = ", ".join(["%s"] * len(updated_industries))
+                    cursor.execute(
+                        f"""
+                        SELECT industry_name, AVG(change_rate) as avg_change, AVG(trade_amount) as avg_amount
+                        FROM industry_quotes
+                        WHERE industry_name IN ({placeholders})
+                        GROUP BY industry_name
+                        """,
+                        tuple(updated_industries),
+                    )
+                    industries = cursor.fetchall()
+                else:
+                    industries = []
+                market_scores = []
                 
                 if industries:
                     print(f">>> [AI Engine] Analyzing {len(industries)} industries...")
@@ -817,14 +849,17 @@ class AIEngine:
                         
                         predictions.append((f"STOCK_{code}", final_score, signal))
 
+                data_pred_cnt = sum(1 for _, _, sig in predictions if sig != 'SYSTEM')
+                if data_pred_cnt == 0:
+                    raise RuntimeError("AI 분석 유효 예측 0건 (업종·종목 데이터 없음)")
                 if predictions:
                     cursor.executemany("INSERT INTO ai_prediction (target_name, prediction_score, signal_type, created_at) VALUES (%s, %s, %s, NOW())", predictions)
                     self.conn.commit()
-                    return len(predictions)
+                    return data_pred_cnt
             return 0
         except Exception as e:
-            print(f">>> [AI Engine Error] {str(e)}")
-            return 0
+            print(f">>> [AI Engine Error] {str(e)}", flush=True)
+            raise
         finally:
             try:
                 if self.conn and self.conn.open:

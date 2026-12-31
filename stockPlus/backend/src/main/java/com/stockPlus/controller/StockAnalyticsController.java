@@ -1636,6 +1636,164 @@ public class StockAnalyticsController {
         return cnt > 0 ? sum / cnt : 0.0;
     }
 
+    /**
+     * [v62.0] 오늘의 AI 운영 현황 (회차별 수집/배치/모델버전/유효추론/추천수/블랙박스/KIS 보류사유 + 재학습·승격 이력)
+     */
+    @GetMapping("/ai-ops-status")
+    public Map<String, Object> getAiOpsStatus(
+            @RequestParam(required = false) String date,
+            Authentication authentication) {
+        validateAdmin(authentication);
+        String targetDate = (date != null && date.matches("\\d{4}-\\d{2}-\\d{2}"))
+                ? date
+                : java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString();
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("date", targetDate);
+
+        // 1. 블랙박스 최신 실행 상태 (당일 우선, 없으면 최근)
+        Map<String, Object> blackbox = new LinkedHashMap<>();
+        try {
+            List<Map<String, Object>> bbRows = jdbcTemplate.queryForList(
+                    "SELECT log_level, message, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS createdAt " +
+                    "FROM collector_logs " +
+                    "WHERE DATE(created_at) = ? AND (message LIKE '%[지능완료]%' OR message LIKE '%[분석오류]%') " +
+                    "ORDER BY created_at DESC LIMIT 1",
+                    targetDate);
+            if (!bbRows.isEmpty()) blackbox.putAll(bbRows.get(0));
+        } catch (Exception ignored) {}
+        res.put("blackbox", blackbox);
+
+        // 2. 최신 완료 수집 배치
+        Map<String, Object> latestBatch = new LinkedHashMap<>();
+        try {
+            List<Map<String, Object>> bRows = jdbcTemplate.queryForList(
+                    "SELECT batch_id AS batchId, status, total_saved AS totalSaved, " +
+                    "DATE_FORMAT(started_at, '%H:%i:%s') AS startedAt, " +
+                    "DATE_FORMAT(finished_at, '%H:%i:%s') AS finishedAt " +
+                    "FROM stock_intraday_batch_log " +
+                    "WHERE batch_date = ? ORDER BY id DESC LIMIT 1",
+                    targetDate);
+            if (!bRows.isEmpty()) latestBatch.putAll(bRows.get(0));
+        } catch (Exception ignored) {}
+        res.put("latestBatch", latestBatch);
+
+        // 3. KIS 모의투자 매수 보류 / 최근 자동 실행 사유
+        Map<String, Object> kisStatus = new LinkedHashMap<>();
+        try {
+            List<Map<String, Object>> kRows = jdbcTemplate.queryForList(
+                    "SELECT action_summary AS title, detail_message AS detail, " +
+                    "DATE_FORMAT(logged_at, '%H:%i:%s') AS loggedAt " +
+                    "FROM ai_paper_logs " +
+                    "WHERE usr_id = 'KIS_VTS' AND DATE(logged_at) = ? " +
+                    "ORDER BY id DESC LIMIT 3",
+                    targetDate);
+            kisStatus.put("recentLogs", kRows);
+        } catch (Exception ignored) {
+            kisStatus.put("recentLogs", Collections.emptyList());
+        }
+        try {
+            List<Map<String, Object>> holdRows = jdbcTemplate.queryForList(
+                    "SELECT action_summary AS title, detail_message AS detail, " +
+                    "DATE_FORMAT(logged_at, '%H:%i:%s') AS loggedAt " +
+                    "FROM ai_paper_logs " +
+                    "WHERE usr_id = 'KIS_VTS' AND DATE(logged_at) = ? " +
+                    "AND (action_summary LIKE '%보류%' OR action_summary LIKE '%중단%' OR action_summary LIKE '%관망%' " +
+                    "     OR detail_message LIKE '%보류%' OR detail_message LIKE '%중단%' OR detail_message LIKE '%관망%') " +
+                    "ORDER BY id DESC LIMIT 1",
+                    targetDate);
+            if (!holdRows.isEmpty()) kisStatus.put("holdReason", holdRows.get(0));
+        } catch (Exception ignored) {}
+        res.put("kisStatus", kisStatus);
+
+        // 4. 회차별 AI 실행 현황 (MORNING_0700 / OPEN_0940 / MID_1130 / CLOSE_1400)
+        List<String[]> slotDefs = List.of(
+                new String[]{"MORNING_0700", "07:00"},
+                new String[]{"OPEN_0940", "09:40 (관측)"},
+                new String[]{"MID_1130", "11:30"},
+                new String[]{"CLOSE_1400", "14:00"}
+        );
+        Map<String, Map<String, Object>> runBySlot = new HashMap<>();
+        try {
+            List<Map<String, Object>> rRows = jdbcTemplate.queryForList(
+                    "SELECT r.slot, r.status, r.saved_count AS savedCount, " +
+                    "DATE_FORMAT(r.ran_at, '%H:%i:%s') AS ranAt, " +
+                    "DATE_FORMAT(r.ran_at, '%Y-%m-%d %H:%i:%s') AS fullRanAt, " +
+                    "r.source_batch_id AS sourceBatchId, r.model_version AS modelVersion, " +
+                    "r.valid_infer_cnt AS validInferCnt, " +
+                    "DATE_FORMAT(b.finished_at, '%H:%i:%s') AS batchFinishedAt, " +
+                    "b.total_saved AS batchSaved, b.status AS batchStatus " +
+                    "FROM ai_next_leaders_run_log r " +
+                    "LEFT JOIN stock_intraday_batch_log b ON b.batch_id = r.source_batch_id " +
+                    "WHERE r.run_date = ?",
+                    targetDate);
+            for (Map<String, Object> rr : rRows) {
+                runBySlot.put(String.valueOf(rr.get("slot")), new LinkedHashMap<>(rr));
+            }
+        } catch (Exception ignored) {
+            // 신규 컬럼(source_batch_id/model_version/valid_infer_cnt) 미적용 환경 폴백
+            try {
+                List<Map<String, Object>> rRows = jdbcTemplate.queryForList(
+                        "SELECT slot, status, saved_count AS savedCount, " +
+                        "DATE_FORMAT(ran_at, '%H:%i:%s') AS ranAt, " +
+                        "DATE_FORMAT(ran_at, '%Y-%m-%d %H:%i:%s') AS fullRanAt " +
+                        "FROM ai_next_leaders_run_log WHERE run_date = ?",
+                        targetDate);
+                for (Map<String, Object> rr : rRows) {
+                    runBySlot.put(String.valueOf(rr.get("slot")), new LinkedHashMap<>(rr));
+                }
+            } catch (Exception ignored2) {}
+        }
+
+        List<Map<String, Object>> slots = new ArrayList<>();
+        for (String[] def : slotDefs) {
+            String key = def[0];
+            String label = def[1];
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("slot", key);
+            row.put("label", label);
+            Map<String, Object> found = runBySlot.get(key);
+            if (found != null) {
+                row.putAll(found);
+                String fullRanAt = found.get("fullRanAt") != null ? String.valueOf(found.get("fullRanAt")) : "";
+                if (!fullRanAt.isEmpty() && (row.get("modelVersion") == null || row.get("validInferCnt") == null)) {
+                    try {
+                        Map<String, Object> histMeta = jdbcTemplate.queryForMap(
+                                "SELECT MAX(model_version) AS modelVersion, " +
+                                "MAX(source_batch_id) AS sourceBatchId, " +
+                                "SUM(CASE WHEN ok_flags IS NOT NULL AND ok_flags <> '0000' THEN 1 ELSE 0 END) AS validInferCnt " +
+                                "FROM ai_next_leaders_history " +
+                                "WHERE DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s') = ?",
+                                fullRanAt);
+                        if (row.get("modelVersion") == null) row.put("modelVersion", histMeta.get("modelVersion"));
+                        if (row.get("sourceBatchId") == null) row.put("sourceBatchId", histMeta.get("sourceBatchId"));
+                        if (row.get("validInferCnt") == null) row.put("validInferCnt", histMeta.get("validInferCnt"));
+                    } catch (Exception ignored) {}
+                }
+            } else {
+                row.put("status", "NOT_RUN");
+                row.put("savedCount", 0);
+            }
+            slots.add(row);
+        }
+        res.put("slots", slots);
+
+        // 5. 재학습·승격 이력 (최근 15건)
+        List<Map<String, Object>> promotions = Collections.emptyList();
+        try {
+            promotions = jdbcTemplate.queryForList(
+                    "SELECT id, DATE_FORMAT(ran_at, '%Y-%m-%d %H:%i') AS ranAt, " +
+                    "candidate_version AS candidateVersion, live_version AS liveVersion, " +
+                    "gate_start_date AS gateStartDate, gate_end_date AS gateEndDate, " +
+                    "paired_days AS pairedDays, ic_new AS icNew, ic_live AS icLive, " +
+                    "ai_top10_new AS aiTop10New, ai_top10_old AS aiTop10Old, " +
+                    "qas_top10_new AS qasTop10New, qas_top10_old AS qasTop10Old, " +
+                    "valid_ratio AS validRatio, decision, reason " +
+                    "FROM ai_model_promotion_history ORDER BY id DESC LIMIT 15");
+        } catch (Exception ignored) {}
+        res.put("promotions", promotions);
+        return res;
+    }
+
     private double toDouble(Object v) {
         if (v == null) return 0.0;
         if (v instanceof Number n) return n.doubleValue();

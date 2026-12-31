@@ -136,13 +136,19 @@ class BlackBoxAnalyst:
                                 ) t ON h.id = t.max_id
                             """)
                             _intra_rows = _mc.fetchall()
-                        _m1, _m5 = _build_mkt_maps(
-                            inv_df=_pd_m.DataFrame(_inv_rows) if _inv_rows else None,
-                            intra_df=_pd_m.DataFrame(_intra_rows) if _intra_rows else None,
+                        _inv_df = _pd_m.DataFrame(_inv_rows) if _inv_rows else None
+                        _intra_df = _pd_m.DataFrame(_intra_rows) if _intra_rows else None
+                        _all_d = sorted(
+                            set(_inv_df['bsop_date'].astype(str).tolist() if _inv_df is not None and not _inv_df.empty else [])
+                            | set(_intra_df['bsop_date'].astype(str).tolist() if _intra_df is not None and not _intra_df.empty else [])
                         )
-                        _all_d = sorted(set(_m1.keys()))
                         if _all_d:
                             _didx = _build_didx(self.conn, _all_d[0], _all_d[-1])
+                        _m1, _m5 = _build_mkt_maps(
+                            inv_df=_inv_df,
+                            intra_df=_intra_df,
+                            date_index_map=_didx,
+                        )
                     except Exception:
                         pass
                     self._mkt_ret_maps_cache = (_m1, _m5, _didx, _b_end_ts)

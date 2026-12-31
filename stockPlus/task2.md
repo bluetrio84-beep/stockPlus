@@ -1,3 +1,35 @@
+## 🚀 최신 업데이트 현황 (v62.0) - `오늘의 AI 운영` 기본 탭 신설 · 회차별 실행 현황 · 재학습/승격 이력 영구 기록 🏆 ✅
+
+- **회차별 AI 실행 현황 & 승격 이력 UI**: [AdminAiPerformanceReport.jsx](frontend/src/components/AdminAiPerformanceReport.jsx)의 **맨 첫 번째 기본 탭(`오늘의 AI 운영`)**으로 [AiOpsStatusPanel.jsx](frontend/src/components/AiOpsStatusPanel.jsx)를 추가했다. 날짜별 최신 수집 배치, 블랙박스 갱신 시각(`[지능완료]`/`[분석오류]`), KIS 매수 보류 사유, 회차별(`07:00`/`09:40`/`11:30`/`14:00`) 상태·배치·모델 버전·유효 추론 수·추천 저장 수, 최근 15회 재학습·승격 이력을 한눈에 보여준다.
+- **운영 상태 API**: `StockAnalyticsController.java`에 `GET /api/admin/intelligence/ai-ops-status` 엔드포인트를 추가했다. (신규 테이블·컬럼 미생성 환경에서도 빈 값으로 안전 응답)
+- **수집/실행 로그·승격 이력 영구 저장**: `next_leader_engine.py`의 `ai_next_leaders_run_log`에 `source_batch_id`, `model_version`, `valid_infer_cnt` 컬럼을 추가해 `EMPTY` 회차도 어떤 배치·모델로 돌았는지 남기도록 했고, `train_model.py`에 `ai_model_promotion_history` 테이블과 `_record_promotion_history()`를 추가해 승격(`PROMOTED`/`INITIAL_INSTALL`)·거절(`REJECTED`)·오류(`ERROR`) 사유와 비교 지표를 영구 기록한다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.22) - 미체결 매수 중복 차단 · 보유종목 감시 누락 복구 · 시장 레짐 결측 필터 · 체결 기반 손절 집계 🏆 ✅
+
+- **미체결 매수 중복·예산 예약**: `KisVtsTradeService.java`에 `fetchTodayOpenBuyReservations()`(`inquire-daily-ccld`, `CCLD_DVSN=02`)와 `pendingBuyEstPrices`를 추가해, 미체결·부분체결 잔량이 있는 매수 주문 종목을 다음 회차 `heldCodes`에 포함하고 잔여 예산을 `remainingLimit`/`cashBalance`에서 차감하도록 수정했다. 조회 실패(`rt_cd != "0"`·예외) 시 `"ok": false`를 반환해 해당 회차 신규 매수를 보류한다.
+- **체결 기반 당일 손절 집계**: `dailyStopLossCount`를 주문번호 `Set`(`dailyStopLossOrderNos`)으로 교체하고, 정기 매매·1분 감시 즉시 체결 확인 및 체결 동기화(`PENDING → FILLED/PARTIAL`) 모두 실제 체결(`execQty > 0`)이 확인된 당일 손절 주문만 주문번호 기준으로 1회 집계하며, 장중 매수 판단 직전에도 `syncTodayExecutedOrdersInternal()`을 호출해 실패 시(`[체결동기화실패·매수보류]`) 해당 회차 신규 매수를 보류하도록 수정했다.
+- **보유 종목 점수 감시 누락 복구**: `next_leader_engine.py` 보유 종목 조회에서 `traded_at >= '2026-12-28 12:00:00'` 컷오프를 제거해 이전 매수 + 이후 부분 매도 종목이 순보유 수량 그대로 감시 대상에 남도록 수정했다.
+- **시장 수익률 피처 결측 거래일 필터**: `ai_engine.py`의 `build_market_regime_maps()`에 거래일 간격 검사(`_gap_1d_bad`, `_gap_5d_bad`)를 추가하고, `train_model.py`·`next_leader_engine.py`·`blackbox_analyst.py` 모두 거래소 달력(`date_index_map`)을 먼저 산출해 전달하도록 수정했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.21) - 통합 수집 0건/예외 실패 전파 · 관리자 성과 집계 배치 단일화 · AI 복기 API 이력 통일 🏆 ✅
+
+- **수집·분석 실패 전파**: `main.py`의 `run_quick_sync()`(0건 및 예외 `raise`), `run_deep_analysis()`(청크 실패 시 `RuntimeError`), `run_realtime_cycle()`(`total_collected > 0` 및 `quick_ok and deep_ok`일 때만 `[수집완료]` 기록 및 `engine.analyze_market(updated_industries=...)` 호출 — 지수만 수집되고 업종 0건이면 업종 신호 생략, 실패 시 구 시세 `BUY` 신호 발행 차단), 블랙박스 실패 시 `[지능완료]`·30분 대기 차단, `ai_engine.py`의 `analyze_market()`(`updated_industries` 필터링 + `SYSTEM` 외 유효 예측 0건 또는 예외 `raise`)를 수정했다.
+- **관리자 Top 10 & 업종 적중률**: `AdminMapper.xml`의 `getNextLeadersByDate`에 `AND is_top10 = 'Y'` 필터를 추가하고, `getAiHitRate`의 `base_q`에 최근 3일(`INTERVAL 3 DAY`) 상한을 적용해 오래된 기준 시세 혼입을 차단했다.
+- **관리자 성과 집계·복기 통일**: `AdminController.java`(`modelSummary`, `dailyModelTrend`)와 `AdminMapper.xml`(`historyTop10ScoredCte` 공용 CTE — `getAiModelPerformance`, `getPastRecommendations`, `getAiPerformanceSummary`) 모두 `ai_next_leaders_history` 기준 + `source_batch_id`별 최신 `run_at` 단일화(`latest_batch_runs`) + 거래일 달력 T+3 조인으로 통일해 동일 배치 재분석 시 11종목 혼입과 집계 범위 불일치를 제거했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.20) - 투자일지 구버전 임시저장 자동 무시 및 빈 font/span 태그 정리 🏆 ✅
+
+- `InvestmentJournal.jsx`의 `restoreDraftIfExists`에서 DB `updatedAt`보다 오래된 `localStorage` 임시저장본을 자동 무시·삭제해 이전 HTML 되살아남을 차단했다.
+- `cleanupEmptyInlineTags`를 추가해 색상 초기화 및 저장 직전에 빈 `<font>`/`<span>` 잔여 태그와 속성 없는 `<font>` 래퍼를 자동 정리했다. (`e8f279f`)
+
+---
+
 ## 2026-12-30 | tMuxHub 안드로이드 v1.5.2 다운로드 교체
 
 - 관리자 다운로드에 v1.5.2 APK를 반영했다. 운영 백엔드에서 두 다운로드 파일을 읽어 배포본과 SHA-256 해시가 일치하는 것을 확인했다.

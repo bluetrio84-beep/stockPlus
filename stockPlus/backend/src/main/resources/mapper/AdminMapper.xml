@@ -158,6 +158,7 @@
             FROM ai_prediction ap
             JOIN industry_quotes_history h
               ON h.industry_name = ap.target_name
+             AND h.captured_at &gt;= DATE_SUB(ap.created_at, INTERVAL 3 DAY)
              AND h.captured_at &lt;= ap.created_at
              AND h.index_value &gt; 0
             WHERE ap.signal_type = 'BUY'
@@ -202,6 +203,7 @@
     <select id="getNextLeadersByDate" resultType="map">
         SELECT * FROM ai_next_leaders 
         WHERE DATE(captured_at) = #{date} 
+          AND is_top10 = 'Y'
         ORDER BY total_score DESC, id ASC 
         LIMIT 10
     </select>
@@ -236,14 +238,64 @@
          LIMIT 80)
     </select>
 
+    <sql id="historyTop10ScoredCte">
+        WITH RECURSIVE offsets AS (
+            SELECT 1 AS n UNION ALL SELECT n + 1 FROM offsets WHERE n &lt; 20
+        ), latest_batch_runs AS (
+            SELECT COALESCE(NULLIF(source_batch_id, ''), CONCAT('RUN_', DATE_FORMAT(run_at, '%Y%m%d%H%i%s'))) AS batch_key,
+                   MAX(run_at) AS latest_run_at
+            FROM ai_next_leaders_history
+            WHERE is_top10 = 'Y'
+              AND COALESCE(model_version, '') &lt;&gt; 'RULE_ONLY_AI_DOWN'
+              AND price_at_recom &gt; 0
+            GROUP BY batch_key
+        ), scored AS (
+            SELECT h.stock_code,
+                   h.stock_name,
+                   h.total_score,
+                   h.lstm_score,
+                   h.tcn_score,
+                   h.xgb_score,
+                   h.patchtst_score,
+                   h.price_at_recom,
+                   d.close_price AS price_after_3d,
+                   CASE
+                       WHEN d.close_price &gt; h.price_at_recom THEN 'SUCCESS'
+                       ELSE 'FAIL'
+                   END AS hit_result,
+                   COALESCE(h.is_top10, 'N') AS is_top10,
+                   ROUND(((d.close_price - h.price_at_recom) / h.price_at_recom) * 100, 2) AS return_pct,
+                   DATE_FORMAT(h.run_at, '%m.%d') AS date,
+                   h.run_at
+            FROM ai_next_leaders_history h
+            JOIN latest_batch_runs lb
+              ON lb.batch_key = COALESCE(NULLIF(h.source_batch_id, ''), CONCAT('RUN_', DATE_FORMAT(h.run_at, '%Y%m%d%H%i%s')))
+             AND lb.latest_run_at = h.run_at
+            JOIN daily_stock_investor d
+              ON d.stock_code COLLATE utf8mb4_unicode_ci = h.stock_code COLLATE utf8mb4_unicode_ci
+             AND d.close_price &gt; 0
+             AND d.bsop_date = (
+                 SELECT DATE_FORMAT(DATE_ADD(DATE(h.run_at), INTERVAL o.n DAY), '%Y%m%d')
+                 FROM offsets o
+                 WHERE DAYOFWEEK(DATE_ADD(DATE(h.run_at), INTERVAL o.n DAY)) NOT IN (1, 7)
+                   AND DATE_ADD(DATE(h.run_at), INTERVAL o.n DAY) NOT IN (SELECT holiday_date FROM market_holidays)
+                 ORDER BY o.n ASC LIMIT 1 OFFSET 2
+             )
+            WHERE h.is_top10 = 'Y'
+              AND COALESCE(h.model_version, '') &lt;&gt; 'RULE_ONLY_AI_DOWN'
+              AND h.price_at_recom &gt; 0
+        )
+    </sql>
+
     <select id="getAiModelPerformance" resultType="map">
+        <include refid="historyTop10ScoredCte" />
         SELECT 'LSTM' as model_name,
         COUNT(CASE WHEN lstm_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
         COUNT(CASE WHEN lstm_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END) as picked,
         COALESCE(ROUND(COUNT(CASE WHEN lstm_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN lstm_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(weight_lstm * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
-        FROM ai_next_leaders
+        FROM scored
         UNION ALL
         SELECT 'TCN' as model_name,
         COUNT(CASE WHEN tcn_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
@@ -251,7 +303,7 @@
         COALESCE(ROUND(COUNT(CASE WHEN tcn_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN tcn_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(weight_tcn * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
-        FROM ai_next_leaders
+        FROM scored
         UNION ALL
         SELECT 'XGB' as model_name,
         COUNT(CASE WHEN xgb_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
@@ -259,7 +311,7 @@
         COALESCE(ROUND(COUNT(CASE WHEN xgb_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN xgb_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(weight_xgb * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
-        FROM ai_next_leaders
+        FROM scored
         UNION ALL
         SELECT 'PatchTST' as model_name,
         COUNT(CASE WHEN patchtst_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) as wins,
@@ -267,16 +319,15 @@
         COALESCE(ROUND(COUNT(CASE WHEN patchtst_score >= 58 AND hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(CASE WHEN patchtst_score >= 58 AND hit_result IN ('SUCCESS', 'FAIL') THEN 1 END), 0) * 100, 1), 0) as hit_rate,
         (SELECT ROUND(COALESCE(weight_patchtst, 0.25) * 100) FROM collector_config WHERE id = 1) as weight,
         (SELECT tuning_reason FROM collector_config WHERE id = 1) as tuning_reason
-        FROM ai_next_leaders
+        FROM scored
     </select>
     <select id="getPastRecommendations" resultType="map">
+        <include refid="historyTop10ScoredCte" />
         SELECT stock_code, stock_name, total_score, price_at_recom, price_after_3d, hit_result,
-               COALESCE(is_top10, 'N') as is_top10,
-               ROUND(CASE WHEN price_at_recom > 0 THEN ((price_after_3d - price_at_recom) / price_at_recom) * 100 ELSE 0 END, 2) as return_pct,
-               DATE_FORMAT(captured_at, '%m.%d') as date
-        FROM ai_next_leaders
-        WHERE hit_result IN ('SUCCESS', 'FAIL') AND price_at_recom > 0
-        ORDER BY captured_at DESC, total_score DESC LIMIT 100
+               is_top10, return_pct, date
+        FROM scored
+        ORDER BY run_at DESC, total_score DESC
+        LIMIT 100
     </select>
     <select id="getHolidaysByYear" resultType="map">
         SELECT * FROM market_holidays WHERE holiday_year = #{year} ORDER BY holiday_date ASC
@@ -409,6 +460,7 @@
 
     <!-- [v16.50] AI 백테스트 전체 및 최근 30일 성적표 요약 -->
     <select id="getAiPerformanceSummary" resultType="map">
+        <include refid="historyTop10ScoredCte" />
         SELECT 
             COUNT(*) as total_evaluated,
             COUNT(CASE WHEN hit_result = 'SUCCESS' THEN 1 END) as success_cnt,
@@ -418,21 +470,20 @@
             ROUND(AVG(CASE WHEN hit_result = 'FAIL' AND price_at_recom > 0 THEN (price_after_3d - price_at_recom) / price_at_recom * 100 END), 2) as avg_loss_rate,
             COALESCE((
                 SELECT ROUND(COUNT(CASE WHEN hit_result = 'SUCCESS' THEN 1 END) / NULLIF(COUNT(*), 0) * 100, 1)
-                FROM ai_next_leaders
-                WHERE hit_result IN ('SUCCESS', 'FAIL') AND captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                FROM scored
+                WHERE run_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
             ), 0.0) as recent_30d_hit_rate,
             COALESCE((
-                SELECT stock_name FROM ai_next_leaders 
-                WHERE hit_result = 'SUCCESS' AND captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                SELECT stock_name FROM scored 
+                WHERE hit_result = 'SUCCESS' AND run_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
                 ORDER BY (price_after_3d - price_at_recom) / price_at_recom DESC LIMIT 1
             ), '-') as best_pick_name,
             COALESCE((
                 SELECT ROUND(MAX((price_after_3d - price_at_recom) / price_at_recom * 100), 1)
-                FROM ai_next_leaders 
-                WHERE hit_result = 'SUCCESS' AND captured_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                FROM scored 
+                WHERE hit_result = 'SUCCESS' AND run_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
             ), 0.0) as best_pick_return
-        FROM ai_next_leaders 
-        WHERE hit_result IN ('SUCCESS', 'FAIL')
+        FROM scored
     </select>
 
     <!-- [v16.50] 장중 실시간 급상승 Next Leaders Top 10 (30분 수급 스냅샷 기반) -->
