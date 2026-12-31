@@ -51,7 +51,15 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v61.18) - 투자일지 편집기 선택 영역 보존(`savedRangeRef`) · 중첩 `font-size` 제거 · 블록 경계 보존 스타일 적용 🏆 ✅
+## 🚀 최신 업데이트 현황 (v61.19) - 투자일지 편집기 부분 색상 초기화 시 바깥 빨간색 조상 상속 버그 수정 🏆 ✅
+
+### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx)
+- `<span style="color:#f87171">` / `<font color>` 내부의 일부 글자만 선택해 색상 초기화 시 바깥 태그 색상을 다시 상속받아 저장 후에도 빨갛게 남던 버그 수정.
+- 조상 노드에 `color` / `<font color>`가 있으면 `applyStyleToFragment()`로 **`color: var(--theme-text)`**를 명시적으로 덮어써 확실히 초기화.
+
+---
+
+## 🚀 이전 업데이트 현황 (v61.18) - 투자일지 편집기 선택 영역 보존(`savedRangeRef`) · 중첩 `font-size` 제거 · 블록 경계 보존 스타일 적용 🏆 ✅
 
 ### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx) · [InvestmentJournal_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Desktop.jsx) · [InvestmentJournal_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Mobile.jsx)
 - **`<select>` 포커스 유실 차단**: 폰트 크기 드롭다운 `onMouseDown`/`onFocus` 시 `savedRangeRef`에 선택 영역을 저장하고 `applyFontSizePx()`에서 복원.

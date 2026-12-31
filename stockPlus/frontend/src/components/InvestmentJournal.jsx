@@ -330,7 +330,31 @@ const InvestmentJournal = () => {
                         if (frag.childNodes.length === 0) return;
                         stripInnerColors(frag);
                         if (value === 'var(--theme-text)') {
-                            range.insertNode(frag);
+                            // [v61.19] 바깥 조상(<span style="color:#f87171">, <font color>)이 색상을 갖고 있으면 초기화 시 명시적으로 var(--theme-text) 덮어쓰기
+                            let _p = range.commonAncestorContainer;
+                            let _inColoredAncestor = false;
+                            while (_p && _p !== el) {
+                                if (_p.nodeType === 1 && ((_p.style && _p.style.color) || (_p.tagName === 'FONT' && _p.hasAttribute('color')))) {
+                                    _inColoredAncestor = true;
+                                    break;
+                                }
+                                _p = _p.parentNode;
+                            }
+                            if (_inColoredAncestor) {
+                                const resetWrapped = applyStyleToFragment(frag, (s) => { s.style.color = 'var(--theme-text)'; });
+                                const firstN = resetWrapped.nodeType === 11 ? resetWrapped.firstChild : resetWrapped;
+                                const lastN = resetWrapped.nodeType === 11 ? resetWrapped.lastChild : resetWrapped;
+                                range.insertNode(resetWrapped);
+                                if (firstN && lastN) {
+                                    const nextRange = document.createRange();
+                                    nextRange.setStartBefore(firstN);
+                                    nextRange.setEndAfter(lastN);
+                                    sel.removeAllRanges();
+                                    sel.addRange(nextRange);
+                                }
+                            } else {
+                                range.insertNode(frag);
+                            }
                         } else {
                             const wrapped = applyStyleToFragment(frag, (s) => { s.style.color = value; });
                             const firstNode = wrapped.nodeType === 11 ? wrapped.firstChild : wrapped;
