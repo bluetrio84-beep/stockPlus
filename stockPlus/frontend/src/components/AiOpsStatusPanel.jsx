@@ -86,6 +86,18 @@ export default function AiOpsStatusPanel() {
                     </div>
                 </div>
                 <div className="flex items-center gap-2">
+                    {data?.latestRunDate && data.latestRunDate !== date && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setDate(data.latestRunDate);
+                                load(data.latestRunDate);
+                            }}
+                            className="px-3 py-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-xs font-bold transition-all whitespace-nowrap"
+                        >
+                            최근 실행일 ({data.latestRunDate}) 보기
+                        </button>
+                    )}
                     <input
                         type="date"
                         value={date}

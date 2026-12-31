@@ -1,4 +1,13 @@
-## 🚀 최신 업데이트 현황 (v62.0) - `오늘의 AI 운영` 기본 탭 신설 · 회차별 실행 현황 · 재학습/승격 이력 영구 기록 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.1) - `오늘의 AI 운영` 유효 추론 수·블랙박스 로그 분리·전 경로 승격 거절 기록·실제 비교 날짜 저장 🏆 ✅
+
+- **유효 추론 수 정확화**: `next_leader_engine.py`에서 추천 필터 통과 후의 `results` 대신 추론 대상 전체 `raw_candidates`의 `ok_*` 플래그를 집계해, 정상 추론 후 추천 0건(`EMPTY`)과 모델 실패를 구분한다.
+- **블랙박스 로그 분리**: `StockAnalyticsController.java`에서 `[지능완료] AI 관제탑` 또는 `[분석오류] 블랙박스`만 조회해 일반 시장 분석 오류와 주말 가중치 최적화 로그 혼입을 차단했다.
+- **승격 이력 전 경로 기록 & 실제 날짜 저장**: `train_model.py`의 `promote_staged_bundle()` 스테이징 파일 누락·로드 실패 및 전체 검증 블록을 모두 기록하도록 감싸 후보 스케일러 누락·NaN·상수·동점·피처 불일치 거절까지 모두 `ai_model_promotion_history`에 기록하고, `_LAST_IDX_TO_DATE` 매핑으로 `gate_start_date`/`gate_end_date`에 내부 번호 대신 실제 `YYYY-MM-DD` 날짜를 저장한다.
+- **기본 날짜 UX**: 서울 기준 오늘(`미실행` 상태 즉시 확인)을 기본으로 조회하되, 최근 실행일이 다를 때 **`최근 실행일(YYYY-MM-DD) 보기`** 버튼을 제공한다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.0) - `오늘의 AI 운영` 기본 탭 신설 · 회차별 실행 현황 · 재학습/승격 이력 영구 기록 🏆 ✅
 
 - **회차별 AI 실행 현황 & 승격 이력 UI**: [AdminAiPerformanceReport.jsx](frontend/src/components/AdminAiPerformanceReport.jsx)의 **맨 첫 번째 기본 탭(`오늘의 AI 운영`)**으로 [AiOpsStatusPanel.jsx](frontend/src/components/AiOpsStatusPanel.jsx)를 추가했다. 날짜별 최신 수집 배치, 블랙박스 갱신 시각(`[지능완료]`/`[분석오류]`), KIS 매수 보류 사유, 회차별(`07:00`/`09:40`/`11:30`/`14:00`) 상태·배치·모델 버전·유효 추론 수·추천 저장 수, 최근 15회 재학습·승격 이력을 한눈에 보여준다.
 - **운영 상태 API**: `StockAnalyticsController.java`에 `GET /api/admin/intelligence/ai-ops-status` 엔드포인트를 추가했다. (신규 테이블·컬럼 미생성 환경에서도 빈 값으로 안전 응답)

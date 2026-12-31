@@ -1101,7 +1101,11 @@ class NextLeaderEngine(AIEngine):
                 if slot:
                     run_date_str = run_at_str[:10]
                     st_val = 'SUCCESS' if len(final_list) > 0 else 'EMPTY'
-                    valid_infer_cnt = sum(1 for it in results if it.get('ok_flags') and it['ok_flags'] != '0000')
+                    # [v62.1] 추천 필터 통과 여부와 무관하게 실제 추론에 성공한 전체 후보 수를 기록
+                    valid_infer_cnt = sum(
+                        1 for c in raw_candidates
+                        if any(bool((c.get('e_data') or {}).get(k, False)) for k in ('ok_lstm', 'ok_tcn', 'ok_patchtst', 'ok_xgb'))
+                    )
                     cursor.execute("""
                         INSERT INTO ai_next_leaders_run_log
                             (run_date, slot, saved_count, status, ran_at, source_batch_id, model_version, valid_infer_cnt)

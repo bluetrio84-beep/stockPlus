@@ -266,25 +266,64 @@ def _record_promotion_history(candidate_version, live_version, gate_start, gate_
         print(f">>> [Warn] Failed to record promotion history: {_pe}")
 
 
-def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None, *, live_weights=None, y_gate_unclipped=None):
-    """[v59.6] 버전별 디렉터리에 5개 세트 검증 + 모델별 자체 스케일러 기반 DailyIC 비교 후 active_version.txt 단일 포인터 교체"""
+_LAST_IDX_TO_DATE = {}
+
+
+def _fmt_gate_date(val):
+    if val is None:
+        return ''
+    s = str(val).strip()
+    if len(s) == 8 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    if len(s) == 10 and s[4] == '-' and s[7] == '-':
+        return s
+    try:
+        mapped = _LAST_IDX_TO_DATE.get(int(val), '')
+        if len(mapped) == 8 and mapped.isdigit():
+            return f"{mapped[:4]}-{mapped[4:6]}-{mapped[6:8]}"
+        return mapped or s
+    except Exception:
+        return s
+
+
+def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=None, *, live_weights=None, y_gate_unclipped=None, d_gate_dates=None):
+    """[v59.6/v62.1] 버전별 디렉터리에 5개 세트 검증 + 모델별 자체 스케일러 기반 DailyIC 비교 후 active_version.txt 단일 포인터 교체"""
     names = ['stock_scaler.gz', 'stock_lstm_v1.pth', 'stock_tcn_v1.pth', 'stock_patchtst_v1.pth', 'stock_xgb_v1.json']
+    _early_ver = f"v_{_run_dt.now().strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
+    _early_ptr = os.path.join(MODEL_DIR, 'active_version.txt')
+    _early_live = 'legacy_root'
+    if os.path.exists(_early_ptr):
+        try:
+            with open(_early_ptr, 'r', encoding='utf-8') as _epf:
+                _early_live = _epf.read().strip() or 'legacy_root'
+        except Exception:
+            _early_live = 'unknown'
+    _date_src_early = d_gate_dates if (d_gate_dates is not None and len(d_gate_dates) > 0) else d_gate
+    _gs_early = _fmt_gate_date(min(_date_src_early)) if _date_src_early is not None and len(_date_src_early) > 0 else ''
+    _ge_early = _fmt_gate_date(max(_date_src_early)) if _date_src_early is not None and len(_date_src_early) > 0 else ''
     for fname in names:
         p = os.path.join(STAGING_DIR, fname)
         if not os.path.exists(p) or os.path.getsize(p) <= 0:
-            raise RuntimeError(f"Missing or empty staged artifact: {p}")
+            _msg = f"Missing or empty staged artifact: {p}"
+            _record_promotion_history(_early_ver, _early_live, _gs_early, _ge_early, decision='REJECTED', reason=_msg)
+            raise RuntimeError(_msg)
 
     # 1) 새 스테이징 세트 로드 검증
-    sc = joblib.load(os.path.join(STAGING_DIR, 'stock_scaler.gz'))
-    n_feat = int(getattr(sc, 'n_features_in_', input_size))
-    m_l = StockLSTM(input_size=n_feat).eval()
-    m_l.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_lstm_v1.pth'), map_location='cpu'))
-    m_t = StockTCN(input_size=n_feat).eval()
-    m_t.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_tcn_v1.pth'), map_location='cpu'))
-    m_p = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5).eval()
-    m_p.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_patchtst_v1.pth'), map_location='cpu'))
-    m_x = xgb.XGBRegressor()
-    m_x.load_model(os.path.join(STAGING_DIR, 'stock_xgb_v1.json'))
+    try:
+        sc = joblib.load(os.path.join(STAGING_DIR, 'stock_scaler.gz'))
+        n_feat = int(getattr(sc, 'n_features_in_', input_size))
+        m_l = StockLSTM(input_size=n_feat).eval()
+        m_l.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_lstm_v1.pth'), map_location='cpu'))
+        m_t = StockTCN(input_size=n_feat).eval()
+        m_t.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_tcn_v1.pth'), map_location='cpu'))
+        m_p = StockPatchTST(input_size=n_feat, seq_len=20, patch_len=5).eval()
+        m_p.load_state_dict(torch.load(os.path.join(STAGING_DIR, 'stock_patchtst_v1.pth'), map_location='cpu'))
+        m_x = xgb.XGBRegressor()
+        m_x.load_model(os.path.join(STAGING_DIR, 'stock_xgb_v1.json'))
+    except Exception as _le:
+        _msg = f"Failed to load staged bundle artifact: {_le}"
+        _record_promotion_history(_early_ver, _early_live, _gs_early, _ge_early, decision='ERROR', reason=_msg)
+        raise RuntimeError(_msg)
 
     # 2) & 3) [v60.2] 동시 승격 직렬화: live 확인 -> DailyIC 비교 -> 버전 이동 -> active_version.txt 교체를 단일 flock 임계구역으로 보호
     lock_path = os.path.join(MODEL_DIR, '.promote.lock')
@@ -296,17 +335,20 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
             has_pointer = os.path.exists(os.path.join(MODEL_DIR, 'active_version.txt'))
             live_ver_before = os.path.basename(live_dir) if has_pointer else 'legacy_root'
             ver_name = f"v_{_run_dt.now().strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
-            _gate_start = str(min(d_gate)) if d_gate is not None and len(d_gate) > 0 else ''
-            _gate_end = str(max(d_gate)) if d_gate is not None and len(d_gate) > 0 else ''
+            _date_src = d_gate_dates if (d_gate_dates is not None and len(d_gate_dates) > 0) else d_gate
+            _gate_start = _fmt_gate_date(min(_date_src)) if _date_src is not None and len(_date_src) > 0 else ''
+            _gate_end = _fmt_gate_date(max(_date_src)) if _date_src is not None and len(_date_src) > 0 else ''
             _promo_stats = {
                 'paired_days': None, 'ic_new': None, 'ic_live': None,
                 'ai_top10_new': None, 'ai_top10_old': None,
                 'qas_top10_new': None, 'qas_top10_old': None,
                 'valid_ratio': None,
             }
+            _promo_recorded = False
             print(f">>> [Promotion Lock] Acquired lock (live_version={live_ver_before})")
 
-            if X20_gate_raw is not None and len(X20_gate_raw) > 0 and y_gate is not None and d_gate is not None:
+            try:
+              if X20_gate_raw is not None and len(X20_gate_raw) > 0 and y_gate is not None and d_gate is not None:
                 if live_weights is None:
                     live_weights = _load_live_ensemble_weights()
                 X20_new = _scale_seq3d(X20_gate_raw, sc)
@@ -510,6 +552,7 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                                 if f_qas_new is not None and f_qas_old is not None and f_qas_new < f_qas_old - 0.25:
                                     raise RuntimeError(f"Rejected candidate bundle (Composite Q+AI+S Top10 full regression: new={f_qas_new:+.2f}% < live={f_qas_old:+.2f}% - 0.25%p over {p_qas_days}d)")
                     except RuntimeError as _re:
+                        _promo_recorded = True
                         _record_promotion_history(
                             ver_name, live_ver_before, _gate_start, _gate_end,
                             decision='REJECTED', reason=str(_re), **_promo_stats
@@ -517,6 +560,7 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                         raise
                     except Exception as ce:
                         _msg = f"Rejected candidate bundle (failed to evaluate live model in {live_dir}: {ce})"
+                        _promo_recorded = True
                         _record_promotion_history(
                             ver_name, live_ver_before, _gate_start, _gate_end,
                             decision='ERROR', reason=_msg, **_promo_stats
@@ -524,6 +568,22 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                         raise RuntimeError(_msg)
                 else:
                     print(">>> [Promotion Gate] No existing live model found (initial install) -> promoting validated bundle")
+            except RuntimeError as _outer_re:
+                if not _promo_recorded:
+                    _promo_recorded = True
+                    _record_promotion_history(
+                        ver_name, live_ver_before, _gate_start, _gate_end,
+                        decision='REJECTED', reason=str(_outer_re), **_promo_stats
+                    )
+                raise
+            except Exception as _outer_e:
+                if not _promo_recorded:
+                    _promo_recorded = True
+                    _record_promotion_history(
+                        ver_name, live_ver_before, _gate_start, _gate_end,
+                        decision='ERROR', reason=str(_outer_e), **_promo_stats
+                    )
+                raise
 
             # 3) 버전별 디렉터리에 5개 파일 이동 후 active_version.txt 포인터 단일 원자적 교체
             ver_dir = os.path.join(MODEL_DIR, ver_name)
@@ -776,6 +836,8 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
     w_tr = np.exp(-0.008 * (max_tr_d - d_tr)).astype(np.float32)
 
     print(f">>> [Dataset Ready] Train 20D: {len(X20_tr):,} | Val 20D: {len(X20_va):,} | Features: {len(FEATURE_COLS)}")
+    _LAST_IDX_TO_DATE.clear()
+    _LAST_IDX_TO_DATE.update({int(idx): str(d) for d, idx in date_to_idx.items()})
     return X20_tr, y_tr, d_tr, w_tr, X20_va, y_va, d_va, scaler, X20_va_raw, t_va, y_va_unclipped
 
 

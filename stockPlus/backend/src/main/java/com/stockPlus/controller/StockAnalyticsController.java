@@ -1644,29 +1644,24 @@ public class StockAnalyticsController {
             @RequestParam(required = false) String date,
             Authentication authentication) {
         validateAdmin(authentication);
-        String targetDate;
-        if (date != null && date.matches("\\d{4}-\\d{2}-\\d{2}")) {
-            targetDate = date;
-        } else {
-            String fallback = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString();
-            try {
-                String maxRunDate = jdbcTemplate.queryForObject(
-                        "SELECT MAX(run_date) FROM ai_next_leaders_run_log", String.class);
-                targetDate = (maxRunDate != null && !maxRunDate.isBlank()) ? maxRunDate : fallback;
-            } catch (Exception ignored) {
-                targetDate = fallback;
-            }
-        }
+        String todayKst = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString();
+        String targetDate = (date != null && date.matches("\\d{4}-\\d{2}-\\d{2}")) ? date : todayKst;
+        String latestRunDate = null;
+        try {
+            latestRunDate = jdbcTemplate.queryForObject(
+                    "SELECT MAX(run_date) FROM ai_next_leaders_run_log", String.class);
+        } catch (Exception ignored) {}
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("date", targetDate);
+        res.put("latestRunDate", latestRunDate != null ? latestRunDate : "");
 
-        // 1. 블랙박스 최신 실행 상태 (당일 우선)
+        // 1. 블랙박스 최신 실행 상태 (일반 시장 분석 [분석오류]와 구분)
         Map<String, Object> blackbox = new LinkedHashMap<>();
         try {
             List<Map<String, Object>> bbRows = jdbcTemplate.queryForList(
                     "SELECT log_level, message, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS createdAt " +
                     "FROM collector_logs " +
-                    "WHERE DATE(created_at) = ? AND (message LIKE '%[지능완료]%' OR message LIKE '%[분석오류]%') " +
+                    "WHERE DATE(created_at) = ? AND (message LIKE '%[지능완료] AI 관제탑%' OR message LIKE '%[분석오류] 블랙박스%') " +
                     "ORDER BY created_at DESC LIMIT 1",
                     targetDate);
             if (!bbRows.isEmpty()) blackbox.putAll(bbRows.get(0));
