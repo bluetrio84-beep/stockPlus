@@ -486,15 +486,15 @@ def main():
                         policy['holiday'] = res['collect_on_holiday']
             finally: conn.close()
 
-            # [v18.3] 주말(토:5, 일:6) 완전 정지 로직 (v60.2 주차별 재학습·가중치 최적화 누락/중복 방지)
-            if now_weekday >= 5 and policy['weekend'] == 'N':
+            # [v60.3] 일요일 주간 AI 재학습·가중치 최적화는 collect_on_weekend 수집 정책과 무관하게 항상 실행
+            if now_weekday == 6:
                 iso_y, iso_w, _ = now.isocalendar()
                 week_key = f"{iso_y}-W{iso_w:02d}"
                 retrain_marker = f"[주말재학습처리:{week_key}]"
                 opt_marker = f"[주말가중치처리:{week_key}]"
 
                 # [v53.0 / v60.2] 일요일 20:30+ 주간 AI 재학습 (주차별 1회, 재학습 종료 직후 가중치 최적화 즉시 연계)
-                retrain_due = (now_weekday == 6 and (now_hour, now_min) >= (20, 30)
+                retrain_due = ((now_hour, now_min) >= (20, 30)
                                and last_weekly_retrain_key != week_key
                                and not already_logged_today(retrain_marker, now_str))
                 if retrain_due:
@@ -511,8 +511,7 @@ def main():
                     last_weekly_retrain_key = week_key
 
                 # [v19.4 / v60.2] 일요일 21:00+ 또는 재학습 직후 차주 가중치 자동 최적화 (21:05 하드컷 제거, 주차별 1회 보장)
-                opt_due = (now_weekday == 6
-                           and (last_weekly_retrain_key == week_key or now_hour >= 21)
+                opt_due = ((last_weekly_retrain_key == week_key or now_hour >= 21)
                            and last_weekly_opt_key != week_key
                            and not already_logged_today(opt_marker, now_str))
                 if opt_due:
@@ -526,6 +525,8 @@ def main():
                         mega.log_to_db("ERROR", f"[지능실패] {opt_marker} 주말 AI 가중치 자동 최적화 실패 — 기존 설정 유지")
                     last_weekly_opt_key = week_key
 
+            # [v18.3] 주말(토:5, 일:6) 완전 정지 로직
+            if now_weekday >= 5 and policy['weekend'] == 'N':
                 # [v16.1] 일요일 21:10 유튜브 프리미엄 수집 (월요일 장 대비)
                 if now_weekday == 6 and now_hour == 21 and 10 <= now_min <= 15:
                     mega.log_to_db("INFO", "[유튜브] 월요일 장 개시 전 주말 분석 영상 수집 시작")
@@ -599,7 +600,7 @@ def main():
                                 PRIMARY KEY (run_date, slot)
                             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                         """)
-                        cur.execute("SELECT COUNT(*) FROM ai_next_leaders_run_log WHERE run_date=%s AND slot=%s AND status='SUCCESS'", (date_str, slot_name))
+                        cur.execute("SELECT COUNT(*) FROM ai_next_leaders_run_log WHERE run_date=%s AND slot=%s AND status IN ('SUCCESS', 'EMPTY')", (date_str, slot_name))
                         row = cur.fetchone()
                         return bool(row and row[0] > 0)
                 except Exception as le:
@@ -659,7 +660,7 @@ def main():
                 try:
                     mega.log_to_db("INFO", "[분석가동] Next Leaders 전수조사 시작 (07:00 개장 전)")
                     saved = next_engine.analyze_next_leaders(slot='PRE_0700')
-                    if saved > 0:
+                    if saved > 0 or _slot_done('PRE_0700', now_str):
                         last_next_leader_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[분석실패] {str(e)}")
@@ -671,7 +672,7 @@ def main():
                     try:
                         mega.log_to_db("INFO", f"[분석가동] Next Leaders 장 초반 기록용 스냅샷 산출 (batch={open_batch_id} / 실제 {now_hour:02d}:{now_min:02d})")
                         saved = next_engine.analyze_next_leaders(slot='OPEN_0940', target_batch_id=open_batch_id)
-                        if saved > 0:
+                        if saved > 0 or _slot_done('OPEN_0940', now_str):
                             last_next_leader_open_date = now_str
                     except Exception as e:
                         mega.log_to_db("ERROR", f"[장초반분석실패] {str(e)}")
@@ -681,7 +682,7 @@ def main():
                 try:
                     mega.log_to_db("INFO", f"[분석가동] Next Leaders 장중 스냅샷 산출 (예정 11:30 / 실제 {now_hour:02d}:{now_min:02d})")
                     saved = next_engine.analyze_next_leaders(slot='MID_1130')
-                    if saved > 0:
+                    if saved > 0 or _slot_done('MID_1130', now_str):
                         last_next_leader_mid_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[장중분석실패] {str(e)}")
@@ -691,7 +692,7 @@ def main():
                 try:
                     mega.log_to_db("INFO", f"[분석가동] Next Leaders 오후장 스냅샷 산출 (예정 14:00 / 실제 {now_hour:02d}:{now_min:02d})")
                     saved = next_engine.analyze_next_leaders(slot='AFT_1400')
-                    if saved > 0:
+                    if saved > 0 or _slot_done('AFT_1400', now_str):
                         last_next_leader_close_date = now_str
                 except Exception as e:
                     mega.log_to_db("ERROR", f"[오후장분석실패] {str(e)}")

@@ -315,7 +315,6 @@ const InvestmentJournalMobile = ({
                             onDragOver={handleEditorDragOver}
                             placeholder="여기에 통찰을 기록하세요..." 
                             className="w-full min-h-[400px] bg-[var(--theme-bg)] transition-colors duration-500/50 border-x border-b border-[var(--theme-border)] transition-colors duration-500 rounded-b-xl p-4 outline-none text-[var(--theme-text)] text-sm leading-relaxed ql-editor transition-colors" 
-                            dangerouslySetInnerHTML={{ __html: selectedNote.content }} 
                         />
                     </div>
                 </div>

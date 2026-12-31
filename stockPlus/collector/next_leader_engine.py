@@ -445,14 +445,16 @@ class NextLeaderEngine(AIEngine):
                         cur_b.execute("""
                             SELECT batch_id, started_at, finished_at, total_saved
                             FROM stock_intraday_batch_log
-                            WHERE batch_id = %s AND batch_date = CURDATE() AND status = 'COMPLETED'
+                            WHERE batch_id = %s AND batch_date = CURDATE()
+                              AND status = 'COMPLETED' AND total_saved >= 500
                             LIMIT 1
                         """, (target_batch_id,))
                     else:
                         cur_b.execute("""
                             SELECT batch_id, started_at, finished_at, total_saved
                             FROM stock_intraday_batch_log
-                            WHERE batch_date = CURDATE() AND status = 'COMPLETED'
+                            WHERE batch_date = CURDATE()
+                              AND status = 'COMPLETED' AND total_saved >= 500
                             ORDER BY finished_at DESC LIMIT 1
                         """)
                     b_row = cur_b.fetchone()
@@ -884,9 +886,14 @@ class NextLeaderEngine(AIEngine):
 
                 is_dangerous = "⚠️심각과열" in reason
                 if not is_dangerous:
-                    rule_only_score = max(0.0, min(100.0, ((algo_score * w_algo_norm) + (s_score * w_smart_norm) + common_f_boost) * rsi_mult))
+                    # [v60.3] AI 효과 측정 공정화: 동일 산식에서 AI 점수만 중립값(50.0)으로 치환한 기준과 비교 (AI=50이면 기여도 정확히 0)
+                    if ai_models_ready and w_active_sum > 0:
+                        rule_only_score = max(0.0, min(100.0, ((algo_score * weight_algo) + (50.0 * weight_ai) + (s_score * weight_smart) + common_f_boost) * rsi_mult))
+                    else:
+                        rule_only_score = max(0.0, min(100.0, ((algo_score * w_algo_norm) + (s_score * w_smart_norm) + common_f_boost) * rsi_mult))
                     rule_candidates.append({
                         'code': code, 'name': cand['name'],
+                        'rule_score_raw': rule_only_score,
                         'rule_score': round(rule_only_score, 1),
                         'algo': round(algo_score, 1),
                         'smart_score': round(s_score, 1),
@@ -905,6 +912,7 @@ class NextLeaderEngine(AIEngine):
 
                     item_obj = {
                         'code': code, 'name': cand['name'],
+                        'total_raw': total_score,
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
                         'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
@@ -920,6 +928,7 @@ class NextLeaderEngine(AIEngine):
                 elif code in held_codes:
                     held_forced.append({
                         'code': code, 'name': cand['name'],
+                        'total_raw': total_score,
                         'total': round(total_score, 1), 'algo': round(algo_score, 1),
                         'lstm': round(lstm_f, 1), 'tcn': round(tcn_f, 1),
                         'patchtst': round(patch_f, 1), 'xgb': round(xgb_f, 1), 'ensemble': round(e_score, 1),
@@ -929,16 +938,16 @@ class NextLeaderEngine(AIEngine):
                         'source_captured_at': cand.get('source_captured_at'),
                     })
 
-            # [v55.0 / v59.6] 추천 후보에서만 TOP 10 확정 (과열 제외 보유 종목이 TOP 10에 섞이는 것 원천 차단)
-            sorted_results = sorted(results, key=lambda x: x['total'], reverse=True)
+            # [v55.0 / v59.6 / v60.3] 원점수(total_raw)로 TOP 10 확정 (반올림 경계 역전 차단)
+            sorted_results = sorted(results, key=lambda x: x.get('total_raw', x['total']), reverse=True)
             top10_codes = {item['code'] for item in sorted_results[:10]}
             top_by_total = sorted_results[:20]
             high_smart_money = [r for r in sorted_results if r['smart_score'] >= 85.0]
             merged_map = {item['code']: item for item in (top_by_total + high_smart_money + held_forced)}
-            final_list = sorted(merged_map.values(), key=lambda x: x['total'], reverse=True)
+            final_list = sorted(merged_map.values(), key=lambda x: x.get('total_raw', x['total']), reverse=True)
 
-            # [v57.7] 동일 원본 후보군(동일 위험필터 적용)에서 AI 제외 순위 TOP 10 산출
-            rule_top10 = sorted(rule_candidates, key=lambda x: x['rule_score'], reverse=True)[:10]
+            # [v57.7 / v60.3] 원점수(rule_score_raw)로 규칙 TOP 10 확정
+            rule_top10 = sorted(rule_candidates, key=lambda x: x.get('rule_score_raw', x['rule_score']), reverse=True)[:10]
 
             with self.conn.cursor() as cursor:
                 cursor.execute("""
@@ -1102,11 +1111,13 @@ class NextLeaderEngine(AIEngine):
                         SELECT 1 UNION ALL SELECT n + 1 FROM offs WHERE n < 20
                     ),
                     runs AS (
-                        SELECT DISTINCT h0.run_at FROM ai_next_leaders_history h0
+                        SELECT MIN(h0.run_at) AS run_at
+                        FROM ai_next_leaders_history h0
                         WHERE h0.run_at >= DATE_SUB(NOW(), INTERVAL 35 DAY)
                           AND h0.run_at NOT IN (
                               SELECT ran_at FROM ai_next_leaders_run_log WHERE slot = 'OPEN_0940'
                           )
+                        GROUP BY COALESCE(h0.source_batch_id, DATE_FORMAT(h0.run_at, '%Y-%m-%d %H:%i:%s'))
                     ),
                     run_t3 AS (
                         SELECT r.run_at,

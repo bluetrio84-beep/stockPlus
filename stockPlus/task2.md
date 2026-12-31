@@ -51,7 +51,35 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v60.2) - Codex 9차 마감 4건 수정 (동시 승격 `flock` 직렬화 · 완료 수집 회차 분리 및 원본 시각/회차 ID 기록 · RSI `0.0` 보존 · 주말 재학습→가중치 최적화 연계) 🏆 ✅
+## 🚀 최신 업데이트 현황 (v60.4) - 투자일지 게시판 폰트 크기(`22px` 등) 변경 시 본문 초기화 버그 수정 (`contentEditable` 리렌더 덮어쓰기 차단 · `extractContents()` 이미지/서식 보존) 🏆 ✅
+
+### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx) · [InvestmentJournal_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Desktop.jsx) · [InvestmentJournal_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Mobile.jsx)
+- **원인 1 (본문 통째 소실)**: 편집용 `contentEditable` 영역에 `dangerouslySetInnerHTML={{ __html: selectedNote.content }}`가 걸려 있어, `applyFontSizePx()` → `scheduleDraftSave()` → `setDraftSavedAt()` 리렌더 시 에디터 DOM이 이전 `selectedNote.content`(신규 글은 빈 문자열)로 덮어써짐.
+- **수정 1**: PC/모바일 `contentEditable`에서 `dangerouslySetInnerHTML` 제거 후 `useEffect([isEditing, selectedNote?.id])` + `editorInitKeyRef`로 최초 편집 진입/노트 전환 시 1회만 DOM 초기화.
+- **원인 2 (서식·이미지 유실)**: `applyFontSizePx()`가 `range.toString()` + `insertHTML`로 치환해 선택 영역의 `<img>`/서식 태그가 날아감.
+- **수정 2**: `range.extractContents()`로 감싸서 이미지·굵기·색상·줄바꿈을 그대로 유지한 채 `font-size`만 적용.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.3) - Codex 10차 8건 수정 (저장 성공 카운팅 · `EMPTY` 재실행 차단 · 동일 배치 중복 채점 방지 · 회차별 `modelHealth` 버전 일치 · AI=50 중립 기준 공정화 · 주말 수집 정책 분리 · 원점수 정렬 · 원수익률 승률 집계) 🏆 ✅
+
+### 1. [NextLeaderDataScheduler.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/scheduler/NextLeaderDataScheduler.java) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- **실제 DB 저장 성공만 카운팅**: `saveWithIndicators()`가 `boolean`을 반환하도록 변경해 `INSERT` 성공 시에만 `success++`. `totalSaved < 500`이면 배치를 **`FAILED`**로 기록하고, `next_leader_engine.py`도 **`status='COMPLETED' AND total_saved >= 500`**만 분석 대상으로 허용.
+- **동일 배치 중복 채점 방지**: `optimize_weights()`의 `runs` CTE에서 `GROUP BY COALESCE(source_batch_id, DATE_FORMAT(run_at, '%Y-%m-%d %H:%i:%s'))`로 동일 수집 배치당 최초 1회차(`MIN(run_at)`)만 집계.
+
+### 2. [main.py](file:///Projects/stockPlus/collector/main.py)
+- **`EMPTY` 회차 재실행 차단**: `_slot_done()`이 `status IN ('SUCCESS', 'EMPTY')`를 모두 완료로 판정하고, `saved > 0 or _slot_done(slot, now_str)` 시 당일 완료로 마킹.
+- **주말 수집 정책과 주간 AI 작업 분리**: 일요일 `20:30+` 재학습·가중치 최적화를 `collect_on_weekend='N'` 분기 밖으로 이동해 주말 수집을 켜도 매주 정상 실행.
+
+### 3. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java)
+- **AI=50 중립 기준 공정화**: `rule_only_score`를 `total_score`와 동일 산식에서 AI 점수만 `50.0`으로 치환해 계산(AI=50 시 기여도 정확히 `0.00`).
+- **원점수 정렬**: `total_raw`, `rule_score_raw`로 정렬 후 표시/저장 시에만 반올림(`80.049 > 80.011` 경계 역전 차단).
+- **회차별 `modelHealth` 버전 일치**: 최신 `runs.get(0)` 대신 선택한 `selectedRun`의 `modelVersion`을 사용.
+- **원수익률 승률 집계**: `t3RetPctRaw`를 별도 보존해 `buildEvalSummary()`의 승패(`ret > 0.0`)와 평균 수익률을 반올림 전 값으로 계산.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.2) - Codex 9차 마감 4건 수정 (동시 승격 `flock` 직렬화 · 완료 수집 회차 분리 및 원본 시각/회차 ID 기록 · RSI `0.0` 보존 · 주말 재학습→가중치 최적화 연계) 🏆 ✅
 
 ### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
 - **동시 모델 승격 직렬화**: `promote_staged_bundle()`의 `live` 버전 확인 → DailyIC 비교 → 버전 디렉터리 이동 → `active_version.txt` 원자적 교체 전체 구간을 `models/.promote.lock` 배타 락(`fcntl.flock LOCK_EX`)으로 보호. 후보 C가 A와 비교하는 사이 B가 먼저 승격해 덮어쓰는 경쟁 상태 원천 차단.

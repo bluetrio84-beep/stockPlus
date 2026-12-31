@@ -100,11 +100,16 @@ public class NextLeaderDataScheduler {
             totalSaved += processStockBatch(kospi800, "J");
             totalSaved += processStockBatch(kosdaq1250, "W");
             try {
+                String finalStatus = (totalSaved >= 500) ? "COMPLETED" : "FAILED";
                 jdbcTemplate.update(
-                    "UPDATE stock_intraday_batch_log SET finished_at = NOW(), total_saved = ?, status = 'COMPLETED' WHERE batch_id = ?",
-                    totalSaved, batchId
+                    "UPDATE stock_intraday_batch_log SET finished_at = NOW(), total_saved = ?, status = ? WHERE batch_id = ?",
+                    totalSaved, finalStatus, batchId
                 );
-                log.info(">>> [NextLeaders] Batch {} COMPLETED (totalSaved={})", batchId, totalSaved);
+                if (totalSaved >= 500) {
+                    log.info(">>> [NextLeaders] Batch {} COMPLETED (totalSaved={})", batchId, totalSaved);
+                } else {
+                    log.warn(">>> [NextLeaders] Batch {} marked FAILED due to low saved count (totalSaved={} < 500)", batchId, totalSaved);
+                }
             } catch (Exception e) {
                 log.warn(">>> [NextLeaders] Failed to log batch completion {}: {}", batchId, e.getMessage());
             }
@@ -133,8 +138,9 @@ public class NextLeaderDataScheduler {
                     .block(Duration.ofSeconds(5));
 
                 if (dto != null && !"0".equals(dto.getCurrentPrice())) {
-                    saveWithIndicators(code, dto);
-                    success++;
+                    if (saveWithIndicators(code, dto)) {
+                        success++;
+                    }
                 }
                 if (success % 100 == 0) log.info(">>> [NextLeaders] Progress: {}/{}", success, codes.size());
                 Thread.sleep(120); // 120ms로 최적화
@@ -144,7 +150,7 @@ public class NextLeaderDataScheduler {
         return success;
     }
 
-    private void saveWithIndicators(String code, StockPriceDto dto) {
+    private boolean saveWithIndicators(String code, StockPriceDto dto) {
         try {
             double price = Double.parseDouble(dto.getCurrentPrice().replace(",", ""));
             long vol = Long.parseLong(dto.getVolume().replace(",", ""));
@@ -186,7 +192,11 @@ public class NextLeaderDataScheduler {
             long pgm = Long.parseLong(dto.getProgramNet() != null ? dto.getProgramNet().replace(",", "") : "0");
             String sql = "INSERT INTO stock_intraday_history (stock_code, price, volume, market_cap, rsi, ma5, ma20, ma60, bb_upper, bb_lower, macd, env_upper, env_lower, is_golden_cross, obv, program_net_buy, captured_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())";
             jdbcTemplate.update(sql, code, price, vol, mc, ind.get("rsi"), ind.get("ma5"), ind.get("ma20"), ind.get("ma60"), ind.get("bb_up"), ind.get("bb_low"), ind.get("macd"), ind.get("env_up"), ind.get("env_low"), ind.get("is_gc"), currentObv, pgm);
-        } catch (Exception e) {}
+            return true;
+        } catch (Exception e) {
+            log.warn(">>> [NextLeaders] Failed to save snapshot for {}: {}", code, e.getMessage());
+            return false;
+        }
     }
 
     private List<Map<String, Object>> getFullHistory(String code, int limit) {

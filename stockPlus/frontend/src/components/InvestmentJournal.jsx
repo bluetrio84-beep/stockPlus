@@ -27,6 +27,7 @@ const InvestmentJournal = () => {
     const [notifType, setNotifType] = useState('SUCCESS');
 
     const editorRef = useRef(null);
+    const editorInitKeyRef = useRef(null);
     const fileInputRef = useRef(null);
     const isComposing = useRef(false); // [v35.60] 한글 조합 상태 추적
     const draftTimerRef = useRef(null);
@@ -218,6 +219,20 @@ const InvestmentJournal = () => {
 
     useEffect(() => { fetchNotes(); }, []);
 
+    // [v60.4] contentEditable DOM을 최초 편집 진입/노트 전환 시 1회만 초기화 (리렌더 시 본문 초기화 버그 차단)
+    useEffect(() => {
+        if (!isEditing) {
+            editorInitKeyRef.current = null;
+            return;
+        }
+        if (!editorRef.current) return;
+        const initKey = `${selectedNote?.id ?? 'new'}`;
+        if (editorInitKeyRef.current !== initKey) {
+            editorRef.current.innerHTML = selectedNote?.content || '';
+            editorInitKeyRef.current = initKey;
+        }
+    }, [isEditing, selectedNote?.id]);
+
     // [v35.90] 타이핑 방해 금지 (Uncontrolled Mode)
     const execCommand = (command, value = null) => {
         if (command === 'foreColor' && value === 'var(--theme-text)') {
@@ -238,14 +253,28 @@ const InvestmentJournal = () => {
         if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
             const range = sel.getRangeAt(0);
             if (!range.collapsed) {
-                const selectedText = range.toString();
-                if (selectedText) {
-                    const span = `<span style="font-size:${sizePx}px;line-height:1.5;">${selectedText
-                        .replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;')
-                        .replace(/\n/g, '<br/>')}</span>`;
-                    document.execCommand('insertHTML', false, span);
+                try {
+                    const spanEl = document.createElement('span');
+                    spanEl.style.fontSize = `${sizePx}px`;
+                    spanEl.style.lineHeight = '1.5';
+                    const frag = range.extractContents();
+                    if (frag.childNodes.length === 0) return;
+                    spanEl.appendChild(frag);
+                    range.insertNode(spanEl);
+                    const nextRange = document.createRange();
+                    nextRange.selectNodeContents(spanEl);
+                    sel.removeAllRanges();
+                    sel.addRange(nextRange);
+                } catch (_) {
+                    const selectedText = range.toString();
+                    if (selectedText) {
+                        const span = `<span style="font-size:${sizePx}px;line-height:1.5;">${selectedText
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/\n/g, '<br/>')}</span>`;
+                        document.execCommand('insertHTML', false, span);
+                    }
                 }
             } else {
                 const spanEl = document.createElement('span');

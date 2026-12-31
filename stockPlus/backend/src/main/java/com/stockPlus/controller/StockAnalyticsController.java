@@ -1160,9 +1160,16 @@ public class StockAnalyticsController {
                 return Map.of("runs", Collections.emptyList(), "selectedRunAt", "", "items", Collections.emptyList());
             }
             String target = (runAt != null && !runAt.isBlank()) ? runAt.trim() : String.valueOf(runs.get(0).get("runAt"));
+            Map<String, Object> selectedRun = runs.get(0);
+            for (Map<String, Object> r : runs) {
+                if (target.equals(String.valueOf(r.get("runAt")))) {
+                    selectedRun = r;
+                    break;
+                }
+            }
             List<Map<String, Object>> items = loadHistoryRunWithT3(target, maxRows);
             Map<String, Object> evalSummary = buildEvalSummary(items);
-            Map<String, Object> modelHealth = buildModelHealth(runs.get(0), items);
+            Map<String, Object> modelHealth = buildModelHealth(selectedRun, items);
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("runs", runs);
             res.put("selectedRunAt", target);
@@ -1352,10 +1359,13 @@ public class StockAnalyticsController {
             Double t3Close = t3PriceMap.get(code);
             item.put("t3Date", targetDate);
             if (t3Close != null && t3Close > 0 && recom > 0) {
+                double rawRet = ((t3Close - recom) / recom) * 100.0;
                 item.put("t3Close", t3Close);
-                item.put("t3RetPct", round2(((t3Close - recom) / recom) * 100.0));
+                item.put("t3RetPctRaw", rawRet);
+                item.put("t3RetPct", round2(rawRet));
             } else {
                 item.put("t3Close", null);
+                item.put("t3RetPctRaw", null);
                 item.put("t3RetPct", null);
             }
             out.add(item);
@@ -1367,14 +1377,14 @@ public class StockAnalyticsController {
         int evalCnt = 0, pendingCnt = 0, wins = 0;
         double retSum = 0.0;
         for (Map<String, Object> it : items) {
-            Object r = it.get("t3RetPct");
+            Object r = it.get("t3RetPctRaw") != null ? it.get("t3RetPctRaw") : it.get("t3RetPct");
             if (r == null) {
                 pendingCnt++;
             } else {
                 double ret = toDouble(r);
                 evalCnt++;
                 retSum += ret;
-                if (ret > 0) wins++;
+                if (ret > 0.0) wins++;
             }
         }
         Map<String, Object> s = new LinkedHashMap<>();

@@ -260,7 +260,6 @@ const InvestmentJournalDesktop = ({
                                                     onDragOver={handleEditorDragOver}
                                                     placeholder="여기에 통찰을 기록하세요... (캡처 이미지 Ctrl+V / 드래그 업로드 지원)" 
                                                     className="w-full min-h-[600px] bg-[var(--theme-bg)] border-x border-b border-[var(--theme-border)] rounded-b-2xl p-8 outline-none text-[var(--theme-text)] leading-relaxed font-medium text-lg shadow-inner custom-scrollbar overflow-y-auto transition-colors duration-500" 
-                                                    dangerouslySetInnerHTML={{ __html: selectedNote.content }} 
                                                 />
                                             </div>
                                         </div>
