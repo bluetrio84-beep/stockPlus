@@ -149,13 +149,20 @@
     </select>
 
     <select id="getAiHitRate" resultType="double">
-        SELECT 
-        COALESCE(ROUND((COUNT(CASE WHEN i.change_rate &gt; 0 THEN 1 END) / NULLIF(COUNT(*), 0)) * 100, 1), 0) as hit_rate 
-        FROM industry_quotes i
-        STRAIGHT_JOIN ai_prediction ap FORCE INDEX (idx_target_time)
-            ON ap.target_name = i.industry_name
-           AND ap.created_at &gt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
-        WHERE ap.signal_type = 'BUY'
+        SELECT
+            COALESCE(ROUND((COUNT(CASE WHEN eval_q.change_rate &gt; 0 THEN 1 END) / NULLIF(COUNT(*), 0)) * 100, 1), 0) AS hit_rate
+        FROM (
+            SELECT ap.id,
+                   i.change_rate,
+                   ROW_NUMBER() OVER (PARTITION BY ap.id ORDER BY i.updated_at ASC, i.industry_name ASC) AS rn
+            FROM ai_prediction ap
+            JOIN industry_quotes i
+              ON i.industry_name = ap.target_name
+             AND i.updated_at &gt; ap.created_at
+            WHERE ap.signal_type = 'BUY'
+              AND ap.created_at &gt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
+        ) eval_q
+        WHERE eval_q.rn = 1
     </select>
 
     <select id="getLeadStocksByIndustryName" resultType="string">
@@ -180,7 +187,7 @@
     <select id="getNextLeadersByDate" resultType="map">
         SELECT * FROM ai_next_leaders 
         WHERE DATE(captured_at) = #{date} 
-        ORDER BY total_score DESC, captured_at DESC, stock_code ASC 
+        ORDER BY total_score DESC, id ASC 
         LIMIT 10
     </select>
 

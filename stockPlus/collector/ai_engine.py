@@ -61,8 +61,67 @@ def resolve_ensemble_weights(config):
     return tuple(weights)
 
 
-def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0, mkt_ret_5d_map=None, default_mkt_ret_5d=0.0):
-    """단일 종목 시계열(과거 -> 최근 정렬)에 대해 16개 정상 시계열 피처 산출"""
+def build_exchange_date_index_map(conn, start_yyyymmdd, end_yyyymmdd):
+    """[v60.9] 학습·NextLeaders·블랙박스 공용 거래소 달력(주말·market_holidays 제외) 인덱스 맵"""
+    from datetime import datetime as _dt_e, timedelta as _td_e
+    holidays = set()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DATE_FORMAT(holiday_date, '%Y%m%d') FROM market_holidays")
+            holidays = {str(r[0]) for r in cur.fetchall() if r[0]}
+    except Exception:
+        pass
+    out = {}
+    if not start_yyyymmdd or not end_yyyymmdd:
+        return out
+    try:
+        cur_d = _dt_e.strptime(str(start_yyyymmdd)[:8], '%Y%m%d').date()
+        end_d = _dt_e.strptime(str(end_yyyymmdd)[:8], '%Y%m%d').date()
+        idx = 0
+        while cur_d <= end_d:
+            ds = cur_d.strftime('%Y%m%d')
+            if cur_d.weekday() < 5 and ds not in holidays:
+                out[ds] = idx
+                idx += 1
+            cur_d += _td_e(days=1)
+    except Exception:
+        return {}
+    return out
+
+
+def build_market_regime_maps(inv_df=None, intra_df=None):
+    """[v60.8] 학습·NextLeaders·블랙박스 공용 시장 레짐(1d/5d 중앙값) 산출 — 확정 일봉 우선, 당일/결측은 장중 스냅샷 보완"""
+    frames = []
+    if intra_df is not None and len(intra_df) > 0:
+        a = intra_df[['stock_code', 'bsop_date', 'close_price']].copy()
+        a['_prio'] = 0
+        frames.append(a)
+    if inv_df is not None and len(inv_df) > 0:
+        b = inv_df[['stock_code', 'bsop_date', 'close_price']].copy()
+        b['_prio'] = 1
+        frames.append(b)
+    if not frames:
+        return {}, {}
+    m = pd.concat(frames, ignore_index=True)
+    m['bsop_date'] = m['bsop_date'].astype(str)
+    m['close_price'] = pd.to_numeric(m['close_price'], errors='coerce')
+    m = m.dropna(subset=['close_price'])
+    m = m[m['close_price'] > 0]
+    if m.empty:
+        return {}, {}
+    m = m.sort_values(['stock_code', 'bsop_date', '_prio']).drop_duplicates(
+        subset=['stock_code', 'bsop_date'], keep='last'
+    )
+    m['_r1'] = (m.groupby('stock_code')['close_price'].pct_change() * 100.0).replace([np.inf, -np.inf], np.nan).clip(-15.0, 15.0)
+    m['_r5'] = (m.groupby('stock_code')['close_price'].pct_change(5) * 100.0).replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
+    return (
+        m.groupby('bsop_date')['_r1'].median().fillna(0.0).to_dict(),
+        m.groupby('bsop_date')['_r5'].median().fillna(0.0).to_dict(),
+    )
+
+
+def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0, mkt_ret_5d_map=None, default_mkt_ret_5d=0.0, date_index_map=None):
+    """단일 종목 시계열(과거 -> 최근 정렬)에 대해 16개 정상 시계열 피처 산출 ([v60.7] 결측 거래일 점프 마스킹 지원)"""
     g = df.copy()
     for col in ['close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']:
         if col not in g.columns:
@@ -70,6 +129,24 @@ def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0, mkt_ret_5d
         g[col] = pd.to_numeric(g[col], errors='coerce').fillna(0.0).astype(float)
 
     g['ret_1d'] = (g['close_price'].pct_change() * 100.0).replace([np.inf, -np.inf], 0.0).fillna(0.0).clip(-15.0, 15.0)
+    # [v60.7] 거래일 달력 기준 결측 구간을 건너뛴 수익률이 ret_1d/ret_5d로 혼입되지 않도록 마스킹
+    _gap_1d_bad = None
+    _gap_5d_bad = None
+    if 'bsop_date' in g.columns and len(g) > 1:
+        _ds = g['bsop_date'].astype(str)
+        if date_index_map is None and mkt_ret_map is not None and len(mkt_ret_map) > 10:
+            _sorted_d = sorted(str(k) for k in mkt_ret_map.keys())
+            date_index_map = {d: i for i, d in enumerate(_sorted_d)}
+        if date_index_map is not None:
+            _tidx = _ds.map(date_index_map)
+            _gap_1d_bad = (_tidx.diff() > 1).fillna(False)
+            _gap_5d_bad = (_tidx.diff(5) > 5).fillna(False)
+        else:
+            _dt = pd.to_datetime(_ds, format='%Y%m%d', errors='coerce')
+            _gap_1d_bad = (_dt.diff().dt.days > 4).fillna(False)
+            _gap_5d_bad = (_dt.diff(5).dt.days > 10).fillna(False)
+        g.loc[_gap_1d_bad, 'ret_1d'] = 0.0
+    g['_gap_1d_bad'] = _gap_1d_bad.values if _gap_1d_bad is not None else False
     ma5 = g['close_price'].rolling(5, min_periods=1).mean()
     ma20 = g['close_price'].rolling(20, min_periods=1).mean()
     g['ma5_ratio'] = ((g['close_price'] / ma5.replace(0, np.nan) - 1.0) * 100.0).fillna(0.0).clip(-20.0, 20.0)
@@ -103,14 +180,20 @@ def compute_stock_features(df, mkt_ret_map=None, default_mkt_ret=0.0, mkt_ret_5d
             g['mkt_ret_1d'] = float(default_mkt_ret)
     g['mkt_ret_1d'] = g['mkt_ret_1d'].clip(-10.0, 10.0)
     g['rs_1d'] = (g['ret_1d'] - g['mkt_ret_1d']).clip(-15.0, 15.0)
+    if _gap_1d_bad is not None:
+        g.loc[_gap_1d_bad, 'rs_1d'] = 0.0
 
-    # [v56.3] 100% 커버리지 신규 4피처 (A/B 검증 Top20% +29% 개선)
+    # [v56.3 / v60.7 / v60.8] 100% 커버리지 신규 4피처 (결측 거래일 5일 점프 및 상대수익률 마스킹 적용)
     ret_5d = (g['close_price'].pct_change(5) * 100.0).replace([np.inf, -np.inf], 0.0).fillna(0.0).clip(-30.0, 30.0)
+    if _gap_5d_bad is not None:
+        ret_5d = ret_5d.where(~_gap_5d_bad, 0.0)
     if mkt_ret_5d_map is not None and 'bsop_date' in g.columns:
         mkt_5d = g['bsop_date'].astype(str).map(mkt_ret_5d_map).fillna(default_mkt_ret_5d).astype(float)
     else:
         mkt_5d = float(default_mkt_ret_5d)
     g['mkt_rel_ret_5d'] = (ret_5d - mkt_5d).clip(-30.0, 30.0)
+    if _gap_5d_bad is not None:
+        g.loc[_gap_5d_bad, 'mkt_rel_ret_5d'] = 0.0
 
     smart_flow = g['foreign_net_buy'] + g['institution_net_buy']
     g['smart_persist_5d'] = (smart_flow > 0).astype(float).rolling(5, min_periods=1).mean()
@@ -356,7 +439,7 @@ class AIEngine:
     def get_ensemble_score_details(self, stock_code, curr_price, curr_f=0, curr_vol=0,
                                    curr_pgm=0, curr_inst=0, mkt_ret_1d=0.0,
                                    inv_df=None, intra_df=None, mkt_ret_map=None, mkt_ret_5d_map=None,
-                                   bar_date=None):
+                                   bar_date=None, date_index_map=None, cutoff_ts=None):
         """
         [v55.0] QLTX 4대 앙상블 (LSTM, TCN, PatchTST, XGB) 초과수익률 예측 추론 엔진
         - 공용 compute_stock_features()로 학습/추론 100% 동일 12피처 적용
@@ -374,16 +457,18 @@ class AIEngine:
             # 1. 과거 일별 데이터 로드 (사전 벌크 로드 우선, 없으면 DB 단건 조회)
             if inv_df is None and intra_df is None:
                 with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                    cursor.execute("""
+                    _inv_cutoff = f"AND bsop_date < '{str(cutoff_ts)[:10].replace('-', '')}'" if cutoff_ts else ""
+                    cursor.execute(f"""
                         SELECT bsop_date, close_price, foreign_net_buy, institution_net_buy, volume
                         FROM daily_stock_investor
-                        WHERE stock_code = %s
-                        ORDER BY bsop_date DESC LIMIT 25
+                        WHERE stock_code = %s {_inv_cutoff}
+                        ORDER BY bsop_date DESC LIMIT 75
                     """, (stock_code,))
                     inv_rows = cursor.fetchall()
                     inv_df = pd.DataFrame(inv_rows[::-1]) if inv_rows else pd.DataFrame()
 
-                    cursor.execute("""
+                    _cutoff_clause = f"AND captured_at <= '{cutoff_ts}'" if cutoff_ts else ""
+                    cursor.execute(f"""
                         SELECT DATE_FORMAT(h.captured_at, '%%Y%%m%%d') AS bsop_date,
                                h.price AS close_price, h.program_net_buy, h.volume
                         FROM stock_intraday_history h
@@ -391,10 +476,11 @@ class AIEngine:
                             SELECT MAX(id) AS max_id
                             FROM stock_intraday_history
                             WHERE stock_code = %s AND price > 0 AND volume > 0
-                              AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 50 DAY)
+                              AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 105 DAY)
+                              {_cutoff_clause}
                             GROUP BY DATE(captured_at)
                         ) t ON h.id = t.max_id
-                        ORDER BY h.captured_at DESC LIMIT 25
+                        ORDER BY h.captured_at DESC LIMIT 75
                     """, (stock_code,))
                     intra_rows = cursor.fetchall()
                     intra_df = pd.DataFrame(intra_rows[::-1]) if intra_rows else pd.DataFrame()
@@ -466,11 +552,18 @@ class AIEngine:
                 pad = pd.concat([past_df.iloc[[0]]] * (20 - len(past_df)), ignore_index=True)
                 past_df = pd.concat([pad, past_df], ignore_index=True)
 
-            # 2. 16개 공용 피처 계산 (학습과 100% 동일: mkt_ret_5d_map 전달)
-            past_df = compute_stock_features(past_df, mkt_ret_map=mkt_ret_map, default_mkt_ret=mkt_ret_1d, mkt_ret_5d_map=mkt_ret_5d_map)
+            # 2. 16개 공용 피처 계산 (학습과 100% 동일: mkt_ret_5d_map + date_index_map 전달)
+            past_df = compute_stock_features(
+                past_df, mkt_ret_map=mkt_ret_map, default_mkt_ret=mkt_ret_1d,
+                mkt_ret_5d_map=mkt_ret_5d_map, date_index_map=date_index_map,
+            )
             if mkt_ret_1d != 0.0:
                 past_df.loc[past_df.index[-1], 'mkt_ret_1d'] = float(np.clip(mkt_ret_1d, -10.0, 10.0))
-                past_df.loc[past_df.index[-1], 'rs_1d'] = float(np.clip(past_df.iloc[-1]['ret_1d'] - past_df.iloc[-1]['mkt_ret_1d'], -15.0, 15.0))
+                # [v60.9] 마지막 봉이 결측 거래일 점프인 경우 rs_1d 마스킹(0.0) 유지
+                if bool(past_df.iloc[-1].get('_gap_1d_bad', False)):
+                    past_df.loc[past_df.index[-1], 'rs_1d'] = 0.0
+                else:
+                    past_df.loc[past_df.index[-1], 'rs_1d'] = float(np.clip(past_df.iloc[-1]['ret_1d'] - past_df.iloc[-1]['mkt_ret_1d'], -15.0, 15.0))
 
             if self.input_size == len(FEATURE_COLS):
                 feat_cols = FEATURE_COLS

@@ -15,6 +15,7 @@ from ai_engine import (
     DEFAULT_ENSEMBLE_WEIGHTS,
     FEATURE_COLS,
     MODEL_DIR,
+    build_market_regime_maps,
     compute_stock_features,
     StockLSTM,
     StockTCN,
@@ -177,14 +178,63 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                 X20_new = _scale_seq3d(X20_gate_raw, sc)
                 X20_new_t = torch.FloatTensor(X20_new)
                 X5_new_t = X20_new_t[:, -5:, :]
-                new_ens = _calibrate_daily_ens(
-                    predict_batched(m_l, X5_new_t),
-                    predict_batched(m_t, X5_new_t),
-                    predict_batched(m_p, X20_new_t),
-                    m_x.predict(X20_new[:, -1, :]),
-                    d_gate, live_weights
-                )
+                p_new_l = predict_batched(m_l, X5_new_t)
+                p_new_t = predict_batched(m_t, X5_new_t)
+                p_new_p = predict_batched(m_p, X20_new_t)
+                p_new_x = m_x.predict(X20_new[:, -1, :])
+
+                # [v60.18 / v60.19] 추론 실패(NaN)/전체 상수/날짜별 전종목 동점 후보 원천 차단
+                for _mn, _arr in (('LSTM', p_new_l), ('TCN', p_new_t), ('PatchTST', p_new_p), ('XGB', p_new_x)):
+                    _a = np.asarray(_arr, dtype=np.float64)
+                    _fin = np.isfinite(_a)
+                    _fr = float(_fin.mean()) if len(_a) > 0 else 0.0
+                    _sd = float(np.std(_a[_fin])) if _fin.any() else 0.0
+                    if _fr < 0.95 or _sd < 1e-6:
+                        raise RuntimeError(f"Rejected candidate bundle (invalid {_mn} predictions: finite_ratio={_fr:.3f}, std={_sd:.6f})")
+                    _tmp_m = pd.DataFrame({'v': _a, 'd': d_gate})
+                    _sc_days = 0
+                    _var_days = 0
+                    for _, _dg in _tmp_m.groupby('d'):
+                        _gv = _dg['v'][np.isfinite(_dg['v'])]
+                        if len(_gv) >= 20:
+                            _sc_days += 1
+                            if float(np.std(_gv)) >= 1e-6:
+                                _var_days += 1
+                    if _sc_days > 0 and _var_days < max(1, int(np.ceil(_sc_days * 0.5))):
+                        raise RuntimeError(f"Rejected candidate bundle (cross-sectional constant {_mn}: var_days={_var_days}/{_sc_days})")
+
+                new_ens = _calibrate_daily_ens(p_new_l, p_new_t, p_new_p, p_new_x, d_gate, live_weights)
+                _ens_fin = np.isfinite(new_ens)
+                if (float(_ens_fin.mean()) if len(new_ens) > 0 else 0.0) < 0.95 or float(np.std(new_ens[_ens_fin])) < 1e-6:
+                    raise RuntimeError("Rejected candidate bundle (degenerate ensemble scores)")
+
+                # [v60.20] 최종 앙상블 점수에도 날짜별 횡단면 분산 및 최소 유효 채점일 검사 적용 (서로 상쇄돼 매일 동점인 후보 차단)
+                _ens_df = pd.DataFrame({'s': new_ens, 'd': d_gate})
+                _ens_sc_days = 0
+                _ens_var_days = 0
+                for _, _dg in _ens_df.groupby('d'):
+                    _gv = _dg['s'][np.isfinite(_dg['s'])]
+                    if len(_gv) >= 20:
+                        _ens_sc_days += 1
+                        if float(np.std(_gv)) >= 1e-6:
+                            _ens_var_days += 1
+                if _ens_sc_days == 0 or _ens_var_days < max(1, int(np.ceil(_ens_sc_days * 0.5))):
+                    raise RuntimeError(f"Rejected candidate bundle (cross-sectional constant ensemble: var_days={_ens_var_days}/{_ens_sc_days})")
+
+                def _calc_daily_top10_ret(_scores, _ys, _dates, k=10):
+                    _df = pd.DataFrame({'s': _scores, 'y': _ys, 'd': _dates})
+                    _rets = []
+                    for _, _grp in _df.groupby('d'):
+                        _gv = _grp[np.isfinite(_grp['s']) & np.isfinite(_grp['y'])]
+                        if len(_gv) < max(20, k) or float(np.std(_gv['s'])) < 1e-6:
+                            continue
+                        _rets.append(float(_gv.sort_values('s', ascending=False).head(k)['y'].mean()))
+                    return (float(np.mean(_rets)), len(_rets)) if _rets else (None, 0)
+
                 new_dic = _calc_daily_ic(new_ens, y_gate, d_gate)
+                new_top10, new_top10_days = _calc_daily_top10_ret(new_ens, y_gate, d_gate)
+                if new_top10_days == 0 or new_top10 is None:
+                    raise RuntimeError(f"Rejected candidate bundle (no scorable Top10 days: valid_days={new_top10_days})")
                 has_live = has_pointer or any(os.path.exists(os.path.join(live_dir, f)) for f in names)
                 allow_incompat = os.getenv('ALLOW_INCOMPAT_PROMOTE', '0') == '1'
                 if has_live:
@@ -223,9 +273,12 @@ def promote_staged_bundle(input_size, X20_gate_raw=None, y_gate=None, d_gate=Non
                                     d_gate, live_weights
                                 )
                                 old_dic = _calc_daily_ic(old_ens, y_gate, d_gate)
-                                print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f} (weights={tuple(round(w,2) for w in live_weights)}, n={len(y_gate):,})")
+                                old_top10, old_top10_days = _calc_daily_top10_ret(old_ens, y_gate, d_gate)
+                                print(f">>> [Promotion Gate] new_DailyIC={new_dic:+.4f} vs live_DailyIC={old_dic:+.4f} | new_Top10={new_top10:+.2f}% ({new_top10_days}d) vs live_Top10={old_top10 if old_top10 is not None else 0.0:+.2f}% ({old_top10_days}d) (weights={tuple(round(w,2) for w in live_weights)}, n={len(y_gate):,})")
                                 if new_dic < old_dic - 0.015:
-                                    raise RuntimeError(f"Rejected candidate bundle (regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
+                                    raise RuntimeError(f"Rejected candidate bundle (IC regression: new={new_dic:+.4f} < live={old_dic:+.4f} - 0.015)")
+                                if old_top10_days > 0 and old_top10 is not None and new_top10 < old_top10 - 0.25:
+                                    raise RuntimeError(f"Rejected candidate bundle (Top10 regression: new={new_top10:+.2f}% < live={old_top10:+.2f}% - 0.25%p)")
                     except RuntimeError:
                         raise
                     except Exception as ce:
@@ -316,12 +369,13 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
         how='outer',
         suffixes=('_intra', '_inv'),
     )
+    df['confirmed_close'] = pd.to_numeric(df['close_price_inv'], errors='coerce')
     df['close_price'] = pd.to_numeric(df['close_price_inv'].combine_first(df['close_price_intra']), errors='coerce')
     df['volume'] = pd.to_numeric(df['volume_inv'].combine_first(df['volume_intra']), errors='coerce')
     df['foreign_net_buy'] = pd.to_numeric(df['foreign_net_buy'], errors='coerce').fillna(0.0)
     df['institution_net_buy'] = pd.to_numeric(df['institution_net_buy'], errors='coerce').fillna(0.0)
     df['program_net_buy'] = pd.to_numeric(df['program_net_buy'], errors='coerce').fillna(0.0)
-    df = df[['stock_code', 'bsop_date', 'close_price', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']]
+    df = df[['stock_code', 'bsop_date', 'close_price', 'confirmed_close', 'volume', 'foreign_net_buy', 'institution_net_buy', 'program_net_buy']]
     df = df.dropna(subset=['close_price', 'volume'])
     df = df[(df['close_price'] > 0) & (df['volume'] > 0)]
     df = df.drop_duplicates(subset=['stock_code', 'bsop_date'], keep='last')
@@ -329,14 +383,8 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
 
     print(f">>> [Merged Data] Investor: {len(df_inv):,} | Intraday bars: {len(df_intra):,} | Unique bars: {len(df):,} | Stocks: {df['stock_code'].nunique()}")
 
-    # 1) 일별 유니버스 중앙값 1일/5일 수익률(시장 레짐) 산출
-    df['raw_ret_1d'] = df.groupby('stock_code')['close_price'].pct_change() * 100.0
-    df['raw_ret_1d'] = df['raw_ret_1d'].replace([np.inf, -np.inf], np.nan).clip(-15.0, 15.0)
-    mkt_ret_map = df.groupby('bsop_date')['raw_ret_1d'].median().fillna(0.0).to_dict()
-
-    df['raw_ret_5d'] = df.groupby('stock_code')['close_price'].pct_change(5) * 100.0
-    df['raw_ret_5d'] = df['raw_ret_5d'].replace([np.inf, -np.inf], np.nan).clip(-30.0, 30.0)
-    mkt_ret_5d_map = df.groupby('bsop_date')['raw_ret_5d'].median().fillna(0.0).to_dict()
+    # 1) [v60.9] 공용 build_market_regime_maps()로 시장 레짐(1d/5d 중앙값) 산출 — 운영 추론과 100% 동일 함수
+    mkt_ret_map, mkt_ret_5d_map = build_market_regime_maps(inv_df=df_inv, intra_df=df_intra)
 
     # 2) [v60.1] 운영 채점과 동일한 거래소 달력(주말 + market_holidays 제외) — 조회 실패 시 즉시 학습 중단
     from datetime import datetime as _dt_cal, timedelta as _td_cal
@@ -366,17 +414,29 @@ def load_and_build_aligned_dataset(seq_len=20, horizon=3):
             t3_date_map[d_str] = cur_d.strftime('%Y%m%d')
         except Exception:
             pass
-    close_lookup = df.set_index(['stock_code', 'bsop_date'])['close_price']
+    # [v60.7 / v60.8] T+3 정답은 확정 일봉(confirmed_close)만 사용 + 거래일 달력(주말·휴장일 제외)으로 결측일 점프 판정
+    confirmed_close_lookup = df.set_index(['stock_code', 'bsop_date'])['confirmed_close']
+    date_index_map = {}
+    if global_dates:
+        _cal_cur = _dt_cal.strptime(global_dates[0], '%Y%m%d').date()
+        _cal_end = _dt_cal.strptime(global_dates[-1], '%Y%m%d').date()
+        _idx = 0
+        while _cal_cur <= _cal_end:
+            _ds = _cal_cur.strftime('%Y%m%d')
+            if _cal_cur.weekday() < 5 and _ds not in holidays:
+                date_index_map[_ds] = _idx
+                _idx += 1
+            _cal_cur += _td_cal(days=1)
 
     feat_dfs = []
     for code, grp in df.groupby('stock_code', sort=False):
         if len(grp) < seq_len + horizon + 2:
             continue
-        g = compute_stock_features(grp, mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map)
+        g = compute_stock_features(grp, mkt_ret_map=mkt_ret_map, mkt_ret_5d_map=mkt_ret_5d_map, date_index_map=date_index_map)
         g['target_date'] = g['bsop_date'].map(t3_date_map)
-        t_closes = [close_lookup.get((code, td), np.nan) if isinstance(td, str) else np.nan for td in g['target_date']]
+        t_closes = [confirmed_close_lookup.get((code, td), np.nan) if isinstance(td, str) else np.nan for td in g['target_date']]
         t_closes_arr = np.asarray(t_closes, dtype=np.float64)
-        base_closes = g['close_price'].values.astype(np.float64)
+        base_closes = g['confirmed_close'].values.astype(np.float64)
         with np.errstate(divide='ignore', invalid='ignore'):
             raw_t3 = np.where((t_closes_arr > 0) & (base_closes > 0), (t_closes_arr - base_closes) / base_closes * 100.0, np.nan)
         g['raw_target_3d'] = np.clip(raw_t3, -20.0, 20.0)

@@ -486,14 +486,29 @@ def main():
                         policy['holiday'] = res['collect_on_holiday']
             finally: conn.close()
 
-            # [v60.3] 일요일 주간 AI 재학습·가중치 최적화는 collect_on_weekend 수집 정책과 무관하게 항상 실행
+            # [v60.3 / v60.19] 일요일 주간 가중치 최적화(재학습 전, 누적 T+3 표본 보유 번들 평가) -> 재학습 순서로 실행
             if now_weekday == 6:
                 iso_y, iso_w, _ = now.isocalendar()
                 week_key = f"{iso_y}-W{iso_w:02d}"
                 retrain_marker = f"[주말재학습처리:{week_key}]"
                 opt_marker = f"[주말가중치처리:{week_key}]"
 
-                # [v53.0 / v60.2] 일요일 20:30+ 주간 AI 재학습 (주차별 1회, 재학습 종료 직후 가중치 최적화 즉시 연계)
+                # 1) 일요일 20:30+ 차주 가중치 자동 최적화 (새 모델로 교체하기 전에 기존 번들의 T+3 성적 평가)
+                opt_due = ((now_hour, now_min) >= (20, 30)
+                           and last_weekly_opt_key != week_key
+                           and not already_logged_today(opt_marker, now_str))
+                if opt_due:
+                    mega.log_to_db("INFO", "[지능가동] 주말 AI 가중치 자동 최적화 시작 (재학습 전 기존 번들 T+3 평가)")
+                    opt_res = next_engine.optimize_weights()
+                    if opt_res == 'UPDATED':
+                        mega.log_to_db("INFO", f"[지능완료] {opt_marker} 주말 AI 가중치 자동 최적화 반영 성공")
+                    elif opt_res == 'KEPT':
+                        mega.log_to_db("INFO", f"[지능유지] {opt_marker} 주말 AI 가중치 표본 부족/IC<=0으로 기존 설정 유지")
+                    else:
+                        mega.log_to_db("ERROR", f"[지능실패] {opt_marker} 주말 AI 가중치 자동 최적화 실패 — 기존 설정 유지")
+                    last_weekly_opt_key = week_key
+
+                # 2) 가중치 최적화 직후 주간 AI 재학습 (주차별 1회, collect_on_weekend 정책 무관)
                 retrain_due = ((now_hour, now_min) >= (20, 30)
                                and last_weekly_retrain_key != week_key
                                and not already_logged_today(retrain_marker, now_str))
@@ -509,21 +524,6 @@ def main():
                         else:
                             mega.log_to_db("ERROR", f"[지능진화실패] {retrain_marker} 재학습 종료 후 모델 핫리로드 실패 — 로그/스테이징 확인 필요")
                     last_weekly_retrain_key = week_key
-
-                # [v19.4 / v60.2] 일요일 21:00+ 또는 재학습 직후 차주 가중치 자동 최적화 (21:05 하드컷 제거, 주차별 1회 보장)
-                opt_due = ((last_weekly_retrain_key == week_key or now_hour >= 21)
-                           and last_weekly_opt_key != week_key
-                           and not already_logged_today(opt_marker, now_str))
-                if opt_due:
-                    mega.log_to_db("INFO", "[지능가동] 주말 AI 가중치 자동 최적화 시작")
-                    opt_res = next_engine.optimize_weights()
-                    if opt_res == 'UPDATED':
-                        mega.log_to_db("INFO", f"[지능완료] {opt_marker} 주말 AI 가중치 자동 최적화 반영 성공")
-                    elif opt_res == 'KEPT':
-                        mega.log_to_db("INFO", f"[지능유지] {opt_marker} 주말 AI 가중치 표본 부족/IC<=0으로 기존 설정 유지")
-                    else:
-                        mega.log_to_db("ERROR", f"[지능실패] {opt_marker} 주말 AI 가중치 자동 최적화 실패 — 기존 설정 유지")
-                    last_weekly_opt_key = week_key
 
             # [v18.3] 주말(토:5, 일:6) 완전 정지 로직
             if now_weekday >= 5 and policy['weekend'] == 'N':
@@ -640,6 +640,7 @@ def main():
                         cur.execute("""
                             SELECT batch_id FROM stock_intraday_batch_log
                             WHERE batch_date = %s AND status = 'COMPLETED'
+                              AND total_saved >= 500
                               AND started_at >= CONCAT(%s, ' ', %s)
                               AND started_at < CONCAT(%s, ' ', %s)
                             ORDER BY started_at ASC LIMIT 1

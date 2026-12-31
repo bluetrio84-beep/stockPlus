@@ -91,13 +91,75 @@ class BlackBoxAnalyst:
         clean_code = str(stock_code).strip()
         try:
             with self.conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                # 1. 최근 분봉/체결 이력 조회
-                cursor.execute("SELECT price, volume, rsi, ma5, ma20, program_net_buy, obv FROM stock_intraday_history WHERE stock_code = %s ORDER BY id DESC LIMIT 50", (clean_code,))
+                # [v60.10] 종목 가격·시장 레짐·단건 추론 모두 당일 최신 COMPLETED(>=500) 배치 시각으로 고정
+                if not hasattr(self, '_mkt_ret_maps_cache'):
+                    _m1, _m5, _didx, _b_end_ts = {}, {}, {}, None
+                    try:
+                        import pandas as _pd_m
+                        from ai_engine import (
+                            build_market_regime_maps as _build_mkt_maps,
+                            build_exchange_date_index_map as _build_didx,
+                        )
+                        with self.conn.cursor(pymysql.cursors.DictCursor) as _mc:
+                            _b_end_clause = ""
+                            _inv_upper_sql = ""
+                            try:
+                                _mc.execute("""
+                                    SELECT finished_at FROM stock_intraday_batch_log
+                                    WHERE batch_date = CURDATE() AND status = 'COMPLETED' AND total_saved >= 500
+                                    ORDER BY finished_at DESC LIMIT 1
+                                """)
+                                _br = _mc.fetchone()
+                                if _br and _br.get('finished_at'):
+                                    _b_end_ts = _br['finished_at'].strftime('%Y-%m-%d %H:%M:%S')
+                                    _b_end_clause = f"AND captured_at <= '{_b_end_ts}'"
+                                    _inv_upper_sql = f"AND bsop_date < '{_b_end_ts[:10].replace('-', '')}'"
+                            except Exception:
+                                pass
+                            _mc.execute(f"""
+                                SELECT stock_code, bsop_date, close_price
+                                FROM daily_stock_investor
+                                WHERE bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 105 DAY), '%Y%m%d')
+                                  {_inv_upper_sql}
+                                ORDER BY stock_code, bsop_date ASC
+                            """)
+                            _inv_rows = _mc.fetchall()
+                            _mc.execute(f"""
+                                SELECT h.stock_code, DATE_FORMAT(h.captured_at, '%Y%m%d') AS bsop_date, h.price AS close_price
+                                FROM stock_intraday_history h
+                                JOIN (
+                                    SELECT MAX(id) AS max_id
+                                    FROM stock_intraday_history
+                                    WHERE captured_at >= DATE_SUB(CURDATE(), INTERVAL 55 DAY)
+                                      AND price > 0 AND volume > 0 {_b_end_clause}
+                                    GROUP BY stock_code, DATE(captured_at)
+                                ) t ON h.id = t.max_id
+                            """)
+                            _intra_rows = _mc.fetchall()
+                        _m1, _m5 = _build_mkt_maps(
+                            inv_df=_pd_m.DataFrame(_inv_rows) if _inv_rows else None,
+                            intra_df=_pd_m.DataFrame(_intra_rows) if _intra_rows else None,
+                        )
+                        _all_d = sorted(set(_m1.keys()))
+                        if _all_d:
+                            _didx = _build_didx(self.conn, _all_d[0], _all_d[-1])
+                    except Exception:
+                        pass
+                    self._mkt_ret_maps_cache = (_m1, _m5, _didx, _b_end_ts)
+                _mkt1_map, _mkt5_map, _date_idx_map, _b_end_ts = self._mkt_ret_maps_cache
+                _hist_cutoff = f"AND captured_at <= '{_b_end_ts}'" if _b_end_ts else ""
+                _inv_cutoff = f"AND bsop_date < '{_b_end_ts[:10].replace('-', '')}'" if _b_end_ts else ""
+                data["snapshot_mode"] = "BATCH_FIXED" if _b_end_ts else "NO_COMPLETED_BATCH"
+                # 1. 최근 분봉/체결 이력 조회 (완료 배치 시각 상한 고정)
+                cursor.execute(f"SELECT price, volume, rsi, ma5, ma20, program_net_buy, obv, captured_at FROM stock_intraday_history WHERE stock_code = %s {_hist_cutoff} ORDER BY id DESC LIMIT 50", (clean_code,))
                 history = cursor.fetchall()
+                _fallback_bar_date = None
                 if not history:
-                    cursor.execute("SELECT close_price AS current_price, volume, foreign_net_buy FROM daily_stock_investor WHERE stock_code = %s ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
+                    cursor.execute(f"SELECT bsop_date, close_price AS current_price, volume, foreign_net_buy FROM daily_stock_investor WHERE stock_code = %s {_inv_cutoff} ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
                     info = cursor.fetchone()
                     if not info: return data
+                    data["snapshot_mode"] = "FALLBACK_PREV_DAILY"
+                    _fallback_bar_date = str(info["bsop_date"])[:8] if info.get("bsop_date") else None
                     price, vol, f_buy = float(info["current_price"]), float(info["volume"]), float(info["foreign_net_buy"] or 0)
                     curr_obv = 0.0
                     curr_rsi = 50.0
@@ -110,10 +172,11 @@ class BlackBoxAnalyst:
                     vol = float(curr['volume'] or 0)
                     curr_obv = float(curr.get('obv') or 0)
                     curr_rsi = float(curr.get('rsi') or 50)
-                    # [v56.5] stock_supply_demand(2026-10-26 중단) 대신 최신 확정 수급(daily_stock_investor) 사용
-                    cursor.execute("SELECT foreign_net_buy FROM daily_stock_investor WHERE stock_code = %s ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
+                    # [v56.5 / v60.15] 배치 전일 확정 수급(daily_stock_investor) 사용
+                    cursor.execute(f"SELECT foreign_net_buy, institution_net_buy, individual_net_buy FROM daily_stock_investor WHERE stock_code = %s {_inv_cutoff} ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
                     ssd = cursor.fetchone()
                     f_buy = float(ssd['foreign_net_buy'] or 0) if ssd else 0.0
+                _bb_inv_row = ssd if (history and ssd) else (info if not history else None)
 
                 data["supply"]["foreign"] = int(f_buy)
                 data["rsi"] = curr_rsi
@@ -134,16 +197,59 @@ class BlackBoxAnalyst:
                 f_boost, f_tag = self.ai.get_financial_boost(clean_code)
                 if f_tag: tags.extend([t.strip() for t in f_tag.split(",") if t.strip()])
 
-                # 4. 프로그램 매매 가점 (P-Boost)
-                p_boost, p_tag = self.ai.get_program_boost(clean_code, vol, price)
+                # [v60.15] 배치 시각 고정 프로그램 3틱(history는 이미 _hist_cutoff 적용됨) + 일별 프로그램/OBV
+                _bb_pgm_vals = [float(r.get('program_net_buy') or 0) for r in (history[:5] if history else [])]
+                _bb_pgm_daily = []
+                _bb_obv_daily = []
+                try:
+                    cursor.execute(f"""
+                        SELECT h.obv, h.price, h.volume, h.program_net_buy, DATE(h.captured_at) AS d
+                        FROM stock_intraday_history h
+                        JOIN (
+                            SELECT MAX(id) AS max_id
+                            FROM stock_intraday_history
+                            WHERE stock_code = %s
+                              AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 18 DAY)
+                              {_hist_cutoff}
+                            GROUP BY DATE(captured_at)
+                        ) t ON h.id = t.max_id
+                        ORDER BY d ASC
+                    """, (clean_code,))
+                    _bb_obv_daily = cursor.fetchall() or []
+                    _bb_pgm_daily = [float(r.get('program_net_buy') or 0) for r in _bb_obv_daily][-5:][::-1]
+                except Exception:
+                    pass
+
+                # 4. 프로그램 매매 가점 (P-Boost) — 배치 시각 고정 틱 전달
+                p_boost, p_tag = self.ai.get_program_boost(clean_code, vol, price, preloaded_vals=_bb_pgm_vals[:3])
                 if p_tag: tags.extend([t.strip() for t in p_tag.split(",") if t.strip()])
 
-                # 5. 공매도/숏커버링 가점 (S-Boost)
-                s_boost, s_tag = self.ai.get_short_cover_boost(clean_code, price)
+                # 5. 공매도/숏커버링 가점 (S-Boost) — [v60.16] 배치 날짜 상한 고정
+                _bb_short_row = None
+                try:
+                    cursor.execute(f"""
+                        SELECT avg_short_price, total_short_ratio, short_ratio
+                        FROM daily_short_selling
+                        WHERE stock_code = %s AND avg_short_price > 0 {_inv_cutoff}
+                        ORDER BY bsop_date DESC LIMIT 1
+                    """, (clean_code,))
+                    _bb_short_row = cursor.fetchone()
+                except Exception:
+                    pass
+                s_boost, s_tag = self.ai.get_short_cover_boost(clean_code, price, preloaded_row=_bb_short_row)
                 if s_tag: tags.extend([t.strip() for t in s_tag.split(",") if t.strip()])
 
-                # 6. [v50.0] 초정밀 스마트머니 S-Score (단일 진실 공급원)
-                s_score, sm_tags = self.ai.get_smart_money_score(clean_code, price, vol, curr_obv)
+                # 6. [v50.0 / v60.16] 초정밀 스마트머니 S-Score — 배치 시각 고정 공매도·수급·OBV·프로그램·경과율(ref_dt) 전달
+                _bb_ref_dt = (history[0].get('captured_at') if (history and history[0].get('captured_at')) else _b_end_ts)
+                s_score, sm_tags = self.ai.get_smart_money_score(
+                    clean_code, price, vol, curr_obv,
+                    short_row=_bb_short_row,
+                    inv_row=_bb_inv_row,
+                    pgm_recent_vals=_bb_pgm_vals,
+                    pgm_daily_vals=_bb_pgm_daily,
+                    obv_daily_rows=_bb_obv_daily,
+                    ref_dt=_bb_ref_dt,
+                )
                 s_score = max(0.0, min(100.0, float(s_score))) # 0 ~ 100 바운드 완벽 보장 (음수 박멸)
                 if sm_tags: tags.extend([t.strip() for t in sm_tags.split(",") if t.strip()])
                 data["smart_money"] = round(s_score, 1)
@@ -154,23 +260,65 @@ class BlackBoxAnalyst:
                 elif s_score >= 65: algo_boost += 4.0
                 data["quant"] = round(max(0.0, min(100.0, q_base + algo_boost)), 1)
 
-                # 8. AI 모델 점수 (L, T, P, X)
-                scores = self.ai.get_ensemble_score_details(clean_code, price, 0, vol)
-                data["lstm"] = round(max(0.0, min(100.0, float(scores["lstm"]) + f_boost)), 1)
-                data["tcn"] = round(max(0.0, min(100.0, float(scores["tcn"]) + f_boost)), 1)
-                data["patchtst"] = round(max(0.0, min(100.0, float(scores.get("patchtst", 50.0)) + f_boost)), 1)
-                data["xgb"] = round(max(0.0, min(100.0, float(scores["xgb"]) + f_boost)), 1)
+                # 8. AI 모델 점수 (L, T, P, X) — [v60.13] 대체 일봉 시 bsop_date를 bar_date로 전달 (전일 종가 오늘 봉 복제 차단)
+                _bar_date_bb = (
+                    str(history[0]['captured_at'])[:10].replace('-', '')
+                    if (history and history[0].get('captured_at'))
+                    else _fallback_bar_date
+                )
+                scores = self.ai.get_ensemble_score_details(
+                    clean_code, price, 0, vol,
+                    mkt_ret_map=_mkt1_map, mkt_ret_5d_map=_mkt5_map,
+                    bar_date=_bar_date_bb, date_index_map=_date_idx_map,
+                    cutoff_ts=_b_end_ts,
+                )
+                ok_l = bool(scores.get("ok_lstm", False))
+                ok_t = bool(scores.get("ok_tcn", False))
+                ok_p = bool(scores.get("ok_patchtst", False))
+                ok_x = bool(scores.get("ok_xgb", False))
+                data["lstm"] = round(max(0.0, min(100.0, float(scores["lstm"]) + f_boost)), 1) if ok_l else 50.0
+                data["tcn"] = round(max(0.0, min(100.0, float(scores["tcn"]) + f_boost)), 1) if ok_t else 50.0
+                data["patchtst"] = round(max(0.0, min(100.0, float(scores.get("patchtst", 50.0)) + f_boost)), 1) if ok_p else 50.0
+                data["xgb"] = round(max(0.0, min(100.0, float(scores["xgb"]) + f_boost)), 1) if ok_x else 50.0
 
-                # 9. 동적 3축 가중합 산출 (Q + AI + S=20%)
+                # 9. 동적 3축 가중합 산출 (실패 모델 제외 재정규화, 전 모델 실패 시 규칙+S 전환)
                 w_q, w_ai, w_s = self.strategy_config["w_q"], self.strategy_config["w_ai"], self.strategy_config["w_s"]
                 w_l, w_t, w_p, w_x = self.strategy_config["w_l"], self.strategy_config["w_t"], self.strategy_config.get("w_p", 0.25), self.strategy_config["w_x"]
-                e_score = (data["lstm"] * w_l) + (data["tcn"] * w_t) + (data["patchtst"] * w_p) + (data["xgb"] * w_x)
-                final_score = (data["quant"] * w_q) + (e_score * w_ai) + (data["smart_money"] * w_s)
+                _active = [(data["lstm"], w_l, ok_l), (data["tcn"], w_t, ok_t), (data["patchtst"], w_p, ok_p), (data["xgb"], w_x, ok_x)]
+                _w_sum = sum(w for _, w, ok in _active if ok)
+                if _w_sum > 0:
+                    e_score = sum(s * w for s, w, ok in _active if ok) / _w_sum
+                    final_score = (data["quant"] * w_q) + (e_score * w_ai) + (data["smart_money"] * w_s)
+                else:
+                    _non_ai = w_q + w_s if (w_q + w_s) > 0 else 1.0
+                    final_score = (data["quant"] * (w_q / _non_ai)) + (data["smart_money"] * (w_s / _non_ai))
 
-                # 10. 52주 고점 기준 과열 필터링 (눌림목 구제)
-                cursor.execute("SELECT h52_price FROM stock_master WHERE stock_code=%s", (clean_code,))
-                h52_row = cursor.fetchone()
-                h52 = float(h52_row['h52_price']) if h52_row and h52_row.get('h52_price') and float(h52_row['h52_price']) > 0 else price
+                # 10. 52주 고점 기준 과열 필터링 ([v60.14] 배치 고정 시 stock_master.h52_price 제외, 배치 시점 이전 365일 실측 고가만 사용)
+                h52 = price
+                if _b_end_ts:
+                    cursor.execute(f"""
+                        SELECT MAX(price) AS max_p FROM stock_intraday_history
+                        WHERE stock_code = %s AND price > 0
+                          AND captured_at >= DATE_SUB(CURDATE(), INTERVAL 365 DAY)
+                          {_hist_cutoff}
+                    """, (clean_code,))
+                    _r1 = cursor.fetchone()
+                    if _r1 and _r1.get('max_p'):
+                        h52 = max(h52, float(_r1['max_p']))
+                    cursor.execute(f"""
+                        SELECT MAX(close_price) AS max_p FROM daily_stock_investor
+                        WHERE stock_code = %s AND close_price > 0
+                          AND bsop_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 365 DAY), '%Y%m%d')
+                          {_inv_cutoff}
+                    """, (clean_code,))
+                    _r2 = cursor.fetchone()
+                    if _r2 and _r2.get('max_p'):
+                        h52 = max(h52, float(_r2['max_p']))
+                else:
+                    cursor.execute("SELECT h52_price FROM stock_master WHERE stock_code=%s", (clean_code,))
+                    h52_row = cursor.fetchone()
+                    if h52_row and h52_row.get('h52_price') and float(h52_row['h52_price']) > 0:
+                        h52 = float(h52_row['h52_price'])
                 is_pullback = (price < h52 * 0.85)
 
                 if not is_pullback:
@@ -318,14 +466,14 @@ class BlackBoxAnalyst:
                 data["multiWhale"] = self.get_multi_whale_accumulation(clean_code)
 
                 # 공매도 평균단가
-                cursor.execute("SELECT avg_short_price FROM daily_short_selling WHERE stock_code=%s AND avg_short_price > 0 ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
+                cursor.execute(f"SELECT avg_short_price FROM daily_short_selling WHERE stock_code=%s AND avg_short_price > 0 {_inv_cutoff} ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
                 sd = cursor.fetchone()
                 short_avg = float(sd['avg_short_price'] or 0) if sd else 0.0
                 data["short_sentiment"]["avg_short_price"] = short_avg
                 data["short_sentiment"]["bonus"] = s_boost
 
-                # [v70.0] 수석 애널리스트 서사용 실측 팩트 지표 바인딩
-                cursor.execute("SELECT institution_net_buy FROM daily_stock_investor WHERE stock_code=%s ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
+                # [v70.0 / v60.14] 수석 애널리스트 서사용 실측 팩트 지표 바인딩 (배치 날짜 상한 적용)
+                cursor.execute(f"SELECT institution_net_buy FROM daily_stock_investor WHERE stock_code=%s {_inv_cutoff} ORDER BY bsop_date DESC LIMIT 1", (clean_code,))
                 inst_row = cursor.fetchone()
                 inst_buy = float(inst_row['institution_net_buy'] or 0) if inst_row else 0.0
 
@@ -514,6 +662,7 @@ class BlackBoxAnalyst:
                     "total_score": tot, "signalLabel": signal_label,
                     "radar": data['radar'], "reasoning": data['reason'] + [f"뉴스: {sentiment}"],
                     "hitRate": tot, "scenario": scenario_msg,
+                    "snapshotMode": data.get("snapshot_mode", "UNKNOWN"),
                     "deep": { "news": news_list[:6], "supply": data['supply'], "whale": data['whale'], "sector": data['sector'], "multiWhale": data['multiWhale'], "earnings": data['earnings'] }
                 }
                 user_insights[uid].append(insight_obj)

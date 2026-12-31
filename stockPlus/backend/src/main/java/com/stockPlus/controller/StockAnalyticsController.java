@@ -1446,10 +1446,13 @@ public class StockAnalyticsController {
                         double recom = toDouble(sr.get("priceAtRecom"));
                         row.put("t3Date", t3Date);
                         if (t3Close != null && t3Close > 0 && recom > 0) {
+                            double rawRet = ((t3Close - recom) / recom) * 100.0;
                             row.put("t3Close", t3Close);
-                            row.put("t3RetPct", round2(((t3Close - recom) / recom) * 100.0));
+                            row.put("t3RetPctRaw", rawRet);
+                            row.put("t3RetPct", round2(rawRet));
                         } else {
                             row.put("t3Close", null);
+                            row.put("t3RetPctRaw", null);
                             row.put("t3RetPct", null);
                         }
                         ruleTop10.add(row);

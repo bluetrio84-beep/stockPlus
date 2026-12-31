@@ -51,7 +51,160 @@
 
 # StockPlus Project Development Task - Phase 4 (Editor & UX Perfection) 🔥 🚀 💎
 
-## 🚀 최신 업데이트 현황 (v60.4) - 투자일지 게시판 폰트 크기(`22px` 등) 변경 시 본문 초기화 버그 수정 (`contentEditable` 리렌더 덮어쓰기 차단 · `extractContents()` 이미지/서식 보존) 🏆 ✅
+## 🚀 최신 업데이트 현황 (v60.20) - 최종 앙상블 날짜별 횡단면 분산 및 최소 Top10 채점일 검사 추가 (상쇄 동점 후보 승격 차단) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- 4개 모델 개별 검사뿐 아니라 **최종 앙상블(`new_ens`)**에도 날짜별 횡단면 분산(`var_days >= ceil(sc_days * 0.5)`) 검사 추가.
+- `_calc_daily_top10_ret()`가 `(mean_ret, valid_days)`를 반환하도록 변경해 `valid_days == 0`일 때 `0.0`으로 통과하지 않고 **`RuntimeError`로 승격 차단**.
+- *(구조적 후속 과제: `industry_quotes` 스냅샷 이력 테이블 분리 및 승격 게이트 Q+AI+S 종합 점수 리플레이는 별도 설계로 분리.)*
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.19) - `getAiHitRate` `i.id` SQL 오류 수정 · 날짜별 상수 후보 승격 차단 · 번들 디렉터리 ID 기반 가중치 격리 및 재학습 전 최적화 실행 🏆 ✅
+
+### 1. [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml)
+- `getAiHitRate`에서 존재하지 않는 `i.id` 제거(`ORDER BY i.updated_at ASC, i.industry_name ASC`)로 SQL 실행 오류 해소.
+
+### 2. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- 4개 모델별 **날짜별 횡단면 분산(`std >= 1e-6`)** 검사 추가: 채점 가능일의 50% 이상에서 종목 구분이 불가능하면 승격 차단.
+- `_calc_daily_top10_ret()`에서 전 종목 동점인 날(`std < 1e-6`)을 제외해 행 순서 Top 10 선정 차단.
+
+### 3. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [main.py](file:///Projects/stockPlus/collector/main.py)
+- `_bundle_version_id()`로 실제 번들 디렉터리명(`v_YYYYMMDD_HHMMSS_PID`)을 우선 사용하고, 레거시 루트도 초 단위(`%Y%m%d-%H%M%S`)로 동일 분 충돌 차단.
+- 일요일 `20:30+` 스케줄 순서를 **기존 번들 T+3 가중치 최적화 → 주간 AI 재학습** 순서로 변경해 방금 교체된 빈 번들로 최적화가 소진되지 않도록 수정.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.18) - AI 승격 게이트·적중률·가중치 격리 4건 수정 (NaN/상수 후보 승격 차단 · Top10 T+3 성과 동시 검증 · 업종 AI 적중률 신호당 1회 사후 채점 · 현재 번들 전용 가중치 조정) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **NaN/상수 후보 승격 차단**: 4개 모델 각각 `finite_ratio >= 0.95` 및 `std >= 1e-6`, 앙상블 점수 유효성 검증 통과 시에만 비교·승격 진행(가짜 50점 폴백으로 DailyIC=0이 음수 IC 모델을 대체하는 문제 차단).
+- **Top 10 T+3 평균 수익률 동시 검증**: Daily IC(`>= live - 0.015`)와 더불어 `_calc_daily_top10_ret()`(`>= live - 0.25%p`)을 모두 통과해야 승격 허용.
+
+### 2. [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml)
+- **업종 AI 7일 적중률(`getAiHitRate`)**: `ROW_NUMBER()`로 각 `BUY` 신호(`ap.id`) 이후 최초 시세(`i.updated_at > ap.created_at`) 1건만 매칭해 이전 시세 혼입 및 중복 카운팅 차단.
+
+### 3. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- **현재 번들(`model_version`) 전용 가중치 조정**: `optimize_weights()`가 현재 활성 번들 버전(`QLTX-v56.4@YYYYMMDD-HHMM`)의 T+3 이력만 조회하도록 제한해 이전 모델 성적으로 현재 가중치가 덮어써지지 않도록 마감.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.17) - 스마트머니 최근 5거래일 평균 거래대금 조회 기준일을 배치 날짜(`ref_dt`)로 고정 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- `get_smart_money_score()`의 `avg_energy_5d` 조회에서 `DATE(NOW())` 대신 **`ref_dt` 기준 자정(`YYYY-MM-DD 00:00:00`)** 미만만 조회하도록 수정해, 다음 날 과거 배치를 재계산해도 배치 당일 거래대금이 평균에 섞이지 않도록 마감(`3.9 == 3.9`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.16) - 공매도 배치 날짜 상한 고정 & 거래대금 환산 장 경과율 원본 배치 시각(`ref_dt`) 적용 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- **공매도(`daily_short_selling`) 배치 날짜 상한**: `NextLeaderEngine.short_map`과 `BlackBoxAnalyst` 공매도 가점·스마트머니·서사 조회 모두 `bsop_date < batch_date` 상한 적용(당일 공매도 후행 적재 시 `8 → 21점` 변동 차단).
+- **장 경과율 원본 시각(`ref_dt`) 고정**: `_get_market_elapsed_ratio(ref_dt)`가 재계산 시각(`datetime.now()`) 대신 원본 배치 시각(`captured_at` / `_b_end_ts`)을 사용해 `09:50`과 `16:00` 재계산 결과가 동일하게 유지됨(`3.9 == 3.9`).
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.15) - 블랙박스 프로그램 가점·스마트머니·외국인 수급 배치 시각 고정 마감 🏆 ✅
+
+### 1. [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- `get_program_boost(..., preloaded_vals=_bb_pgm_vals[:3])`와 `get_smart_money_score(..., inv_row, pgm_recent_vals, pgm_daily_vals, obv_daily_rows)`에 모두 배치 시각(`_hist_cutoff` / `_inv_cutoff`)으로 고정된 데이터를 전달해 오후 순매수 틱 혼입(`0점 → 12.5점`)을 차단.
+- 외국인 수급(`foreign_net_buy`) 조회에도 `_inv_cutoff` 적용.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.14) - 블랙박스 과열 필터·기관 수급 시점 재현 마감 (`stock_master.h52_price` 제외, 배치 기준 365일 실측 고가 적용) 🏆 ✅
+
+### 1. [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- 배치 고정(`_b_end_ts` 존재) 시 `stock_master.h52_price` 대신 `stock_intraday_history` (`<= _b_end_ts`) + `daily_stock_investor` (`< batch_date`) 365일 실측 고가만 사용해 오전 배치 과열 감점 누수(`68 → 80`)를 차단.
+- 서사용 `institution_net_buy` 조회에도 `_inv_cutoff` 적용.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.13) - 종합 점수 시점 재현 완전 마감 (장중 `stock_master.h52_price` 혼입 차단 · 블랙박스 대체 일봉 `bar_date` 전달 · `snapshotMode` 저장) 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- 장중 회차(`b_end` 존재) 시 시점 제한 없는 `stock_master.h52_price`를 `h52_map`에 병합하지 않도록 차단.
+- `blackbox_analyst.py` 대체 일봉 조회 시 `bsop_date`를 읽어 `bar_date`로 전달(전일 종가 오늘 봉 복제 차단)하고, 최종 저장 `insight_obj`에 **`snapshotMode`** 필드를 영구 기록.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.12) - 종합 점수 시점 재현 마감 (52주 고가·스마트머니 최신 수급 상한 고정 · 블랙박스 대체 일봉 상한 및 `snapshot_mode` 기록) 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- `h52_map` 및 `inv_latest_map`의 `daily_stock_investor` 조회에도 **`{_inv_upper_sql}` (`bsop_date < batch_date`)**를 적용해 장 마감 후 재계산 시 과열 필터·스마트머니 점수가 달라지지 않도록 마감.
+- `blackbox_analyst.py` 대체 일봉 조회에도 `_inv_cutoff`를 적용하고 `snapshot_mode`(`BATCH_FIXED` / `FALLBACK_PREV_DAILY` / `NO_COMPLETED_BATCH`) 상태를 기록.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.11) - 장중 배치 재현 시 사후 확정 일봉 누수 차단 (`bsop_date < batch_date` 상한 고정) 🏆 ✅
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- 장중 회차(`b_end` / `cutoff_ts` 존재) 분석 및 리플레이 시 `daily_stock_investor` 조회에 **`bsop_date < batch_date`** 상한을 적용해, 장 마감 후 나중에 적재된 당일 확정 종가가 오전 틱을 덮어쓰는 사후 누수(`+2% → +10%`)를 원천 차단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.10) - 최종 분석 시점 통일 마감 (Next Leaders `mkt_ret_1d` 덮어쓰기 제거 · 블랙박스 종목 가격/시장 레짐/단건 추론 동일 완료 배치 시각 고정) 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- `get_ensemble_score_details()` 호출 시 `mkt_ret_1d=0.0`으로 변경해 공용 `build_market_regime_maps()`가 계산한 시장수익률(`mkt_ret_map`)을 별도 값으로 덮어쓰던 경로 제거.
+
+### 2. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- `get_ensemble_score_details()`에 `cutoff_ts=None` 옵션을 추가해 단건 `stock_intraday_history` 조회에도 배치 종료 시각 상한을 적용.
+- `blackbox_analyst.py`가 당일 최신 `COMPLETED`(`total_saved >= 500`) 배치의 `finished_at`을 종목 가격 조회·시장 레짐·단건 추론(`bar_date`, `cutoff_ts`) 전체에 동일하게 적용.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.9) - 공용 거래소 달력 운영 추론 연동 · 장중 덮어쓰기 시 `rs_1d` 결측 마스크 보존 · 학습 `build_market_regime_maps()` 통일 · 블랙박스 완료 배치 기준 정렬 🏆 ✅
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [train_model.py](file:///Projects/stockPlus/collector/train_model.py) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- **공용 거래소 달력(`build_exchange_date_index_map`)**: `train_model.py`뿐 아니라 `NextLeaderEngine`·`BlackBoxAnalyst` 모두 `market_holidays` 제외 거래소 달력 인덱스를 `get_ensemble_score_details(..., date_index_map=...)`로 전달.
+- **장중 `mkt_ret_1d` 덮어쓰기 시 결측 마스크 유지**: `compute_stock_features()` 내부 `_gap_1d_bad` 플래그를 참조해, 마지막 봉이 결측 거래일 점프면 `mkt_ret_1d` 덮어쓰기 후에도 **`rs_1d = 0.0`**을 유지.
+- **3경로 동일 시장 레짐 함수 & 배치 기준 시각**: `train_model.py`도 자체 `pct_change()` 대신 **`build_market_regime_maps()`**를 직접 호출하고, `blackbox_analyst.py`도 당일 최신 **`COMPLETED`(`total_saved >= 500`)** 배치 `finished_at` 상한을 적용해 Next Leaders와 기준 시각을 맞춤.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.8) - 거래소 달력 결측 피처 마스킹(`rs_1d`·`mkt_rel_ret_5d` 포함) & 학습·NextLeaders·블랙박스 공용 시장 레짐(`build_market_regime_maps`) 통일 🏆 ✅
+
+### 1. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **`train_model.py` 거래소 달력 인덱스**: 전 종목 수집 누락일도 포함되도록 `global_dates` 대신 주말·`market_holidays` 제외 **거래소 달력**으로 `date_index_map` 생성.
+- **상대강도 결측 마스킹**: `compute_stock_features()`에서 `_gap_1d_bad` 시 `ret_1d`뿐 아니라 **`rs_1d=0.0`**, `_gap_5d_bad` 시 `ret_5d`뿐 아니라 **`mkt_rel_ret_5d=0.0`**으로 동시 마스킹(시장수익률 +5% 날 결측 종목의 가짜 `-5%` 상대강도 차단).
+
+### 2. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py) · [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py) · [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- **공용 `build_market_regime_maps()`**: 확정 일봉(`daily_stock_investor`) 우선 + 당일/결측은 장중 스냅샷(`stock_intraday_history`) 보완으로 시장 1d/5d 수익률 중앙값 출처를 세 경로 모두 100% 통일.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.7) - AI 학습·추론 데이터 일관성 4건 수정 (확정 일봉 전용 T+3 라벨 · 결측 거래일 점프 마스킹 · 단건 조회 75거래일 확대 · 블랙박스 시장 1d/5d 레짐 전달 및 `ok_*` 실패 모델 제외) 🏆 ✅
+
+### 1. [train_model.py](file:///Projects/stockPlus/collector/train_model.py)
+- **확정 종가 전용 T+3 라벨**: `daily_stock_investor`의 `confirmed_close`를 별도 보존해 장중 미확정 틱 가격이 T+3 정답으로 혼입되는 문제 차단.
+
+### 2. [ai_engine.py](file:///Projects/stockPlus/collector/ai_engine.py)
+- **결측 거래일 점프 마스킹**: `compute_stock_features()`에 `date_index_map` 기반 거래일 간격 검사를 추가해 결측 거래일을 건너뛴 수익률이 `ret_1d`/`ret_5d`로 들어가지 않도록 `0.0` 마스킹.
+- **단건 조회 이력 확대**: `get_ensemble_score_details()` 단건 쿼리 `LIMIT 25` → **`LIMIT 75` (`INTERVAL 105 DAY`)**로 확대해 배치 분석과 MA20/RSI 피처 일치화.
+
+### 3. [blackbox_analyst.py](file:///Projects/stockPlus/collector/blackbox_analyst.py)
+- **시장 레짐 1d/5d 캐시 전달**: `daily_stock_investor` 기반 `mkt_ret_map`·`mkt_ret_5d_map`을 1회 캐시해 단건 호출에 전달.
+- **실패 모델 제외 재정규화**: `ok_lstm`/`ok_tcn`/`ok_patchtst`/`ok_xgb`를 확인해 실패 모델을 가중합에서 제외하고(전부 실패 시 `quant + smart_money` 정규화 전환), 실패값 50에 `f_boost`가 더해지는 문제 차단.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.5) - Codex 11차 잔여 경계 4건 마감 (AI/규칙 후보 임계치 동일화 · 관리자/KIS 동점 정렬 `id ASC` · 규칙 추천 `t3RetPctRaw` 보존 · `OPEN_0940` 스케줄러 `total_saved >= 500` 통일) 🏆 ✅
+
+### 1. [next_leader_engine.py](file:///Projects/stockPlus/collector/next_leader_engine.py)
+- `rule_candidates`에도 AI 후보와 동일한 최소 기준(`rule_only_score >= min_threshold or s_score >= 85.0`)을 적용해 AI=50 시 후보 종목 수와 순위가 완전히 일치하도록 마감.
+- **[v60.6] 상한(100) 클램프 후 RSI 감점 순서 완전 통일**: AI 전 모델 실패 경로에서도 `rule_base = max(0, min(100, ...))` 후 `* rsi_mult`로 계산해 운영 점수와 비교 기준(`90.00 == 90.00`) 오차 0.00 마감.
+
+### 2. [main.py](file:///Projects/stockPlus/collector/main.py)
+- `_has_completed_batch_in_window()`에 `AND total_saved >= 500`을 추가해 구형 300건 완료 배치가 뒤의 정상 800건 배치를 가리는 문제 차단.
+
+### 3. [StockAnalyticsController.java](file:///Projects/stockPlus/backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java) · [AiPaperTradingMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AiPaperTradingMapper.xml) · [AdminMapper.xml](file:///Projects/stockPlus/backend/src/main/resources/mapper/AdminMapper.xml)
+- `getLeaderAiContrib()`의 `ruleTop10` 행에도 `t3RetPctRaw`를 보존해 `+0.001%` 소폭 상승 종목이 승률에서 누락되지 않도록 마감.
+- KIS·관리자 조회 정렬을 `ORDER BY total_score DESC, id ASC`로 변경해 원점수 정렬 순서(삽입 순) 보존.
+
+---
+
+## 🚀 이전 업데이트 현황 (v60.4) - 투자일지 게시판 폰트 크기(`22px` 등) 변경 시 본문 초기화 버그 수정 (`contentEditable` 리렌더 덮어쓰기 차단 · `extractContents()` 이미지/서식 보존) 🏆 ✅
 
 ### 1. [InvestmentJournal.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal.jsx) · [InvestmentJournal_Desktop.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Desktop.jsx) · [InvestmentJournal_Mobile.jsx](file:///Projects/stockPlus/frontend/src/components/InvestmentJournal_Mobile.jsx)
 - **원인 1 (본문 통째 소실)**: 편집용 `contentEditable` 영역에 `dangerouslySetInnerHTML={{ __html: selectedNote.content }}`가 걸려 있어, `applyFontSizePx()` → `scheduleDraftSave()` → `setDraftSavedAt()` 리렌더 시 에디터 DOM이 이전 `selectedNote.content`(신규 글은 빈 문자열)로 덮어써짐.
