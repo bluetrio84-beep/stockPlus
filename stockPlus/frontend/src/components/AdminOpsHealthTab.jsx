@@ -201,23 +201,6 @@ export default function AdminOpsHealthTab({ onError }) {
             {runningAction === 'cache' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
             ETF · 공시 · 뉴스 캐시 비우기
           </button>
-
-          <button
-            type="button"
-            disabled={!!runningAction}
-            onClick={() => {
-              if (!window.confirm('Docker 빌드 캐시와 미사용(dangling) 이미지만 정리합니다.\n운영 DB 볼륨과 실행 중인 컨테이너는 절대 건드리지 않습니다.\n진행할까요?')) return;
-              runAction(
-                'docker',
-                '/api/admin/ops/docker-cleanup',
-                (d) => `Docker 찌꺼기 정리 완료 · 확보 ${d.gainedGb ?? 0}GB (남은 여유 ${d.freeAfterGb ?? '-'}GB) · 빌드캐시: ${d.builderSummary || '-'} / 이미지: ${d.imageSummary || '-'}`
-              );
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-black shadow"
-          >
-            {runningAction === 'docker' ? <Loader2 size={14} className="animate-spin" /> : <HardDrive size={14} />}
-            도커 찌꺼기 정리 (볼륨 제외)
-          </button>
         </div>
 
         {actionMsg && (

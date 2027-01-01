@@ -183,14 +183,21 @@ public class SystemMonitoringService {
         Map<String, Object> res = new LinkedHashMap<>();
         try {
             String out = runCmd(Arrays.asList("docker", "builder", "prune", "-af"));
+            String imgOut = runCmd(Arrays.asList("docker", "image", "prune", "-f"));
             String totalLine = "정리 완료";
             for (String line : out.split("\n")) {
                 if (line.trim().startsWith("Total:")) {
                     totalLine = line.trim();
                 }
             }
+            String imgLine = "";
+            for (String line : imgOut.split("\n")) {
+                if (line.toLowerCase().contains("reclaimed space")) {
+                    imgLine = " / 이미지 " + line.trim();
+                }
+            }
             res.put("status", "SUCCESS");
-            res.put("message", "Docker 빌드 캐시 정리 완료 (" + totalLine + ")");
+            res.put("message", "Docker 빌드 캐시 정리 완료 (" + totalLine + imgLine + ")");
             res.put("dockerDf", getDockerBuildCacheInfo());
             res.put("disk", getDiskUsage());
         } catch (Exception e) {

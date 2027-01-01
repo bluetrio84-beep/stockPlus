@@ -1,4 +1,11 @@
-## 🚀 최신 업데이트 현황 (v62.8) - `시스템 관리` `API 가이드` 제거 · `운영 점검` 탭(도커 찌꺼기 정리 포함) · `tMuxHub` `v1.6.0` 동기화 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.9) - `운영 점검` 중복 도커 정리 버튼 제거(`장애관리` 통합) · `DEBUG` 로그 오탐 제거 🏆 ✅
+
+- **중복 버튼 통합**: `운영 점검`의 `도커 찌꺼기 정리` 버튼 및 `/api/admin/ops/docker-cleanup`을 제거하고, 기존 **`장애관리 → 빌드 캐시 정리`**([SystemMonitoringService.java](backend/src/main/java/com/stockPlus/service/SystemMonitoringService.java))가 `docker builder prune -af` + `docker image prune -f`(볼륨 제외)를 함께 수행하도록 일원화했다.
+- **로그 오탐 방지**: [AdminController.java](backend/src/main/java/com/stockPlus/controller/AdminController.java)의 `collector_logs` 조회 조건을 `IN ('ERROR', 'WARN')` → `<> 'INFO'`로 바꿔 `DEBUG` SQL 로그가 `ERROR` 키워드 필터에 잡히지 않도록 수정했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.8) - `시스템 관리` `API 가이드` 제거 · `운영 점검` 탭(도커 찌꺼기 정리 포함) · `tMuxHub` `v1.6.0` 동기화 🏆 ✅
 
 - **백엔드 운영 점검 API** ([AdminController.java](backend/src/main/java/com/stockPlus/controller/AdminController.java), [StockMasterService.java](backend/src/main/java/com/stockPlus/service/StockMasterService.java), [NaverService.java](backend/src/main/java/com/stockPlus/service/NaverService.java)):
   - `GET /api/admin/ops/health`: 디스크/JVM 메모리, Docker 회수 가능 용량(`Build Cache`/`Images`), `stock_master` 시총 `0`·영문 코드 종목 수, 핵심 7개 테이블 건수 및 최신 적재 시각, 신정 `US_NFP` 오류 점검, 최근 `collector_logs` `ERROR/WARN` 10건 조회.

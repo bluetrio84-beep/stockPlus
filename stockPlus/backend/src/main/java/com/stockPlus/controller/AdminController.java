@@ -318,12 +318,12 @@ public class AdminController {
         }
         res.put("calendarCheck", calendarCheck);
 
-        // 최근 수집기 ERROR / WARN 로그 TOP 10
+        // 최근 수집기 ERROR / WARN 로그 TOP 10 (DEBUG SQL 오탐 방지를 위해 INFO 제외 조건 사용)
         List<Map<String, Object>> recentErrors = new ArrayList<>();
         try {
             recentErrors = jdbcTemplate.queryForList(
                 "SELECT id, log_level, message, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at " +
-                "FROM collector_logs WHERE log_level IN ('ERROR', 'WARN') ORDER BY id DESC LIMIT 10"
+                "FROM collector_logs WHERE log_level <> 'INFO' ORDER BY id DESC LIMIT 10"
             );
         } catch (Exception e) {
             log.warn("Ops health recentErrors error: {}", e.getMessage());
@@ -376,30 +376,6 @@ public class AdminController {
         return res;
     }
 
-    /**
-     * Docker 빌드 캐시 및 dangling 이미지 안전 정리 (볼륨/운영 DB 절대 제외)
-     */
-    @PostMapping("/ops/docker-cleanup")
-    public Map<String, Object> cleanupDockerJunk(org.springframework.security.core.Authentication authentication) {
-        validateAdmin(authentication);
-        Map<String, Object> res = new LinkedHashMap<>();
-        java.io.File root = new java.io.File("/");
-        long freeBefore = root.getFreeSpace();
-
-        String builderOut = runSafeDockerCmd("docker", "builder", "prune", "-f");
-        String imageOut = runSafeDockerCmd("docker", "image", "prune", "-f");
-
-        long freeAfter = root.getFreeSpace();
-        long gainedBytes = Math.max(0L, freeAfter - freeBefore);
-
-        res.put("status", "OK");
-        res.put("gainedGb", Math.round((gainedBytes / 1_073_741_824.0) * 100.0) / 100.0);
-        res.put("freeAfterGb", Math.round((freeAfter / 1_073_741_824.0) * 10.0) / 10.0);
-        res.put("builderSummary", extractReclaimedLine(builderOut));
-        res.put("imageSummary", extractReclaimedLine(imageOut));
-        return res;
-    }
-
     private Map<String, Object> readDockerSystemDf() throws Exception {
         Map<String, Object> out = new LinkedHashMap<>();
         Process proc = new ProcessBuilder("docker", "system", "df", "--format", "{{.Type}}|{{.Size}}|{{.Reclaimable}}")
@@ -424,32 +400,6 @@ public class AdminController {
             }
         }
         return out;
-    }
-
-    private String runSafeDockerCmd(String... cmd) {
-        try {
-            Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            String raw = new String(proc.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            boolean finished = proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS);
-            if (!finished) {
-                proc.destroyForcibly();
-                return "timeout";
-            }
-            return raw;
-        } catch (Exception e) {
-            log.warn("Docker cleanup cmd failed ({}): {}", String.join(" ", cmd), e.getMessage());
-            return "error: " + e.getMessage();
-        }
-    }
-
-    private String extractReclaimedLine(String output) {
-        if (output == null || output.isBlank()) return "정리할 항목 없음";
-        for (String line : output.split("\\r?\\n")) {
-            if (line.toLowerCase().contains("reclaimed space") || line.toLowerCase().contains("total:")) {
-                return line.trim();
-            }
-        }
-        return "완료";
     }
 
     // --- 0.1 사용자 관리 (Full Restore v17.9) ---
