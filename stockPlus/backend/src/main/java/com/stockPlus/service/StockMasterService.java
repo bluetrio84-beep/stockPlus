@@ -88,12 +88,12 @@ public class StockMasterService {
                     if (stocks == null || stocks.isEmpty()) break;
 
                     for (Map<String, Object> s : stocks) {
-                        String code = String.valueOf(s.getOrDefault("itemCode", "")).trim();
+                        String code = String.valueOf(s.getOrDefault("itemCode", "")).trim().toUpperCase();
                         String name = String.valueOf(s.getOrDefault("stockName", "")).trim();
                         String endType = String.valueOf(s.getOrDefault("stockEndType", "")).toLowerCase();
 
-                        if (!code.matches("\\d{6}") || name.isEmpty()) continue;
-                        if ("etf".equals(endType) || "etn".equals(endType) || name.contains("ETF") || name.contains("ETN")) {
+                        if (!code.matches("[0-9A-Z]{6}") || name.isEmpty()) continue;
+                        if (!"stock".equals(endType) || name.contains("ETF") || name.contains("ETN")) {
                             continue;
                         }
 

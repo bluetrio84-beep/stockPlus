@@ -1159,7 +1159,7 @@ public class KisStockService {
      * KIS API(FHKST01010600)로 종목별 실시간 매수/매도 상위 5대 거래원 및 외국계 합계를 조회합니다.
      */
     public Mono<Map<String, Object>> fetchTraders(String stockCode) {
-        if (stockCode == null || !stockCode.matches("\\d{6}")) {
+        if (stockCode == null || !stockCode.trim().matches("[0-9A-Za-z]{6}")) {
             return Mono.just(Collections.emptyMap());
         }
         String token = kisAuthService.getAccessToken();

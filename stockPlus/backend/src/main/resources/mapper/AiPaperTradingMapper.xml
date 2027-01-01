@@ -115,7 +115,7 @@
             WHERE d1.bsop_date = (SELECT MAX(bsop_date) FROM daily_stock_investor)
         ) sd ON sm.stock_code COLLATE utf8mb4_unicode_ci = sd.stock_code COLLATE utf8mb4_unicode_ci
         WHERE LENGTH(sm.stock_code) = 6
-          AND sm.stock_code REGEXP '^[0-9]{6}$'
+          AND sm.stock_code REGEXP '^[0-9][0-9A-Za-z]{5}$'
         ORDER BY COALESCE(sd.foreign_net_buy, 0) + COALESCE(sd.institution_net_buy, 0) DESC, sm.stock_code ASC
         LIMIT 12
     </select>
@@ -130,7 +130,7 @@
         FROM ai_next_leaders nl
         WHERE DATE(nl.captured_at) = CURDATE()
           AND LENGTH(nl.stock_code) = 6
-          AND nl.stock_code REGEXP '^[0-9]{6}$'
+          AND nl.stock_code REGEXP '^[0-9][0-9A-Za-z]{5}$'
           AND nl.price_at_recom &gt; 0
         ORDER BY nl.total_score DESC, nl.id ASC
         LIMIT 30

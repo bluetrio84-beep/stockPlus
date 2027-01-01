@@ -233,7 +233,7 @@
          LEFT JOIN company_financials cf
            ON sm.stock_code = cf.stock_code AND cf.report_year = YEAR(NOW())
          WHERE LENGTH(sm.stock_code) = 6
-           AND sm.stock_code REGEXP '^[0-9]{6}$'
+           AND sm.stock_code REGEXP '^[0-9][0-9A-Za-z]{5}$'
            AND cf.stock_code IS NULL
          LIMIT 80)
     </select>

@@ -1,4 +1,14 @@
-## 🚀 최신 업데이트 현황 (v62.5) - `ETF 레이더` 순위 컬럼 · 네이버 조회조건(`운용 자산` 포함 7종) · `운용자산` 컬럼 통일 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.6) - KRX 영문 혼합 신규상장주(`0158J0` 등) 전체 허용 및 `stock_master` 동기화 🏆 ✅
+
+- **원인**: [StockMasterService.java](backend/src/main/java/com/stockPlus/service/StockMasterService.java) `syncListedStocksFromNaver()`가 `\\d{6}`(숫자 6자리)만 허용해 `제논(0158J0)`·`엠디에스코리아(0159M0)`·`다비오(0012G0)` 등 KRX 영문 혼합 신규상장주 100여 종목이 통째로 건너뛰어지고 있었다.
+- **수정**:
+  - `StockMasterService.java`: `[0-9A-Z]{6}` + `"stock".equals(endType)` 필터로 변경해 영문 혼합 일반주만 안전하게 수집(ETF/ETN 제외).
+  - `KisStockService.java`: `fetchTraders()`(거래원) 코드 검증을 `[0-9A-Za-z]{6}`으로 완화.
+  - `AdminMapper.xml`·`AiPaperTradingMapper.xml`: SQL `REGEXP`를 `^[0-9][0-9A-Za-z]{5}$`로 변경해 재무 동기화 및 AI 매매 후보·추적 대상에 신규 영문 코드 종목이 정상 포함되도록 수정.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.5) - `ETF 레이더` 순위 컬럼 · 네이버 조회조건(`운용 자산` 포함 7종) · `운용자산` 컬럼 통일 🏆 ✅
 
 - **백엔드 공식 랭킹 API**: `NaverService.java`에 `fetchEtfRanking(type)`(5분 캐시, KIS 쿼터 0회)을 추가하고, `StockDashboardController.java`에 `GET /api/dashboard/etf/ranking?type=...`을 연결했다. 네이버 `stockSecurity/etfs/v3/domestic` 및 `aggregate/domesticPopularEtf`로 **운용 자산(`aum`)·거래대금 상위(`priceTop`)·인기 종목(`popular`)·1개월 수익률(`return1m`)·3개월 수익률(`return3m`)·6개월 수익률(`return6m`)·거래량 상위(`trading`)** TOP 100 및 실제 1/3/6개월 수익률·운용자산·유형(`etfType`)을 제공한다.
 - **프론트엔드 UX**: [EtfDashboard.jsx](frontend/src/components/EtfDashboard.jsx)에 네이버와 동일한 순서의 **네모박스 + 조회조건 버튼 7종**(`운용 자산`·`거래대금 상위`·`인기 종목`·`1개월 수익률`·`3개월 수익률`·`6개월 수익률`·`거래량 상위`), **순위(`1·2·3` 메달 강조) 컬럼**, **`운용자산` 컬럼명 통일**(모달 `운용자산(순자산)` 포함)을 반영했다.
