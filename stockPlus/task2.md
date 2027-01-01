@@ -1,4 +1,10 @@
-## 🚀 최신 업데이트 현황 (v62.9) - `운영 점검` 중복 도커 정리 버튼 제거(`장애관리` 통합) · `DEBUG` 로그 오탐 제거 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.10) - `BALANCED` 전략 모드 추천 컷 `65.0 → 60.0` 일관화 🏆 ✅
+
+- [collector/ai_engine.py](collector/ai_engine.py): `STRATEGY_MODE_CONFIG['BALANCED']`의 추천 최소 점수 컷(`min_threshold`)을 기존 폴백 흔적 `65.0`에서 `NEUTRAL(AI 40%)`과 일관된 **`60.0`**으로 조정했다. (`STABLE 65.0 / NEUTRAL 60.0 / BALANCED 60.0 / AGGRESSIVE 55.0 / DEEP_AI 55.0`)
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.9) - `운영 점검` 중복 도커 정리 버튼 제거(`장애관리` 통합) · `DEBUG` 로그 오탐 제거 🏆 ✅
 
 - **중복 버튼 통합**: `운영 점검`의 `도커 찌꺼기 정리` 버튼 및 `/api/admin/ops/docker-cleanup`을 제거하고, 기존 **`장애관리 → 빌드 캐시 정리`**([SystemMonitoringService.java](backend/src/main/java/com/stockPlus/service/SystemMonitoringService.java))가 `docker builder prune -af` + `docker image prune -f`(볼륨 제외)를 함께 수행하도록 일원화했다.
 - **로그 오탐 방지**: [AdminController.java](backend/src/main/java/com/stockPlus/controller/AdminController.java)의 `collector_logs` 조회 조건을 `IN ('ERROR', 'WARN')` → `<> 'INFO'`로 바꿔 `DEBUG` SQL 로그가 `ERROR` 키워드 필터에 잡히지 않도록 수정했다.
