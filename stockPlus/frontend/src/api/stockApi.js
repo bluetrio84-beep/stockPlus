@@ -198,6 +198,21 @@ export async function fetchMarketCalendarDisclosures() {
     return await safeFetch('api/dashboard/market-calendar-disclosures');
 }
 
+export async function fetchStockDisclosures(stockCode, pageSize = 30) {
+    if (!stockCode) return [];
+    const data = await safeFetch(`api/dashboard/stocks/${encodeURIComponent(stockCode)}/disclosures?pageSize=${pageSize}`);
+    return Array.isArray(data) ? data : [];
+}
+
+export async function fetchEtfList() {
+    return await safeFetch('api/dashboard/etf/list');
+}
+
+export async function fetchEtfDetail(stockCode) {
+    if (!stockCode) return null;
+    return await safeFetch(`api/dashboard/etf/${encodeURIComponent(stockCode)}/detail`);
+}
+
 // 종합 시장 인사이트(AI 요약) 수동 갱신 (Gemini 3.5 Flash 호출)
 export async function refreshMarketInsight() {
     try {

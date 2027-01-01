@@ -21,6 +21,7 @@ import AiInsightDetail from "./components/AiInsightDetail";
 import AiPaperTrading from "./components/AiPaperTrading";
 import InvestmentJournal from "./components/InvestmentJournal";
 import MarketCapRankings from "./components/MarketCapRankings";
+import EtfDashboard from "./components/EtfDashboard";
 import RealEstateDashboard from "./components/RealEstateDashboard";
 import Layout from './components/Layout';
 import Login from './components/Login';
@@ -58,6 +59,7 @@ function App() {
         <Route path="/stock/:stockCode" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/summary" element={<ProtectedRoute><WatchlistSummary /></ProtectedRoute>} />
         <Route path="/market-cap" element={<ProtectedRoute><MarketCapRankings /></ProtectedRoute>} />
+        <Route path="/etf" element={<ProtectedRoute><EtfDashboard /></ProtectedRoute>} />
         <Route path="/real-estate" element={<ProtectedRoute><RealEstateDashboard /></ProtectedRoute>} />
         <Route path="/keywords" element={<ProtectedRoute><AiKeywordManager /></ProtectedRoute>} />
         <Route path="/notes" element={<ProtectedRoute><InvestmentJournal /></ProtectedRoute>} />

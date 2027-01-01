@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { fetchStockAnalysis, fetchStockInvestors, fetchStockTraders, addToWatchlist } from '../api/stockApi';
+import { fetchStockAnalysis, fetchStockInvestors, fetchStockTraders, fetchStockDisclosures, addToWatchlist } from '../api/stockApi';
 import { isKosdaq } from '../utils/stockUtils';
 
 /**
@@ -9,6 +9,8 @@ export const useStockWidget = (stock, currentPeriod) => {
   const [activeTab, setActiveTab] = useState('chart'); 
   const [investorsData, setInvestorsData] = useState({ items: [] });
   const [traderData, setTraderData] = useState(null); // [v13] 거래원 수급 데이터
+  const [disclosures, setDisclosures] = useState([]);
+  const [disclosuresLoading, setDisclosuresLoading] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
   const [aiAnalysisContent, setAiAnalysisContent] = useState('');
   const [isAnalysing, setIsAnalysing] = useState(false);
@@ -118,6 +120,27 @@ export const useStockWidget = (stock, currentPeriod) => {
     loadTraderData();
   }, [activeTab, stock.code]);
 
+  // 종목별 공식 공시 로딩 (공시 탭 활성화 시 조회)
+  useEffect(() => {
+    let cancelled = false;
+    const loadDisclosures = async () => {
+      const code = stock.code || stock.stockCode;
+      if (!code || activeTab !== 'disclosures') return;
+      setDisclosuresLoading(true);
+      try {
+        const list = await fetchStockDisclosures(code, 30);
+        if (!cancelled) setDisclosures(Array.isArray(list) ? list : []);
+      } catch (e) {
+        console.error(">>> [Logic] Disclosure Load Error:", e);
+        if (!cancelled) setDisclosures([]);
+      } finally {
+        if (!cancelled) setDisclosuresLoading(false);
+      }
+    };
+    loadDisclosures();
+    return () => { cancelled = true; };
+  }, [activeTab, stock.code]);
+
   // AI 분석 제어
   const handleAiAnalysis = () => {
     if (isAnalysing) return;
@@ -180,7 +203,7 @@ export const useStockWidget = (stock, currentPeriod) => {
   }, [processedChartData]);
 
   return {
-    activeTab, setActiveTab, investorsData, traderData, dailyPrices, isDataLoaded, setIsDataLoaded,
+    activeTab, setActiveTab, investorsData, traderData, disclosures, disclosuresLoading, dailyPrices, isDataLoaded, setIsDataLoaded,
     processedChartData, smaData,
     showAiModal, setShowAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal,
     showWatchlistMenu, setShowWatchlistMenu, watchlistAdding, watchlistAddedGroup, handleAddToWatchlist

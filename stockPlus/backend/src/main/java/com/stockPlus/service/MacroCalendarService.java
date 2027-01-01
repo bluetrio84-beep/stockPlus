@@ -106,13 +106,21 @@ public class MacroCalendarService {
                 upserted++;
             }
 
-            // 미국 비농업 고용보고서: 매월 첫째 금요일
+            // 미국 비농업 고용보고서: 매월 첫째 금요일 (단, 1월 1일 신정 등 미국 연방 휴장일이면 둘째 금요일로 순연)
             LocalDate nfp = baseMonth.with(TemporalAdjusters.dayOfWeekInMonth(1, DayOfWeek.FRIDAY));
+            if (nfp.getMonthValue() == 1 && nfp.getDayOfMonth() == 1) {
+                nfp = nfp.plusWeeks(1);
+            }
             if (!nfp.isBefore(today)) {
                 upsertEvent(nfp + "_US_NFP", nfp, "22:30 KST", "미국",
                         "미국 비농업 고용보고서 & 실업률", "HIGH", "RULE", "", "");
                 upserted++;
             }
+            // 잘못 생성된 1월 1일 신정 NFP 행 제거
+            LocalDate jan1 = LocalDate.of(baseMonth.getYear(), 1, 1);
+            try {
+                jdbcTemplate.update("DELETE FROM macro_calendar_events WHERE event_key = ?", jan1 + "_US_NFP");
+            } catch (Exception ignored) {}
         }
 
         // 2. 주요 확정 거시·증시 앵커 일정 (연말 및 2027년 1분기 — 동일 날짜에 FEED가 있으면 FEED가 덮어씀)

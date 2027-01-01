@@ -16,6 +16,7 @@ const LayoutMobile = ({ logic }) => {
         { name: '트레이딩', path: '/trading', icon: BarChart2 },
         { name: '관심종목 요약', path: '/summary', icon: Sparkles },
         { name: '증시 동향', path: '/market-cap', icon: TrendingUp },
+        { name: 'ETF 레이더', path: '/etf', icon: Layers },
         { name: '부동산 현황', path: '/real-estate', icon: Building2 },
         { name: 'AI 키워드 관리', path: '/keywords', icon: Tag },
         { name: '투자 일지', path: '/notes', icon: Book },

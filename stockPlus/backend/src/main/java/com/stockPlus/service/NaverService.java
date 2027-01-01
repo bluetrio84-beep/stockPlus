@@ -43,6 +43,10 @@ public class NaverService {
     private volatile long realEstateNewsCachedAtMs = 0L;
     private volatile List<Map<String, Object>> cachedDisclosures = Collections.emptyList();
     private volatile long disclosuresCachedAtMs = 0L;
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.Map.Entry<Long, List<Map<String, Object>>>> stockDisclosureCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile Map<String, Object> cachedEtfList = Collections.emptyMap();
+    private volatile long etfListCachedAtMs = 0L;
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.Map.Entry<Long, Map<String, Object>>> etfDetailCache = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long MAIN_NEWS_CACHE_TTL_MS = 5 * 60 * 1000L;
 
     // 네이버 뉴스 pubDate 포맷 예시: "Tue, 04 Feb 2026 14:30:00 +0900" (RFC 1123)
@@ -337,6 +341,345 @@ public class NaverService {
             log.warn("Failed to fetch core disclosures: {}", e.getMessage());
         }
         return cachedDisclosures;
+    }
+
+    /**
+     * 네이버 모바일 공식 종목별 공시 API를 조회합니다. (API 키 불필요, 5분 종목별 캐시)
+     */
+    public List<Map<String, Object>> fetchStockDisclosures(String stockCode, int pageSize) {
+        if (stockCode == null || !stockCode.trim().matches("[0-9A-Za-z]{6}")) {
+            return Collections.emptyList();
+        }
+        String code = stockCode.trim().toUpperCase();
+        int safeSize = Math.max(5, Math.min(50, pageSize));
+        long now = System.currentTimeMillis();
+        java.util.Map.Entry<Long, List<Map<String, Object>>> cached = stockDisclosureCache.get(code);
+        if (cached != null && (now - cached.getKey()) < MAIN_NEWS_CACHE_TTL_MS) {
+            return cached.getValue();
+        }
+        List<Map<String, Object>> list = new ArrayList<>();
+        try {
+            WebClient webClient = webClientBuilder.build();
+            String response = webClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .scheme("https")
+                            .host("m.stock.naver.com")
+                            .path("/api/stock/" + code + "/disclosure")
+                            .queryParam("pageSize", safeSize)
+                            .queryParam("page", 1)
+                            .build())
+                    .header("User-Agent", "Mozilla/5.0")
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
+            if (response != null && !response.isBlank()) {
+                JsonNode root = objectMapper.readTree(response);
+                if (root.isArray()) {
+                    for (JsonNode n : root) {
+                        String id = n.path("disclosureId").asText("");
+                        String title = cleanText(n.path("title").asText(""));
+                        String rawDt = n.path("datetime").asText("");
+                        String author = cleanText(n.path("author").asText(""));
+                        if (title.isEmpty()) continue;
+                        String fmtDt = rawDt.length() >= 16
+                                ? rawDt.substring(0, 10).replace("-", ".") + " " + rawDt.substring(11, 16)
+                                : rawDt.replace("T", " ");
+                        String[] tagInfo = classifyDisclosureTag(title);
+                        Map<String, Object> item = new java.util.LinkedHashMap<>();
+                        item.put("id", id);
+                        item.put("title", title);
+                        item.put("datetime", fmtDt);
+                        item.put("author", author.isEmpty() ? "DART" : author);
+                        item.put("tag", tagInfo[0]);
+                        item.put("tone", tagInfo[1]);
+                        item.put("url", id.isEmpty()
+                                ? "https://m.stock.naver.com/domestic/stock/" + code + "/notice"
+                                : "https://m.stock.naver.com/domestic/stock/" + code + "/notice/" + id);
+                        list.add(item);
+                    }
+                }
+            }
+            if (!list.isEmpty()) {
+                stockDisclosureCache.put(code, java.util.Map.entry(now, Collections.unmodifiableList(list)));
+            }
+            return list;
+        } catch (Exception e) {
+            log.warn("Failed to fetch stock disclosures for {}: {}", code, e.getMessage());
+            return cached != null ? cached.getValue() : Collections.emptyList();
+        }
+    }
+
+    private String[] classifyDisclosureTag(String title) {
+        if (title.contains("유상증자") || title.contains("감자")) return new String[]{"유증", "danger"};
+        if (title.contains("전환사채") || title.contains("신주인수권부사채") || title.contains("교환사채")) return new String[]{"CB/BW", "danger"};
+        if (title.contains("소송") || title.contains("횡령") || title.contains("배임") || title.contains("거래정지") || title.contains("상장폐지") || title.contains("관리종목")) return new String[]{"주의", "danger"};
+        if (title.contains("공급계약") || title.contains("수주") || title.contains("단일판매")) return new String[]{"수주", "positive"};
+        if (title.contains("자기주식") || title.contains("자사주") || title.contains("배당")) return new String[]{"주주환원", "positive"};
+        if (title.contains("잠정실적") || title.contains("영업(잠정)") || title.contains("매출액또는손익구조")) return new String[]{"실적", "positive"};
+        if (title.contains("타법인주식") || title.contains("합병") || title.contains("분할") || title.contains("양수") || title.contains("양도")) return new String[]{"M&A", "info"};
+        if (title.contains("정정")) return new String[]{"정정", "warn"};
+        return new String[]{"공시", "neutral"};
+    }
+
+    /**
+     * 네이버 공개 ETF 전체 목록 API 조회 (CP949 디코딩, KIS 쿼터 미사용, 5분 캐시)
+     */
+    public Map<String, Object> fetchEtfList() {
+        long now = System.currentTimeMillis();
+        if (!cachedEtfList.isEmpty() && (now - etfListCachedAtMs) < MAIN_NEWS_CACHE_TTL_MS) {
+            return cachedEtfList;
+        }
+        try {
+            byte[] rawBytes = webClientBuilder.clone()
+                    .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
+                    .build().get()
+                    .uri("https://finance.naver.com/api/sise/etfItemList.nhn")
+                    .header("User-Agent", "Mozilla/5.0")
+                    .retrieve()
+                    .bodyToMono(byte[].class)
+                    .block();
+            if (rawBytes == null || rawBytes.length == 0) {
+                return cachedEtfList;
+            }
+            String jsonStr = new String(rawBytes, java.nio.charset.Charset.forName("MS949"));
+            JsonNode arr = objectMapper.readTree(jsonStr).path("result").path("etfItemList");
+            if (!arr.isArray()) {
+                return cachedEtfList;
+            }
+
+            List<Map<String, Object>> items = new ArrayList<>();
+            Map<String, Integer> countsByCategory = new java.util.LinkedHashMap<>();
+            long totalAmount = 0L;
+            long levAmount = 0L, inv2xAmount = 0L;
+            double levRate = 0.0, inv2xRate = 0.0;
+
+            for (JsonNode n : arr) {
+                String code = n.path("itemcode").asText("").trim();
+                String name = cleanText(n.path("itemname").asText(""));
+                if (code.isEmpty() || name.isEmpty()) continue;
+                int tabCode = n.path("etfTabCode").asInt(7);
+                long nowVal = n.path("nowVal").asLong(0L);
+                long changeVal = n.path("changeVal").asLong(0L);
+                double changeRate = n.path("changeRate").asDouble(0.0);
+                double nav = n.path("nav").asDouble(0.0);
+                double disparity = (nav > 0 && nowVal > 0)
+                        ? Math.round(((nowVal - nav) / nav) * 10000.0) / 100.0
+                        : 0.0;
+                double ret3m = n.has("threeMonthEarnRate") && !n.path("threeMonthEarnRate").isNull()
+                        ? Math.round(n.path("threeMonthEarnRate").asDouble(0.0) * 100.0) / 100.0
+                        : 0.0;
+                long quant = n.path("quant").asLong(0L);
+                long amount = n.path("amonut").asLong(0L); // 백만원 단위 (네이버 원본 오타 키: amonut)
+                long marketSum = n.path("marketSum").asLong(0L); // 억원 단위
+
+                String category = mapEtfCategory(tabCode);
+                boolean isDividend = name.contains("배당") || name.contains("커버드콜") || name.contains("인컴") || name.contains("월배당");
+                countsByCategory.merge(category, 1, Integer::sum);
+                if (isDividend) countsByCategory.merge("배당·커버드콜", 1, Integer::sum);
+                totalAmount += amount;
+
+                if ("122630".equals(code)) {
+                    levAmount = amount;
+                    levRate = changeRate;
+                } else if ("252670".equals(code)) {
+                    inv2xAmount = amount;
+                    inv2xRate = changeRate;
+                }
+
+                Map<String, Object> item = new java.util.LinkedHashMap<>();
+                item.put("code", code);
+                item.put("name", name);
+                item.put("category", category);
+                item.put("isDividend", isDividend);
+                item.put("nowVal", nowVal);
+                item.put("changeVal", changeVal);
+                item.put("changeRate", changeRate);
+                item.put("nav", Math.round(nav * 100.0) / 100.0);
+                item.put("disparityRate", disparity);
+                item.put("return3m", ret3m);
+                item.put("volume", quant);
+                item.put("amount", amount);
+                item.put("marketCap", marketSum);
+                item.put("summary", buildEtfOneLiner(name, category, isDividend));
+                items.add(item);
+            }
+
+            Map<String, Object> sentiment = new java.util.LinkedHashMap<>();
+            long pairSum = levAmount + inv2xAmount;
+            sentiment.put("leverageCode", "122630");
+            sentiment.put("leverageName", "KODEX 레버리지");
+            sentiment.put("leverageAmount", levAmount);
+            sentiment.put("leverageRate", levRate);
+            sentiment.put("inverseCode", "252670");
+            sentiment.put("inverseName", "KODEX 200선물인버스2X");
+            sentiment.put("inverseAmount", inv2xAmount);
+            sentiment.put("inverseRate", inv2xRate);
+            sentiment.put("leverageSharePct", pairSum > 0 ? Math.round((levAmount * 1000.0) / pairSum) / 10.0 : 50.0);
+
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            result.put("totalCount", items.size());
+            result.put("totalAmount", totalAmount);
+            result.put("updatedAt", java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+            result.put("countsByCategory", countsByCategory);
+            result.put("sentiment", sentiment);
+            result.put("items", items);
+
+            cachedEtfList = result;
+            etfListCachedAtMs = now;
+            return result;
+        } catch (Exception e) {
+            log.warn("Failed to fetch ETF list: {}", e.getMessage());
+            return cachedEtfList;
+        }
+    }
+
+    /**
+     * 네이버 공개 ETF 상세 분석 API (설명·기초지수·총보수·분배율·자금유입·구성종목 TOP10·수급)
+     */
+    public Map<String, Object> fetchEtfDetail(String stockCode) {
+        if (stockCode == null || !stockCode.trim().matches("[0-9A-Za-z]{6}")) {
+            return Collections.emptyMap();
+        }
+        String code = stockCode.trim().toUpperCase();
+        long now = System.currentTimeMillis();
+        java.util.Map.Entry<Long, Map<String, Object>> cached = etfDetailCache.get(code);
+        if (cached != null && (now - cached.getKey()) < MAIN_NEWS_CACHE_TTL_MS) {
+            return cached.getValue();
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("code", code);
+        try {
+            WebClient wc = webClientBuilder.clone()
+                    .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
+                    .build();
+            String analysisRaw = wc.get()
+                    .uri("https://m.stock.naver.com/api/stock/" + code + "/etfAnalysis")
+                    .header("User-Agent", "Mozilla/5.0")
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
+            if (analysisRaw != null && !analysisRaw.isBlank()) {
+                JsonNode d = objectMapper.readTree(analysisRaw);
+                out.put("name", cleanText(d.path("itemName").asText("")));
+                out.put("summary", cleanText(d.path("etfSummary").asText("")));
+                out.put("issuerName", cleanText(d.path("issuerName").asText("")));
+                out.put("baseIndex", cleanText(d.path("etfBaseIndex").asText("")));
+                out.put("listedDate", d.path("listedDate").asText(""));
+                out.put("marketValue", d.path("marketValue").asText("-"));
+                out.put("totalNav", d.path("totalNav").asText("-"));
+                out.put("nav", d.path("nav").asDouble(0.0));
+                out.put("deviationSign", d.path("deviationSign").asText(""));
+                out.put("deviationRate", d.path("deviationRate").asDouble(0.0));
+                out.put("totalFee", d.path("totalFee").asDouble(0.0));
+                out.put("chaseErrorRate", d.path("chaseErrorRate").asDouble(0.0));
+
+                JsonNode div = d.path("dividend");
+                if (div.isObject()) {
+                    Map<String, Object> divMap = new java.util.LinkedHashMap<>();
+                    divMap.put("yieldTtm", div.path("dividendYieldTtm").asDouble(0.0));
+                    divMap.put("perShareTtm", div.path("dividendPerShareTtm").asLong(0L));
+                    divMap.put("countThisYear", div.path("dividendCountThisYear").asInt(0));
+                    divMap.put("months", div.path("dividendMonthThisYear").asText(""));
+                    out.put("dividend", divMap);
+                }
+
+                JsonNode inflow = d.path("cumulativeNetInflowList");
+                if (inflow.isObject()) {
+                    Map<String, Object> infMap = new java.util.LinkedHashMap<>();
+                    infMap.put("refDate", inflow.path("referenceDate").asText(""));
+                    infMap.put("d1", inflow.path("cumulativeNetInflow1d").asText("-"));
+                    infMap.put("w1", inflow.path("cumulativeNetInflow1w").asText("-"));
+                    infMap.put("m1", inflow.path("cumulativeNetInflow1m").asText("-"));
+                    infMap.put("m3", inflow.path("cumulativeNetInflow3m").asText("-"));
+                    infMap.put("y1", inflow.path("cumulativeNetInflow1y").asText("-"));
+                    out.put("netInflow", infMap);
+                }
+
+                List<Map<String, Object>> holdings = new ArrayList<>();
+                JsonNode hArr = d.path("etfTop10MajorConstituentAssets");
+                if (hArr.isArray()) {
+                    for (JsonNode h : hArr) {
+                        Map<String, Object> hm = new java.util.LinkedHashMap<>();
+                        hm.put("seq", h.path("seq").asInt(0));
+                        hm.put("code", h.path("itemCode").asText(""));
+                        hm.put("name", cleanText(h.path("itemName").asText("")));
+                        hm.put("weight", h.path("etfWeight").asText(""));
+                        holdings.add(hm);
+                    }
+                }
+                out.put("holdings", holdings);
+            }
+
+            // 최근 외인/기관 순매수 (integration API)
+            try {
+                String intRaw = wc.get()
+                        .uri("https://m.stock.naver.com/api/stock/" + code + "/integration")
+                        .header("User-Agent", "Mozilla/5.0")
+                        .retrieve()
+                        .bodyToMono(String.class)
+                        .block();
+                if (intRaw != null && !intRaw.isBlank()) {
+                    JsonNode trends = objectMapper.readTree(intRaw).path("dealTrendInfos");
+                    List<Map<String, Object>> deals = new ArrayList<>();
+                    if (trends.isArray()) {
+                        for (int i = 0; i < Math.min(5, trends.size()); i++) {
+                            JsonNode t = trends.get(i);
+                            Map<String, Object> dm = new java.util.LinkedHashMap<>();
+                            dm.put("date", t.path("bizdate").asText(""));
+                            dm.put("foreign", t.path("foreignerPureBuyQuant").asText("0"));
+                            dm.put("organ", t.path("organPureBuyQuant").asText("0"));
+                            dm.put("individual", t.path("individualPureBuyQuant").asText("0"));
+                            dm.put("closePrice", t.path("closePrice").asText("0"));
+                            deals.add(dm);
+                        }
+                    }
+                    out.put("dealTrends", deals);
+                }
+            } catch (Exception ignored) {}
+
+            if (out.size() > 1) {
+                etfDetailCache.put(code, java.util.Map.entry(now, out));
+            }
+            return out;
+        } catch (Exception e) {
+            log.warn("Failed to fetch ETF detail for {}: {}", code, e.getMessage());
+            return cached != null ? cached.getValue() : out;
+        }
+    }
+
+    private String mapEtfCategory(int tabCode) {
+        return switch (tabCode) {
+            case 1 -> "국내지수";
+            case 2 -> "업종·테마";
+            case 3 -> "레버리지·인버스";
+            case 4 -> "해외주식";
+            case 5 -> "원자재";
+            case 6 -> "채권·금리";
+            default -> "기타·혼합";
+        };
+    }
+
+    private String buildEtfOneLiner(String name, String category, boolean isDividend) {
+        if (name.contains("인버스2X") || name.contains("곱버스")) return "기초지수 하락 시 2배 수익을 노리는 하락 베팅 ETF";
+        if (name.contains("인버스")) return "기초지수 하락 시 수익이 나는 헤지·하락 대응 ETF";
+        if (name.contains("레버리지")) return "기초지수 일간 변동률을 2배로 추종하는 공격형 ETF";
+        if (name.contains("커버드콜")) return "기초자산 보유 + 콜옵션 매도로 높은 월 분배금을 노리는 ETF";
+        if (name.contains("머니마켓") || name.contains("CD금리") || name.contains("KOFR")) return "단기 자금을 주차해 하루 단위 금리 수익을 쌓는 파킹형 ETF";
+        if (name.contains("금현물") || name.contains("골드")) return "국제·국내 금 가격 흐름에 연동되는 안전자산 ETF";
+        if (name.contains("S&P500")) return "미국 대표 대형주 500개에 분산 투자하는 지수 ETF";
+        if (name.contains("나스닥100") || name.contains("나스닥")) return "미국 기술주 중심 대표 지수에 투자하는 해외 ETF";
+        if (name.contains("반도체") || name.contains("AI")) return "반도체·AI 밸류체인 핵심 기업에 집중 투자하는 테마 ETF";
+        if (name.contains("2차전지") || name.contains("배터리")) return "배터리·소재 관련 핵심 기업에 투자하는 테마 ETF";
+        if (isDividend) return "안정적 배당·분배 수익에 초점을 맞춘 인컴형 ETF";
+        return switch (category) {
+            case "국내지수" -> "국내 대표 주가지수 흐름을 그대로 추종하는 기본형 ETF";
+            case "업종·테마" -> "특정 산업·테마 주도주에 묶어 투자하는 섹터 ETF";
+            case "해외주식" -> "해외 주요 지수·테마에 원화로 간편 투자하는 ETF";
+            case "원자재" -> "금·원유 등 원자재 가격 변동에 연동되는 ETF";
+            case "채권·금리" -> "국채·회사채·금리 상품으로 안정성을 높인 채권형 ETF";
+            default -> "혼합·자산배분 전략으로 운용되는 ETF";
+        };
     }
 
     /**

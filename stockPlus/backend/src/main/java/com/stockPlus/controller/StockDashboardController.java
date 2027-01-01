@@ -35,6 +35,7 @@ public class StockDashboardController {
     private final StockDashboardService dashboardService;
     private final KisStockService kisStockService;
     private final KisRealtimeService kisRealtimeService;
+    private final com.stockPlus.service.NaverService naverService;
     private final com.stockPlus.mapper.AdminMapper adminMapper;
 
     // --- Watchlist (관심 종목) ---
@@ -273,6 +274,32 @@ public class StockDashboardController {
     @GetMapping("/market-calendar-disclosures")
     public Map<String, Object> getMarketCalendarAndDisclosures() {
         return dashboardService.getMarketCalendarAndDisclosures();
+    }
+
+    /**
+     * 종목별 공식 공시 목록을 조회합니다. (네이버 공식 공시 API 프록시, 5분 캐시)
+     */
+    @GetMapping("/stocks/{code}/disclosures")
+    public List<Map<String, Object>> getStockDisclosures(
+            @PathVariable String code,
+            @RequestParam(defaultValue = "30") int pageSize) {
+        return naverService.fetchStockDisclosures(code, pageSize);
+    }
+
+    /**
+     * 국내 전체 ETF 레이더 목록 및 레버리지/인버스 심리 지표를 조회합니다. (KIS 쿼터 0회, 5분 캐시)
+     */
+    @GetMapping("/etf/list")
+    public Map<String, Object> getEtfList() {
+        return naverService.fetchEtfList();
+    }
+
+    /**
+     * 개별 ETF 상세 분석(설명·기초지수·총보수·분배율·자금유입·구성종목 TOP10·수급)을 조회합니다.
+     */
+    @GetMapping("/etf/{code}/detail")
+    public Map<String, Object> getEtfDetail(@PathVariable String code) {
+        return naverService.fetchEtfDetail(code);
     }
 
     /**

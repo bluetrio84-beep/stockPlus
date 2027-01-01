@@ -1,4 +1,18 @@
-## 🚀 최신 업데이트 현황 (v62.2) - 데일리 매거진 08:25 장전 코스피·코스닥 `0.00%` 표시 버그 수정 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.4) - `ETF 레이더` 화면 신설 (`/etf`) · 미국 비농업 고용(NFP) 신정 휴장일 순연 수정 🏆 ✅
+
+- **ETF 레이더 (`/etf`)**: [EtfDashboard.jsx](frontend/src/components/EtfDashboard.jsx) 신설 및 [Layout_Desktop.jsx](frontend/src/components/Layout_Desktop.jsx)·[Layout_Mobile.jsx](frontend/src/components/Layout_Mobile.jsx) `증시 동향` 바로 아래에 추가했다. `NaverService.java`의 `fetchEtfList()`(MS949 디코딩, 1,200+개 ETF, 괴리율·3개월 수익률·레버리지 vs 인버스2X 심리 비율·쉬운 한 줄 설명)·`fetchEtfDetail()`(공식 `etfSummary`·기초지수·총보수·분배율/지급월·자금 유입·구성종목 TOP10·최근 외인/기관 수급)을 KIS 쿼터 0회로 연동한다.
+- **주요 증시 캘린더 수정**: `MacroCalendarService.java`에서 매월 첫째 금요일이 1월 1일(신정)인 경우 미국 비농업 고용보고서(NFP)를 둘째 금요일(`2027-01-08`)로 순연하고, 잘못 생성된 `2027-01-01_US_NFP` 행을 자동 삭제한다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.3) - 차트 `공시` 탭 신설 (PC·모바일 종목별 공식 공시 연동) 🏆 ✅
+
+- **백엔드**: `NaverService.java`에 `fetchStockDisclosures()`(API 키 불필요, 5분 종목별 캐시, 핵심 공시 태그/톤 분류 `유증`/`CB/BW`/`주의`/`수주`/`주주환원`/`실적`/`M&A`/`정정`)를 추가하고, `StockDashboardController.java`에 `GET /api/dashboard/stocks/{code}/disclosures`를 연결했다.
+- **프론트엔드**: [DisclosureTable.jsx](frontend/src/components/DisclosureTable.jsx) 신설 및 [useStockWidget.js](frontend/src/components/useStockWidget.js)·[ChartWidget_Desktop.jsx](frontend/src/components/ChartWidget_Desktop.jsx)·[ChartWidget_Mobile.jsx](frontend/src/components/ChartWidget_Mobile.jsx)의 `거래원` 옆에 **`공시`** 탭을 추가했다. (항목 클릭 시 네이버 공시 원문 새 창 열기)
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.2) - 데일리 매거진 08:25 장전 코스피·코스닥 `0.00%` 표시 버그 수정 🏆 ✅
 
 - `daily_magazine_generator.py`의 `fetch_global_metrics()`에서 장전(08:25)에 네이버 `/basic` API의 `fluctuationsRatio`가 `0.00`으로 초기화될 경우, 네이버 `/price?pageSize=5&page=1`(최근 확정 거래일 종가·등락률) → Yahoo Finance(`^KS11`/`^KQ11`) 순으로 폴백해 전일 종가와 등락률을 정확히 표시하도록 수정했다.
 

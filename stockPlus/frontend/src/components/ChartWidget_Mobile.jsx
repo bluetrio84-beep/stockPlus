@@ -6,12 +6,13 @@ import { getSignSymbol, getColorClass, getMarketDisplay, getStockStatusBadge, is
 
 import InvestorTable from './InvestorTable';
 import DailyPriceTable from './DailyPriceTable';
-import TraderTable from './TraderTable'; 
+import TraderTable from './TraderTable';
+import DisclosureTable from './DisclosureTable';
 import AiAnalysisModal from './AiAnalysisModal';
 
 const ChartWidgetMobile = (props) => {
   const { stock, onExchangeChange, onPeriodChange, currentPeriod, marketMode, logic } = props;
-  const { activeTab, setActiveTab, investorsData, traderData, dailyPrices, isDataLoaded, setIsDataLoaded, processedChartData, smaData, showAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal, showWatchlistMenu, setShowWatchlistMenu, watchlistAdding, watchlistAddedGroup, handleAddToWatchlist } = logic;
+  const { activeTab, setActiveTab, investorsData, traderData, disclosures, disclosuresLoading, dailyPrices, isDataLoaded, setIsDataLoaded, processedChartData, smaData, showAiModal, aiAnalysisContent, isAnalysing, handleAiAnalysis, closeAiModal, showWatchlistMenu, setShowWatchlistMenu, watchlistAdding, watchlistAddedGroup, handleAddToWatchlist } = logic;
 
   const chartContainerRef = useRef();
   const chartRef = useRef(null);
@@ -204,7 +205,7 @@ const ChartWidgetMobile = (props) => {
             </div>
       </div>
       <div className="flex bg-[var(--theme-header)] border-b border-[var(--theme-border)] shrink-0 transition-colors duration-500">
-        {[ { id: 'chart', name: '차트' }, { id: 'daily', name: '일별' }, { id: 'investors', name: '투자자' }, { id: 'traders', name: '거래원' } ].map((tab) => (
+        {[ { id: 'chart', name: '차트' }, { id: 'daily', name: '일별' }, { id: 'investors', name: '투자자' }, { id: 'traders', name: '거래원' }, { id: 'disclosures', name: '공시' } ].map((tab) => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={classNames("flex-1 py-2.5 text-[11px] font-black border-b-2 transition-all transition-colors", activeTab === tab.id ? "border-[var(--theme-point)] text-[var(--theme-text)] bg-[var(--theme-bg)]/50 shadow-inner" : "border-transparent text-slate-500 hover:text-[var(--theme-text)]")}>{tab.name}</button>
         ))}
       </div>
@@ -270,6 +271,7 @@ const ChartWidgetMobile = (props) => {
         {activeTab === 'daily' && <div className="absolute inset-0 flex flex-col transition-colors"><DailyPriceTable prices={dailyPrices} /></div>}
         {activeTab === 'investors' && <div className="absolute inset-0 flex flex-col transition-colors"><InvestorTable data={investorsData} isDataLoaded={isDataLoaded} /></div>}
         {activeTab === 'traders' && <div className="absolute inset-0 flex flex-col transition-colors"><TraderTable traderData={traderData} /></div>}
+        {activeTab === 'disclosures' && <div className="absolute inset-0 flex flex-col transition-colors"><DisclosureTable items={disclosures} loading={disclosuresLoading} /></div>}
       </div>
       <AiAnalysisModal isOpen={showAiModal} onClose={closeAiModal} stockName={stock.name} content={aiAnalysisContent} isAnalysing={isAnalysing} />
     </div>
