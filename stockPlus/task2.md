@@ -1,4 +1,12 @@
-## 🚀 최신 업데이트 현황 (v62.10) - `BALANCED` 전략 모드 추천 컷 `65.0 → 60.0` 일관화 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.11) - MySQL 버퍼풀 `512MB` 상향 · `getIndustryHeatmap()` 최적화 · 시황 홈 비블로킹 렌더링 🏆 ✅
+
+- **MySQL 버퍼풀 상향**: 운영 DB `innodb_buffer_pool_size`를 기본값 `128MB` → **`512MB`**로 무중단 `SET PERSIST` 적용했다.
+- **`getIndustryHeatmap()` 최적화** ([AdminMapper.xml](backend/src/main/resources/mapper/AdminMapper.xml)): `idx_created_target` 기반 7일 `378,583행 × 2` 스캔 + `HAVING` 필터를 `idx_target_time` 포인트 룩업(`ORDER BY created_at DESC, id DESC LIMIT 1`)으로 교체했다. (`/api/dashboard/market-insight/detail` **`0.777s → 0.158s`**)
+- **시황 홈 비블로킹 렌더링** ([useMarketHome.js](frontend/src/components/useMarketHome.js)): 9개 패널을 하나의 `Promise.allSettled` 대기 후 일괄 반영하던 구조를 응답 도착 즉시 개별 `setState`로 변경해, `오늘의 증시 주요뉴스`(`2.6ms`)와 `AI 마켓 인사이트`(`158ms`)가 느린 패널에 발목 잡히지 않고 즉시 표시되도록 개선했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.10) - `BALANCED` 전략 모드 추천 컷 `65.0 → 60.0` 일관화 🏆 ✅
 
 - [collector/ai_engine.py](collector/ai_engine.py): `STRATEGY_MODE_CONFIG['BALANCED']`의 추천 최소 점수 컷(`min_threshold`)을 기존 폴백 흔적 `65.0`에서 `NEUTRAL(AI 40%)`과 일관된 **`60.0`**으로 조정했다. (`STABLE 65.0 / NEUTRAL 60.0 / BALANCED 60.0 / AGGRESSIVE 55.0 / DEEP_AI 55.0`)
 
