@@ -1,4 +1,10 @@
-## 🚀 최신 업데이트 현황 (v62.11) - MySQL 버퍼풀 `512MB` 상향 · `getIndustryHeatmap()` 최적화 · 시황 홈 비블로킹 렌더링 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.12) - 섹터 트리맵·인텔리전스 `getLatestAiSignals` **`2.72s → 0.01s`** (`267배`) 최적화 🏆 ✅
+
+- [AdminMapper.xml](backend/src/main/resources/mapper/AdminMapper.xml): `getLatestAiSignals()`가 `CONCAT('STOCK_', sm.stock_code)` 조인으로 `stock_master` PK 인덱스를 못 타고 `3,000 × 4,120` 중첩 루프 풀스캔(`2.716s`)을 돌던 문제를 **`LEFT(target_name, 6) = 'STOCK_'` + `sm.stock_code = SUBSTRING(ap.target_name, 7)`**로 교체해 **`0.010s`(`267배` 단축)**로 최적화했다. (`섹터 트리맵` 및 `시황 홈`의 `topSectors` 호출 속도 동시 개선)
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.11) - MySQL 버퍼풀 `512MB` 상향 · `getIndustryHeatmap()` 최적화 · 시황 홈 비블로킹 렌더링 🏆 ✅
 
 - **MySQL 버퍼풀 상향**: 운영 DB `innodb_buffer_pool_size`를 기본값 `128MB` → **`512MB`**로 무중단 `SET PERSIST` 적용했다.
 - **`getIndustryHeatmap()` 최적화** ([AdminMapper.xml](backend/src/main/resources/mapper/AdminMapper.xml)): `idx_created_target` 기반 7일 `378,583행 × 2` 스캔 + `HAVING` 필터를 `idx_target_time` 포인트 룩업(`ORDER BY created_at DESC, id DESC LIMIT 1`)으로 교체했다. (`/api/dashboard/market-insight/detail` **`0.777s → 0.158s`**)

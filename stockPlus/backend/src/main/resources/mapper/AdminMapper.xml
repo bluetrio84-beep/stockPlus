@@ -111,11 +111,16 @@
     </select>
 
     <select id="getLatestAiSignals" resultType="map">
-        SELECT ap.*, sm.stock_name 
-        FROM ai_prediction ap
-        JOIN stock_master sm ON ap.target_name COLLATE utf8mb4_unicode_ci = CONCAT('STOCK_', sm.stock_code) COLLATE utf8mb4_unicode_ci
-        WHERE ap.id &gt;= (SELECT COALESCE(MAX(id), 0) - 3000 FROM ai_prediction)
-        AND ap.signal_type NOT IN ('WAIT', 'NORMAL')
+        SELECT ap.*, sm.stock_name
+        FROM (
+            SELECT * FROM ai_prediction
+            WHERE id &gt;= (SELECT COALESCE(MAX(id), 0) - 3000 FROM ai_prediction)
+              AND LEFT(target_name, 6) = 'STOCK_'
+              AND signal_type NOT IN ('WAIT', 'NORMAL')
+            ORDER BY id DESC
+        ) ap
+        JOIN stock_master sm
+          ON sm.stock_code COLLATE utf8mb4_unicode_ci = SUBSTRING(ap.target_name, 7) COLLATE utf8mb4_unicode_ci
         ORDER BY ap.id DESC LIMIT 10
     </select>
 
