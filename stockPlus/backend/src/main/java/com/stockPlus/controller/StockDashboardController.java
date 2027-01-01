@@ -295,6 +295,14 @@ public class StockDashboardController {
     }
 
     /**
+     * 네이버 증권 국내 ETF 공식 랭킹 TOP 100 (거래대금상위·인기종목·거래량상위·1/3/6개월 수익률)을 조회합니다.
+     */
+    @GetMapping("/etf/ranking")
+    public Map<String, Object> getEtfRanking(@RequestParam(defaultValue = "priceTop") String type) {
+        return naverService.fetchEtfRanking(type);
+    }
+
+    /**
      * 개별 ETF 상세 분석(설명·기초지수·총보수·분배율·자금유입·구성종목 TOP10·수급)을 조회합니다.
      */
     @GetMapping("/etf/{code}/detail")

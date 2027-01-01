@@ -208,6 +208,10 @@ export async function fetchEtfList() {
     return await safeFetch('api/dashboard/etf/list');
 }
 
+export async function fetchEtfRanking(type = 'priceTop') {
+    return await safeFetch(`api/dashboard/etf/ranking?type=${encodeURIComponent(type)}`);
+}
+
 export async function fetchEtfDetail(stockCode) {
     if (!stockCode) return null;
     return await safeFetch(`api/dashboard/etf/${encodeURIComponent(stockCode)}/detail`);

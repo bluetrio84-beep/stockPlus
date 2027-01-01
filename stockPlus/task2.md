@@ -1,4 +1,11 @@
-## 🚀 최신 업데이트 현황 (v62.4) - `ETF 레이더` 화면 신설 (`/etf`) · 미국 비농업 고용(NFP) 신정 휴장일 순연 수정 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.5) - `ETF 레이더` 순위 컬럼 · 네이버 조회조건(`운용 자산` 포함 7종) · `운용자산` 컬럼 통일 🏆 ✅
+
+- **백엔드 공식 랭킹 API**: `NaverService.java`에 `fetchEtfRanking(type)`(5분 캐시, KIS 쿼터 0회)을 추가하고, `StockDashboardController.java`에 `GET /api/dashboard/etf/ranking?type=...`을 연결했다. 네이버 `stockSecurity/etfs/v3/domestic` 및 `aggregate/domesticPopularEtf`로 **운용 자산(`aum`)·거래대금 상위(`priceTop`)·인기 종목(`popular`)·1개월 수익률(`return1m`)·3개월 수익률(`return3m`)·6개월 수익률(`return6m`)·거래량 상위(`trading`)** TOP 100 및 실제 1/3/6개월 수익률·운용자산·유형(`etfType`)을 제공한다.
+- **프론트엔드 UX**: [EtfDashboard.jsx](frontend/src/components/EtfDashboard.jsx)에 네이버와 동일한 순서의 **네모박스 + 조회조건 버튼 7종**(`운용 자산`·`거래대금 상위`·`인기 종목`·`1개월 수익률`·`3개월 수익률`·`6개월 수익률`·`거래량 상위`), **순위(`1·2·3` 메달 강조) 컬럼**, **`운용자산` 컬럼명 통일**(모달 `운용자산(순자산)` 포함)을 반영했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.4) - `ETF 레이더` 화면 신설 (`/etf`) · 미국 비농업 고용(NFP) 신정 휴장일 순연 수정 🏆 ✅
 
 - **ETF 레이더 (`/etf`)**: [EtfDashboard.jsx](frontend/src/components/EtfDashboard.jsx) 신설 및 [Layout_Desktop.jsx](frontend/src/components/Layout_Desktop.jsx)·[Layout_Mobile.jsx](frontend/src/components/Layout_Mobile.jsx) `증시 동향` 바로 아래에 추가했다. `NaverService.java`의 `fetchEtfList()`(MS949 디코딩, 1,200+개 ETF, 괴리율·3개월 수익률·레버리지 vs 인버스2X 심리 비율·쉬운 한 줄 설명)·`fetchEtfDetail()`(공식 `etfSummary`·기초지수·총보수·분배율/지급월·자금 유입·구성종목 TOP10·최근 외인/기관 수급)을 KIS 쿼터 0회로 연동한다.
 - **주요 증시 캘린더 수정**: `MacroCalendarService.java`에서 매월 첫째 금요일이 1월 1일(신정)인 경우 미국 비농업 고용보고서(NFP)를 둘째 금요일(`2027-01-08`)로 순연하고, 잘못 생성된 `2027-01-01_US_NFP` 행을 자동 삭제한다.

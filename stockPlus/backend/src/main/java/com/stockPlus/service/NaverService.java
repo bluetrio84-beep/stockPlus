@@ -46,6 +46,7 @@ public class NaverService {
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.Map.Entry<Long, List<Map<String, Object>>>> stockDisclosureCache = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile Map<String, Object> cachedEtfList = Collections.emptyMap();
     private volatile long etfListCachedAtMs = 0L;
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.Map.Entry<Long, Map<String, Object>>> etfRankingCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.Map.Entry<Long, Map<String, Object>>> etfDetailCache = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long MAIN_NEWS_CACHE_TTL_MS = 5 * 60 * 1000L;
 
@@ -646,6 +647,166 @@ public class NaverService {
             log.warn("Failed to fetch ETF detail for {}: {}", code, e.getMessage());
             return cached != null ? cached.getValue() : out;
         }
+    }
+
+    /**
+     * 네이버 증권 국내 ETF 공식 랭킹 TOP 100 조회 (5분 캐시, KIS 쿼터 미사용)
+     * type: aum | priceTop | popular | trading | return1m | return3m | return6m
+     */
+    public Map<String, Object> fetchEtfRanking(String rawType) {
+        String type = switch (rawType == null ? "priceTop" : rawType.trim()) {
+            case "aum" -> "aum";
+            case "popular" -> "popular";
+            case "trading" -> "trading";
+            case "return1m" -> "return1m";
+            case "return3m" -> "return3m";
+            case "return6m" -> "return6m";
+            default -> "priceTop";
+        };
+        long now = System.currentTimeMillis();
+        java.util.Map.Entry<Long, Map<String, Object>> cached = etfRankingCache.get(type);
+        if (cached != null && (now - cached.getKey()) < MAIN_NEWS_CACHE_TTL_MS) {
+            return cached.getValue();
+        }
+
+        String url = switch (type) {
+            case "aum" -> "https://stock.naver.com/api/stockSecurity/etfs/v3/domestic?listingType=aumDesc&index=0&size=100";
+            case "popular" -> "https://stock.naver.com/api/stockSecurity/aggregate/domesticPopularEtf?size=100";
+            case "trading" -> "https://stock.naver.com/api/stockSecurity/etfs/v3/domestic?listingType=tradingVolumeDesc&index=0&size=100";
+            case "return1m" -> "https://stock.naver.com/api/stockSecurity/etfs/v3/domestic?listingType=returnRate1mDesc&index=0&size=100";
+            case "return3m" -> "https://stock.naver.com/api/stockSecurity/etfs/v3/domestic?listingType=returnRate3mDesc&index=0&size=100";
+            case "return6m" -> "https://stock.naver.com/api/stockSecurity/etfs/v3/domestic?listingType=returnRate6mDesc&index=0&size=100";
+            default -> "https://stock.naver.com/api/stockSecurity/etfs/v3/domestic?listingType=tradingValueDesc&index=0&size=100";
+        };
+
+        try {
+            WebClient wc = webClientBuilder.clone()
+                    .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
+                    .build();
+            String raw = wc.get()
+                    .uri(url)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .header("Referer", "https://stock.naver.com/market/stock/kr/etf")
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
+            if (raw == null || raw.isBlank()) {
+                return cached != null ? cached.getValue() : Collections.emptyMap();
+            }
+
+            JsonNode root = objectMapper.readTree(raw);
+            JsonNode arr = "popular".equals(type) ? root : root.path("items");
+            if (!arr.isArray()) {
+                return cached != null ? cached.getValue() : Collections.emptyMap();
+            }
+
+            List<Map<String, Object>> items = new ArrayList<>();
+            int rank = 1;
+            for (JsonNode n : arr) {
+                String code = n.path("itemCode").asText("").trim();
+                String name = cleanText(n.path("itemName").asText(""));
+                if (code.isEmpty() || name.isEmpty()) continue;
+
+                JsonNode krx = n.has("krx") && n.path("krx").isObject() ? n.path("krx") : n;
+                long nowVal = parseLongSafe(krx.path("currentPrice").asText("0"));
+                long changeVal = parseLongSafe(krx.path("changePrice").asText("0"));
+                double changeRate = parseDoubleSafe(krx.path("changeRate").asText("0"), 0.0);
+                long volume = parseLongSafe(krx.path("tradingVolume").asText("0"));
+                long tradingValueWon = parseLongSafe(krx.path("tradingValue").asText("0"));
+                long amountMillion = Math.round(tradingValueWon / 1_000_000.0);
+                long totalNetAssetsWon = parseLongSafe(n.path("totalNetAssets").asText("0"));
+                long marketCapEok = Math.round(totalNetAssetsWon / 100_000_000.0);
+                double nav = parseDoubleSafe(n.path("iNav").asText("0"), 0.0);
+                double disparity = (nav > 0 && nowVal > 0)
+                        ? Math.round(((nowVal - nav) / nav) * 10000.0) / 100.0
+                        : 0.0;
+
+                String etfType = cleanText(n.path("etfType").asText(""));
+                String category = mapEtfTypeToCategory(etfType, name);
+                boolean isDividend = name.contains("배당") || name.contains("커버드콜") || name.contains("인컴") || name.contains("월배당");
+
+                Map<String, Object> item = new java.util.LinkedHashMap<>();
+                item.put("rank", rank++);
+                item.put("code", code);
+                item.put("name", name);
+                item.put("etfType", etfType);
+                item.put("category", category);
+                item.put("isDividend", isDividend);
+                item.put("nowVal", nowVal);
+                item.put("changeVal", changeVal);
+                item.put("changeRate", changeRate);
+                item.put("nav", Math.round(nav * 100.0) / 100.0);
+                item.put("disparityRate", disparity);
+                item.put("return1m", parseNullableDouble(n, "returnRate1m"));
+                item.put("return3m", parseNullableDouble(n, "returnRate3m"));
+                item.put("return6m", parseNullableDouble(n, "returnRate6m"));
+                item.put("return1y", parseNullableDouble(n, "returnRate1y"));
+                item.put("totalFee", parseNullableDouble(n, "totalFee"));
+                item.put("dividendYieldTtm", parseNullableDouble(n, "dividendYieldTtm"));
+                item.put("volume", volume);
+                item.put("amount", amountMillion);
+                item.put("marketCap", marketCapEok);
+                item.put("summary", buildEtfOneLiner(name, category, isDividend));
+                items.add(item);
+            }
+
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            result.put("type", type);
+            result.put("totalCount", items.size());
+            result.put("updatedAt", java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+            result.put("items", items);
+
+            etfRankingCache.put(type, java.util.Map.entry(now, result));
+            return result;
+        } catch (Exception e) {
+            log.warn("Failed to fetch ETF ranking ({}): {}", type, e.getMessage());
+            return cached != null ? cached.getValue() : Collections.emptyMap();
+        }
+    }
+
+    private long parseLongSafe(String raw) {
+        if (raw == null || raw.isBlank()) return 0L;
+        try {
+            return Long.parseLong(raw.replace(",", "").trim());
+        } catch (Exception e) {
+            try {
+                return Math.round(Double.parseDouble(raw.replace(",", "").trim()));
+            } catch (Exception ignored) {
+                return 0L;
+            }
+        }
+    }
+
+    private double parseDoubleSafe(String raw, double fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return Double.parseDouble(raw.replace(",", "").trim());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private Double parseNullableDouble(JsonNode node, String field) {
+        if (!node.has(field) || node.path(field).isNull()) return null;
+        String text = node.path(field).asText("").replace(",", "").trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) return null;
+        try {
+            return Math.round(Double.parseDouble(text) * 100.0) / 100.0;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String mapEtfTypeToCategory(String etfType, String name) {
+        String t = etfType == null ? "" : etfType;
+        if (t.contains("인버스") || t.contains("레버리지") || name.contains("레버리지") || name.contains("인버스")) return "레버리지·인버스";
+        if (t.contains("채권") || t.contains("금리") || t.contains("머니마켓")) return "채권·금리";
+        if (t.contains("원자재") || t.contains("금") || t.contains("원유")) return "원자재";
+        if (t.contains("해외")) return "해외주식";
+        if (t.contains("대표지수")) return "국내지수";
+        if (t.contains("섹터") || t.contains("테마") || t.contains("업종")) return "업종·테마";
+        return "기타·혼합";
     }
 
     private String mapEtfCategory(int tabCode) {

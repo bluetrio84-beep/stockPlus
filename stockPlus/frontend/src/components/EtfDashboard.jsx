@@ -1,8 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowUpRight, BarChart2, ChevronLeft, ChevronRight, Info, Layers, Loader2, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Activity, ArrowUpRight, BarChart2, ChevronLeft, ChevronRight, Flame, Info, Landmark, Layers, Loader2, RefreshCw, Search, TrendingUp, Trophy, X } from 'lucide-react';
 import classNames from 'classnames';
-import { fetchEtfDetail, fetchEtfList } from '../api/stockApi';
+import { fetchEtfDetail, fetchEtfList, fetchEtfRanking } from '../api/stockApi';
+
+const RANKING_PRESETS = [
+  { id: 'aum', label: '운용 자산', desc: '순자산 규모 TOP 100', icon: Landmark, accent: 'from-sky-500/20 to-blue-500/10 border-sky-500/40 text-sky-300' },
+  { id: 'priceTop', label: '거래대금 상위', desc: '자금 쏠림 TOP 100', icon: Trophy, accent: 'from-amber-500/20 to-orange-500/10 border-amber-500/40 text-amber-300' },
+  { id: 'popular', label: '인기 종목', desc: '실시간 조회수 TOP 100', icon: Flame, accent: 'from-rose-500/20 to-pink-500/10 border-rose-500/40 text-rose-300' },
+  { id: 'return1m', label: '1개월 수익률', desc: '단기 강세 TOP 100', icon: TrendingUp, accent: 'from-emerald-500/20 to-teal-500/10 border-emerald-500/40 text-emerald-300' },
+  { id: 'return3m', label: '3개월 수익률', desc: '분기 추세 TOP 100', icon: TrendingUp, accent: 'from-indigo-500/20 to-blue-500/10 border-indigo-500/40 text-indigo-300' },
+  { id: 'return6m', label: '6개월 수익률', desc: '중기 주도 TOP 100', icon: TrendingUp, accent: 'from-violet-500/20 to-purple-500/10 border-violet-500/40 text-violet-300' },
+  { id: 'trading', label: '거래량 상위', desc: '매매 회전 TOP 100', icon: Activity, accent: 'from-cyan-500/20 to-sky-500/10 border-cyan-500/40 text-cyan-300' },
+];
 
 const CATEGORIES = [
   '전체',
@@ -18,9 +28,9 @@ const CATEGORIES = [
 
 const SORTS = [
   { id: 'amount', label: '거래대금순' },
+  { id: 'marketCap', label: '운용자산순' },
   { id: 'changeRate', label: '등락률순' },
   { id: 'return3m', label: '3개월 수익률순' },
-  { id: 'marketCap', label: '시가총액순' },
   { id: 'disparity', label: '괴리율 절대값순' },
 ];
 
@@ -37,13 +47,29 @@ const fmtCap = (eok) => {
   return `${n.toLocaleString()}억`;
 };
 const fmtSignedPct = (v) => {
-  const n = Number(v) || 0;
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (Number.isNaN(n)) return '-';
   return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
 };
-const rateColor = (v) => {
+const fmtVol = (v) => {
   const n = Number(v) || 0;
+  if (n >= 100000000) return `${(n / 100000000).toFixed(1)}억`;
+  if (n >= 10000) return `${Math.round(n / 10000).toLocaleString()}만`;
+  return n.toLocaleString();
+};
+const rateColor = (v) => {
+  if (v === null || v === undefined || v === '') return 'text-slate-500';
+  const n = Number(v);
+  if (Number.isNaN(n)) return 'text-slate-500';
   if (n > 0) return 'text-rose-400';
   if (n < 0) return 'text-sky-400';
+  return 'text-slate-400';
+};
+const rankBadgeClass = (rank) => {
+  if (rank === 1) return 'bg-amber-400/20 text-amber-300 border border-amber-400/40';
+  if (rank === 2) return 'bg-slate-300/20 text-slate-200 border border-slate-300/40';
+  if (rank === 3) return 'bg-orange-400/20 text-orange-300 border border-orange-400/40';
   return 'text-slate-400';
 };
 
@@ -51,6 +77,9 @@ export default function EtfDashboard() {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activePreset, setActivePreset] = useState('priceTop'); // 'all' | priceTop | popular | trading | return1m | return3m | return6m
+  const [rankingData, setRankingData] = useState(null);
+  const [rankingLoading, setRankingLoading] = useState(false);
   const [category, setCategory] = useState('전체');
   const [sortBy, setSortBy] = useState('amount');
   const [query, setQuery] = useState('');
@@ -75,9 +104,50 @@ export default function EtfDashboard() {
     }
   }, []);
 
+  const loadRanking = useCallback(async (type) => {
+    if (!type || type === 'all') {
+      setRankingData(null);
+      return;
+    }
+    setRankingLoading(true);
+    try {
+      const res = await fetchEtfRanking(type);
+      if (res && Array.isArray(res.items)) {
+        setRankingData(res);
+      }
+    } catch (e) {
+      console.error('Failed to load ETF ranking:', e);
+    } finally {
+      setRankingLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    if (activePreset !== 'all') {
+      loadRanking(activePreset);
+    }
+  }, [activePreset, loadRanking]);
+
+  const handleSelectPreset = (presetId) => {
+    setPage(1);
+    if (activePreset === presetId && presetId !== 'all') {
+      setActivePreset('all');
+      return;
+    }
+    setActivePreset(presetId);
+    if (presetId !== 'all') {
+      setCategory('전체');
+    }
+  };
+
+  const handleRefresh = () => {
+    loadList();
+    if (activePreset !== 'all') loadRanking(activePreset);
+  };
 
   const openDetail = async (item) => {
     setSelectedEtf(item);
@@ -93,22 +163,33 @@ export default function EtfDashboard() {
     }
   };
 
+  const isRankingMode = activePreset !== 'all';
+  const currentPresetMeta = RANKING_PRESETS.find((p) => p.id === activePreset);
+
   const filtered = useMemo(() => {
-    const items = Array.isArray(data?.items) ? data.items : [];
+    const sourceItems = isRankingMode
+      ? (rankingData?.type === activePreset && Array.isArray(rankingData?.items) ? rankingData.items : [])
+      : (Array.isArray(data?.items) ? data.items : []);
     const q = query.trim().toLowerCase();
-    const list = items.filter((it) => {
-      if (category === '배당·커버드콜') {
-        if (!it.isDividend) return false;
-      } else if (category !== '전체' && it.category !== category) {
-        return false;
+    const list = sourceItems.filter((it) => {
+      if (!isRankingMode) {
+        if (category === '배당·커버드콜') {
+          if (!it.isDividend) return false;
+        } else if (category !== '전체' && it.category !== category) {
+          return false;
+        }
       }
       if (!q) return true;
       return (
         String(it.name || '').toLowerCase().includes(q) ||
         String(it.code || '').toLowerCase().includes(q) ||
-        String(it.summary || '').toLowerCase().includes(q)
+        String(it.summary || '').toLowerCase().includes(q) ||
+        String(it.etfType || '').toLowerCase().includes(q)
       );
     });
+    if (isRankingMode) {
+      return list;
+    }
     const sorted = [...list];
     sorted.sort((a, b) => {
       if (sortBy === 'changeRate') return Number(b.changeRate || 0) - Number(a.changeRate || 0);
@@ -117,8 +198,8 @@ export default function EtfDashboard() {
       if (sortBy === 'disparity') return Math.abs(Number(b.disparityRate || 0)) - Math.abs(Number(a.disparityRate || 0));
       return Number(b.amount || 0) - Number(a.amount || 0);
     });
-    return sorted;
-  }, [data, category, sortBy, query]);
+    return sorted.map((it, idx) => ({ ...it, rank: idx + 1 }));
+  }, [data, rankingData, activePreset, isRankingMode, category, sortBy, query]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -147,11 +228,11 @@ export default function EtfDashboard() {
             )}
             <button
               type="button"
-              onClick={loadList}
-              disabled={loading}
+              onClick={handleRefresh}
+              disabled={loading || rankingLoading}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] hover:border-[var(--theme-point)] text-xs font-bold transition-all"
             >
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={14} className={loading || rankingLoading ? 'animate-spin' : ''} />
               새로고침
             </button>
           </div>
@@ -209,19 +290,80 @@ export default function EtfDashboard() {
           </div>
         </div>
 
-        {/* 필터 · 검색 · 정렬 */}
+        {/* 네이버 ETF 스타일 조회조건 네모박스 */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {RANKING_PRESETS.map((preset) => {
+            const Icon = preset.icon;
+            const active = activePreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleSelectPreset(preset.id)}
+                className={classNames(
+                  'text-left rounded-2xl border p-3 sm:p-3.5 transition-all bg-gradient-to-br relative overflow-hidden',
+                  active
+                    ? `${preset.accent} shadow-lg ring-1 ring-white/15 scale-[1.01]`
+                    : 'from-[var(--theme-header)] to-[var(--theme-header)] border-[var(--theme-border)] text-[var(--theme-text)] hover:border-[var(--theme-point)]/60'
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-[13px] font-black tracking-tight">{preset.label}</span>
+                  <Icon size={15} className={active ? 'opacity-100' : 'text-slate-500'} />
+                </div>
+                <div className={classNames('text-[10px] mt-1 font-bold', active ? 'opacity-90' : 'text-slate-400')}>
+                  {preset.desc}
+                </div>
+                {active && (
+                  <span className="inline-block mt-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-black bg-black/25 border border-white/10">
+                    선택됨
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 필터 · 조회조건 · 검색 · 정렬 */}
         <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-3 sm:p-4 space-y-3 shadow-sm">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-black text-slate-500 mr-1 whitespace-nowrap">조회조건</span>
+            {RANKING_PRESETS.map((preset) => {
+              const active = activePreset === preset.id;
+              return (
+                <button
+                  key={`chip-${preset.id}`}
+                  type="button"
+                  onClick={() => handleSelectPreset(preset.id)}
+                  className={classNames(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-black transition-all border whitespace-nowrap',
+                    active
+                      ? 'bg-[var(--theme-point)] text-white border-transparent shadow'
+                      : 'bg-[var(--theme-bg)] text-slate-300 border-[var(--theme-border)] hover:border-[var(--theme-point)]/60 hover:text-[var(--theme-text)]'
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--theme-border)]/60">
+            <span className="text-[10px] font-black text-slate-500 mr-1 whitespace-nowrap">분류</span>
             {CATEGORIES.map((cat) => {
               const cnt = cat === '전체' ? data?.totalCount : counts[cat];
+              const isSelected = !isRankingMode && category === cat;
               return (
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => { setCategory(cat); setPage(1); }}
+                  onClick={() => {
+                    setActivePreset('all');
+                    setCategory(cat);
+                    setPage(1);
+                  }}
                   className={classNames(
                     'px-3 py-1.5 rounded-xl text-[11px] font-black transition-all border whitespace-nowrap',
-                    category === cat
+                    isSelected
                       ? 'bg-[var(--theme-point)] text-white border-transparent shadow'
                       : 'bg-[var(--theme-bg)] text-slate-400 border-[var(--theme-border)] hover:text-[var(--theme-text)]'
                   )}
@@ -238,28 +380,41 @@ export default function EtfDashboard() {
                 type="text"
                 value={query}
                 onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-                placeholder="ETF 이름, 코드, 설명 키워드 검색 (예: S&P500, 커버드콜, 반도체, 파킹)"
+                placeholder={isRankingMode ? `${currentPresetMeta?.label || 'TOP 100'} 안에서 이름·코드·설명 검색 (전체 검색은 위 분류 클릭)` : 'ETF 이름, 코드, 설명 키워드 검색 (예: S&P500, 커버드콜, 반도체, 파킹)'}
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] text-xs font-bold outline-none focus:border-[var(--theme-point)]"
               />
             </div>
-            <select
-              value={sortBy}
-              onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
-              className="px-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] text-xs font-black outline-none focus:border-[var(--theme-point)] cursor-pointer"
-            >
-              {SORTS.map((s) => (
-                <option key={s.id} value={s.id}>{s.label}</option>
-              ))}
-            </select>
+            {isRankingMode ? (
+              <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] text-[11px] font-bold text-slate-300 whitespace-nowrap">
+                <span>{currentPresetMeta?.label} TOP 100</span>
+                <button
+                  type="button"
+                  onClick={() => { setActivePreset('all'); setPage(1); }}
+                  className="text-[var(--theme-point)] hover:underline font-black"
+                >
+                  전체 보기
+                </button>
+              </div>
+            ) : (
+              <select
+                value={sortBy}
+                onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
+                className="px-3 py-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg)] text-xs font-black outline-none focus:border-[var(--theme-point)] cursor-pointer"
+              >
+                {SORTS.map((s) => (
+                  <option key={s.id} value={s.id}>{s.label}</option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
         {/* ETF 목록 */}
         <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl overflow-hidden shadow-sm">
-          {loading && !data ? (
+          {(loading && !isRankingMode && !data) || (rankingLoading && isRankingMode && rankingData?.type !== activePreset) ? (
             <div className="py-16 flex items-center justify-center gap-2 text-xs font-bold text-slate-400">
               <Loader2 size={20} className="animate-spin text-[var(--theme-point)]" />
-              국내 전체 ETF 데이터 불러오는 중...
+              {isRankingMode ? `${currentPresetMeta?.label || 'ETF 순위'} TOP 100 불러오는 중...` : '국내 전체 ETF 데이터 불러오는 중...'}
             </div>
           ) : paged.length === 0 ? (
             <div className="py-16 text-center text-xs font-bold text-slate-400">
@@ -270,14 +425,38 @@ export default function EtfDashboard() {
               <table className="w-full text-xs">
                 <thead className="bg-[var(--theme-bg)] text-slate-400 border-b border-[var(--theme-border)]">
                   <tr>
-                    <th className="text-left px-4 py-2.5 font-bold">ETF명 · 쉬운 설명</th>
-                    <th className="text-left px-2.5 py-2.5 font-bold hidden md:table-cell">분류</th>
+                    <th className="text-center px-2.5 py-2.5 font-bold w-12">순위</th>
+                    <th className="text-left px-3 py-2.5 font-bold">ETF명 · 쉬운 설명</th>
+                    <th className="text-left px-2.5 py-2.5 font-bold hidden xl:table-cell">분류</th>
                     <th className="text-right px-3 py-2.5 font-bold">현재가</th>
                     <th className="text-right px-3 py-2.5 font-bold">등락률</th>
-                    <th className="text-right px-3 py-2.5 font-bold hidden sm:table-cell">괴리율</th>
-                    <th className="text-right px-3 py-2.5 font-bold hidden sm:table-cell">3개월</th>
-                    <th className="text-right px-3 py-2.5 font-bold">거래대금</th>
-                    <th className="text-right px-4 py-2.5 font-bold hidden lg:table-cell">시총</th>
+                    {isRankingMode && (
+                      <th className={classNames('text-right px-3 py-2.5 font-bold whitespace-nowrap', activePreset === 'return1m' ? 'text-emerald-300' : 'hidden md:table-cell')}>
+                        1개월
+                      </th>
+                    )}
+                    <th className={classNames('text-right px-3 py-2.5 font-bold whitespace-nowrap', activePreset === 'return3m' ? 'text-indigo-300' : 'hidden sm:table-cell')}>
+                      3개월
+                    </th>
+                    {isRankingMode && (
+                      <th className={classNames('text-right px-3 py-2.5 font-bold whitespace-nowrap', activePreset === 'return6m' ? 'text-violet-300' : 'hidden md:table-cell')}>
+                        6개월
+                      </th>
+                    )}
+                    {!isRankingMode && (
+                      <th className="text-right px-3 py-2.5 font-bold hidden sm:table-cell whitespace-nowrap">괴리율</th>
+                    )}
+                    {isRankingMode && (
+                      <th className={classNames('text-right px-3 py-2.5 font-bold whitespace-nowrap', activePreset === 'trading' ? 'text-cyan-300' : 'hidden lg:table-cell')}>
+                        거래량
+                      </th>
+                    )}
+                    <th className={classNames('text-right px-3 py-2.5 font-bold whitespace-nowrap', activePreset === 'priceTop' ? 'text-amber-300' : '')}>
+                      거래대금
+                    </th>
+                    <th className={classNames('text-right px-4 py-2.5 font-bold whitespace-nowrap', activePreset === 'aum' ? 'text-sky-300' : 'hidden lg:table-cell')}>
+                      운용자산
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--theme-border)]">
@@ -287,7 +466,12 @@ export default function EtfDashboard() {
                       onClick={() => openDetail(it)}
                       className="hover:bg-[var(--theme-bg)]/60 transition-colors cursor-pointer"
                     >
-                      <td className="px-4 py-2.5 min-w-[200px]">
+                      <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
+                        <span className={classNames('inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded-lg text-[11px] font-black font-mono', rankBadgeClass(it.rank))}>
+                          {it.rank}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[190px]">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-black text-[var(--theme-text)]">{it.name}</span>
                           <span className="text-[10px] font-mono text-slate-500">{it.code}</span>
@@ -295,9 +479,11 @@ export default function EtfDashboard() {
                             <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 text-[9px] font-black">배당</span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">{it.summary}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">
+                          {isRankingMode && it.etfType ? `[${it.etfType}] ${it.summary}` : it.summary}
+                        </div>
                       </td>
-                      <td className="px-2.5 py-2.5 hidden md:table-cell whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 hidden xl:table-cell whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--theme-bg)] border border-[var(--theme-border)] text-slate-300">
                           {it.category}
                         </span>
@@ -306,14 +492,35 @@ export default function EtfDashboard() {
                       <td className={classNames('px-3 py-2.5 text-right font-mono font-black whitespace-nowrap', rateColor(it.changeRate))}>
                         {fmtSignedPct(it.changeRate)}
                       </td>
-                      <td className={classNames('px-3 py-2.5 text-right font-mono hidden sm:table-cell whitespace-nowrap', Math.abs(it.disparityRate) >= 1.0 ? 'text-amber-400 font-bold' : 'text-slate-400')}>
-                        {fmtSignedPct(it.disparityRate)}
-                      </td>
-                      <td className={classNames('px-3 py-2.5 text-right font-mono hidden sm:table-cell whitespace-nowrap', rateColor(it.return3m))}>
+                      {isRankingMode && (
+                        <td className={classNames('px-3 py-2.5 text-right font-mono whitespace-nowrap', activePreset === 'return1m' ? 'font-black' : 'hidden md:table-cell', rateColor(it.return1m))}>
+                          {fmtSignedPct(it.return1m)}
+                        </td>
+                      )}
+                      <td className={classNames('px-3 py-2.5 text-right font-mono whitespace-nowrap', activePreset === 'return3m' ? 'font-black' : 'hidden sm:table-cell', rateColor(it.return3m))}>
                         {fmtSignedPct(it.return3m)}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold whitespace-nowrap">{fmtAmt(it.amount)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-slate-400 hidden lg:table-cell whitespace-nowrap">{fmtCap(it.marketCap)}</td>
+                      {isRankingMode && (
+                        <td className={classNames('px-3 py-2.5 text-right font-mono whitespace-nowrap', activePreset === 'return6m' ? 'font-black' : 'hidden md:table-cell', rateColor(it.return6m))}>
+                          {fmtSignedPct(it.return6m)}
+                        </td>
+                      )}
+                      {!isRankingMode && (
+                        <td className={classNames('px-3 py-2.5 text-right font-mono hidden sm:table-cell whitespace-nowrap', Math.abs(it.disparityRate) >= 1.0 ? 'text-amber-400 font-bold' : 'text-slate-400')}>
+                          {fmtSignedPct(it.disparityRate)}
+                        </td>
+                      )}
+                      {isRankingMode && (
+                        <td className={classNames('px-3 py-2.5 text-right font-mono whitespace-nowrap', activePreset === 'trading' ? 'font-black text-cyan-300' : 'hidden lg:table-cell text-slate-300')}>
+                          {fmtVol(it.volume)}
+                        </td>
+                      )}
+                      <td className={classNames('px-3 py-2.5 text-right font-mono whitespace-nowrap', activePreset === 'priceTop' ? 'font-black text-amber-300' : 'font-bold')}>
+                        {fmtAmt(it.amount)}
+                      </td>
+                      <td className={classNames('px-4 py-2.5 text-right font-mono whitespace-nowrap', activePreset === 'aum' ? 'font-black text-sky-300' : 'hidden lg:table-cell text-slate-400')}>
+                        {fmtCap(it.marketCap)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -397,7 +604,7 @@ export default function EtfDashboard() {
                     <div className="font-mono font-black mt-0.5">{detail?.deviationRate != null ? `${detail.deviationSign || ''}${Number(detail.deviationRate).toFixed(2)}%` : '-'}</div>
                   </div>
                   <div className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 font-bold">순자산총액</div>
+                    <div className="text-[10px] text-slate-400 font-bold">운용자산(순자산)</div>
                     <div className="font-mono font-black mt-0.5">{detail?.totalNav || '-'}</div>
                   </div>
                   <div className="bg-[var(--theme-bg)] border border-[var(--theme-border)] rounded-xl p-3">
