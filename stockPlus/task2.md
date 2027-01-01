@@ -1,4 +1,24 @@
-## 🚀 최신 업데이트 현황 (v62.12) - 섹터 트리맵·인텔리전스 `getLatestAiSignals` **`2.72s → 0.01s`** (`267배`) 최적화 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.15) - `퀀트 수급 LAB` 5개 탭 영업일 기준 5분 인메모리 캐시 적용 🏆 ✅
+
+- [StockAnalyticsController.java](backend/src/main/java/com/stockPlus/controller/StockAnalyticsController.java): 확정 일별 수급(`daily_stock_investor`) 기반 5개 탭(`sector-rotation`, `consecutive-buy`, `volume-anomaly`, `vwap-pullback`, `flow-divergence`)에 `withQuantLabCache()`(최신 `bsop_date` 변경 시 자동 무효화, 5분 TTL, 최대 80엔트리)를 적용했다. 재방문·탭 전환 시 `~0.3s+` 반복 스캔 대신 즉시(`~1ms`) 응답한다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.14) - `SMART MONEY` 잠행매집 쿼리 `0.42s → 0.17s` 최적화 · 즉시 로딩 🏆 ✅
+
+- [AdminMapper.xml](backend/src/main/resources/mapper/AdminMapper.xml): `getStealthAccumulationStocks()`에서 반복 서브쿼리(`MAX(bsop_date)`)와 전체 그룹 대상 `smart_score` 조회를 `CROSS JOIN` 날짜 1회 계산 + 상위 10건 외부 조회로 이동해 **`0.418s → 0.175s`(`2.4배` 단축)**로 최적화했다. (`getSmartMoneyStocks()`는 `0.0008s` 정상)
+- [SmartMoneyDashboard.jsx](frontend/src/components/SmartMoneyDashboard.jsx): `smart-money`(`0.8ms`) 응답 도착 즉시 `setIsLoading(false)` 처리해 잠행매집 조회 대기 블로킹을 제거했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.13) - 관심종목 `findFavorites` **`4.66s → 0.12s`** 최적화 · `Dashboard` 즉시 목록 렌더링 🏆 ✅
+
+- [WatchlistMapper.xml](backend/src/main/resources/mapper/WatchlistMapper.xml): `findFavorites()`가 `stock_intraday_history` `340만 건(1.04GB)` 전체 `GROUP BY` + `IN (...)` 풀스캔(`4.656s`)을 돌던 문제를 `idx_stock_time` / `daily_stock_investor` PK 포인트 룩업(`COLLATE utf8mb4_0900_ai_ci`)으로 교체해 **`0.123s`(`38배` 단축)**로 최적화했다.
+- [Dashboard.jsx](frontend/src/components/Dashboard.jsx): 관심종목 58개(그룹 4) 시세 응답을 `Promise.all`로 다 기다리지 않고 **목록을 즉시 띄운 뒤 60ms 단위로 시세를 비블로킹 반영**하도록 개선했다. (그룹 전환 시 `watchlistLoadSeqRef`로 이전 응답 혼입 차단)
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.12) - 섹터 트리맵·인텔리전스 `getLatestAiSignals` **`2.72s → 0.01s`** (`267배`) 최적화 🏆 ✅
 
 - [AdminMapper.xml](backend/src/main/resources/mapper/AdminMapper.xml): `getLatestAiSignals()`가 `CONCAT('STOCK_', sm.stock_code)` 조인으로 `stock_master` PK 인덱스를 못 타고 `3,000 × 4,120` 중첩 루프 풀스캔(`2.716s`)을 돌던 문제를 **`LEFT(target_name, 6) = 'STOCK_'` + `sm.stock_code = SUBSTRING(ap.target_name, 7)`**로 교체해 **`0.010s`(`267배` 단축)**로 최적화했다. (`섹터 트리맵` 및 `시황 홈`의 `topSectors` 호출 속도 동시 개선)
 

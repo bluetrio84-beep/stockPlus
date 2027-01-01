@@ -48,25 +48,25 @@
         ORDER BY w.created_at DESC
     </select>
     
-    <!-- 즐겨찾기 종목 조회 (AI Score 및 실시간 현재가 조인) -->
+    <!-- 즐겨찾기 종목 조회 (AI Score 및 실시간 현재가 포인트 룩업 - 풀스캔 제거) -->
     <select id="findFavorites" resultMap="WatchlistMap">
-        SELECT w.USRID, w.stock_code, w.stock_name, w.exchange_code, w.group_id, w.is_favorite, w.created_at, 
+        SELECT w.USRID, w.stock_code, w.stock_name, w.exchange_code, w.group_id, w.is_favorite, w.created_at,
                sm.market_type AS marketType, ap.prediction_score AS aiScore,
-               COALESCE(sih.price, dsi.close_price, 0) AS currentPrice
+               COALESCE(
+                   (SELECT sih.price FROM stock_intraday_history sih USE INDEX (idx_stock_time)
+                    WHERE sih.stock_code = w.stock_code COLLATE utf8mb4_0900_ai_ci
+                    ORDER BY sih.captured_at DESC LIMIT 1),
+                   (SELECT dsi.close_price FROM daily_stock_investor dsi
+                    WHERE dsi.stock_code = w.stock_code COLLATE utf8mb4_0900_ai_ci
+                    ORDER BY dsi.bsop_date DESC LIMIT 1),
+                   0
+               ) AS currentPrice
         FROM watchlist w
         LEFT JOIN stock_master sm ON w.stock_code = sm.stock_code
         LEFT JOIN ai_prediction ap ON ap.id = (
-            SELECT MAX(id) FROM ai_prediction 
+            SELECT MAX(id) FROM ai_prediction
             WHERE target_name = CONCAT('STOCK_', w.stock_code)
         )
-        LEFT JOIN (
-            SELECT stock_code, close_price FROM daily_stock_investor
-            WHERE bsop_date = (SELECT MAX(bsop_date) FROM daily_stock_investor)
-        ) dsi ON w.stock_code COLLATE utf8mb4_unicode_ci = dsi.stock_code COLLATE utf8mb4_unicode_ci
-        LEFT JOIN (
-            SELECT stock_code, price FROM stock_intraday_history
-            WHERE id IN (SELECT MAX(id) FROM stock_intraday_history GROUP BY stock_code)
-        ) sih ON w.stock_code COLLATE utf8mb4_unicode_ci = sih.stock_code COLLATE utf8mb4_unicode_ci
         WHERE w.USRID = #{usrId} AND w.is_favorite = true
         ORDER BY w.created_at DESC
     </select>

@@ -37,6 +37,33 @@ public class StockAnalyticsController {
     private volatile Map<String, Map<String, Object>> liveOverlayCache = Collections.emptyMap();
     private static final long LIVE_OVERLAY_TTL_MS = 30_000L;
 
+    // [v62.15] 퀀트 수급 LAB 5개 탭 응답 캐시 (5분 또는 최신 영업일 변경 시 자동 무효화)
+    private volatile String quantLabCacheDate = "";
+    private final java.util.concurrent.ConcurrentHashMap<String, Map.Entry<Long, Map<String, Object>>> quantLabCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private Map<String, Object> withQuantLabCache(String key, java.util.function.Supplier<Map<String, Object>> loader) {
+        String latestDate = "";
+        try {
+            String d = jdbcTemplate.queryForObject("SELECT MAX(bsop_date) FROM daily_stock_investor", String.class);
+            latestDate = d != null ? d : "";
+        } catch (Exception ignored) {}
+        if (!latestDate.equals(quantLabCacheDate)) {
+            quantLabCache.clear();
+            quantLabCacheDate = latestDate;
+        }
+        long now = System.currentTimeMillis();
+        Map.Entry<Long, Map<String, Object>> hit = quantLabCache.get(key);
+        if (hit != null && (now - hit.getKey()) < SCREENER_CACHE_TTL_MS) {
+            return hit.getValue();
+        }
+        Map<String, Object> computed = loader.get();
+        if (computed != null) {
+            if (quantLabCache.size() > 80) quantLabCache.clear();
+            quantLabCache.put(key, Map.entry(now, computed));
+        }
+        return computed;
+    }
+
     private void validateAdmin(Authentication authentication) {
         if (authentication == null || authentication.getAuthorities().stream()
                 .noneMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ADMIN".equals(a.getAuthority()))) {
@@ -528,6 +555,10 @@ public class StockAnalyticsController {
             @RequestParam(defaultValue = "5") int days) {
         validateAdmin(authentication);
         int windowDays = Math.max(1, Math.min(60, days));
+        return withQuantLabCache("sector:" + windowDays, () -> computeSectorRotation(windowDays));
+    }
+
+    private Map<String, Object> computeSectorRotation(int windowDays) {
 
         List<String> recentDates = jdbcTemplate.queryForList(
                 "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT ?",
@@ -624,6 +655,11 @@ public class StockAnalyticsController {
         validateAdmin(authentication);
         int needDays = Math.max(2, Math.min(15, minDays));
         int maxRows = Math.max(10, Math.min(150, limit));
+        String key = "streak:" + type.toLowerCase() + ":" + needDays + ":" + sort.toLowerCase() + ":" + maxRows;
+        return withQuantLabCache(key, () -> computeConsecutiveBuy(type, needDays, sort, maxRows));
+    }
+
+    private Map<String, Object> computeConsecutiveBuy(String type, int needDays, String sort, int maxRows) {
 
         List<String> recentDates = jdbcTemplate.queryForList(
                 "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 20",
@@ -851,6 +887,11 @@ public class StockAnalyticsController {
         double multThreshold = Math.max(1.2, Math.min(20.0, minMult));
         double smartThreshold = Math.max(0.0, Math.min(500.0, minSmartBil));
         int maxRows = Math.max(10, Math.min(150, limit));
+        String key = "anomaly:" + multThreshold + ":" + smartThreshold + ":" + maxRows;
+        return withQuantLabCache(key, () -> computeVolumeAnomaly(multThreshold, smartThreshold, maxRows));
+    }
+
+    private Map<String, Object> computeVolumeAnomaly(double multThreshold, double smartThreshold, int maxRows) {
 
         List<String> recentDates = jdbcTemplate.queryForList(
                 "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 21",
@@ -956,6 +997,11 @@ public class StockAnalyticsController {
         double hiGap = Math.max(loGap, Math.min(30.0, maxGap));
         double smartThreshold = Math.max(0.0, Math.min(500.0, minSmartBil));
         int maxRows = Math.max(10, Math.min(150, limit));
+        String key = "vwap:" + loGap + ":" + hiGap + ":" + smartThreshold + ":" + maxRows;
+        return withQuantLabCache(key, () -> computeVwapPullback(loGap, hiGap, smartThreshold, maxRows));
+    }
+
+    private Map<String, Object> computeVwapPullback(double loGap, double hiGap, double smartThreshold, int maxRows) {
 
         List<String> recentDates = jdbcTemplate.queryForList(
                 "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT 20",
@@ -1055,6 +1101,11 @@ public class StockAnalyticsController {
         validateAdmin(authentication);
         int windowDays = Math.max(1, Math.min(20, days));
         int maxRows = Math.max(10, Math.min(50, limit));
+        String key = "div:" + windowDays + ":" + maxRows;
+        return withQuantLabCache(key, () -> computeFlowDivergence(windowDays, maxRows));
+    }
+
+    private Map<String, Object> computeFlowDivergence(int windowDays, int maxRows) {
 
         List<String> recentDates = jdbcTemplate.queryForList(
                 "SELECT DISTINCT bsop_date FROM daily_stock_investor ORDER BY bsop_date DESC LIMIT ?",

@@ -40,10 +40,10 @@ const SmartMoneyDashboard = () => {
     const fetchAllData = async () => {
         setIsLoading(true);
         try {
-            await Promise.all([
-                fetchSmartMoneyStocks(),
-                fetchStealthStocks()
-            ]);
+            // [v62.14] smart-money(0.8ms) 도착 즉시 로딩 해제해 세력잠행 조회와 분리
+            const smartPromise = fetchSmartMoneyStocks().finally(() => setIsLoading(false));
+            const stealthPromise = fetchStealthStocks();
+            await Promise.allSettled([smartPromise, stealthPromise]);
         } finally {
             setIsLoading(false);
         }

@@ -38,6 +38,7 @@ function Dashboard() {
 
   const searchTimeoutRef = useRef(null);
   const stockUpdatesBuffer = useRef(new Map());
+  const watchlistLoadSeqRef = useRef(0);
 
   const handleRefreshInsight = async () => {
       setIsRefreshingInsight(true);
@@ -149,26 +150,100 @@ function Dashboard() {
   }, []);
 
   const loadWatchlist = useCallback(async (market, groupId) => {
+    const seq = ++watchlistLoadSeqRef.current;
     setIsLoading(true);
     try {
         const dbWatchlist = await fetchWatchlist(groupId);
+        if (seq !== watchlistLoadSeqRef.current) return;
         if (dbWatchlist && dbWatchlist.length > 0) {
-          const stocksWithInitialData = await Promise.all(
+          // [v62.13] 목록을 즉시 먼저 표시하고 시세는 60ms 단위로 묶어 도착하는 즉시 채움 (58종목 블로킹 제거)
+          const initialRows = dbWatchlist.map((w) => ({
+            ...w,
+            id: w.stockCode,
+            code: w.stockCode,
+            name: w.stockName,
+            marketType: w.marketType,
+            exchangeCode: market,
+            exchangeName: market === 'NX' ? 'NXT' : (market === 'UN' ? 'UN' : 'KRX'),
+            price: 0,
+            change: 0,
+            changeRate: 0,
+            priceSign: '3',
+            volume: '-',
+            isExpected: false,
+            open: 0, high: 0, low: 0,
+            prevClose: 0, marketCap: 0, listedShares: 0,
+            high52w: 0, low52w: 0,
+            chartData: [],
+          }));
+          setDisplayStocks(initialRows);
+          setIsLoading(false);
+
+          const pendingUpdates = new Map();
+          let flushTimer = null;
+          const flushUpdates = () => {
+            flushTimer = null;
+            if (seq !== watchlistLoadSeqRef.current || pendingUpdates.size === 0) return;
+            const snapshot = new Map(pendingUpdates);
+            pendingUpdates.clear();
+            setDisplayStocks(prevList => prevList.map(s => {
+              const p = snapshot.get(s.code);
+              return p ? { ...s, ...p } : s;
+            }));
+            if (stockCodeFromUrl && snapshot.has(stockCodeFromUrl)) {
+              const p = snapshot.get(stockCodeFromUrl);
+              setSelectedStock(prev => (prev && prev.code === stockCodeFromUrl)
+                ? { ...prev, ...p, chartData: prev.chartData || [] }
+                : prev);
+            }
+          };
+
+          const hasUrlInList = stockCodeFromUrl && dbWatchlist.some(w => w.stockCode === stockCodeFromUrl);
+          if (stockCodeFromUrl && !hasUrlInList) {
+              const isIndex = stockCodeFromUrl === '0001' || stockCodeFromUrl === '1001' || stockCodeFromUrl === '2001';
+              const isMacro = stockCodeFromUrl.startsWith('FX_') || stockCodeFromUrl.startsWith('CM_');
+              const reqMarket = isIndex ? 'IDX' : (isMacro ? 'FX' : market);
+              const defaultIndexName = stockCodeFromUrl === '0001' ? '코스피' : (stockCodeFromUrl === '1001' ? '코스닥' : null);
+
+              fetchStockPrice(stockCodeFromUrl, reqMarket).then(priceData => {
+                  if (seq !== watchlistLoadSeqRef.current || !priceData) return;
+                  setSelectedStock(prev => ({
+                      ...prev,
+                      id: stockCodeFromUrl,
+                      code: stockCodeFromUrl,
+                      name: passedName || priceData.stockName || priceData.name || defaultIndexName || prev?.name || stockCodeFromUrl,
+                      price: parseFloat(priceData.currentPrice) || 0,
+                      change: parseFloat(priceData.change) || 0,
+                      changeRate: parseFloat(priceData.changeRate) || 0,
+                      priceSign: priceData.priceSign || '3',
+                      volume: priceData.volume || '-',
+                      marketName: priceData.marketName,
+                      indexName: priceData.indexName,
+                      stockStatus: priceData.stockStatus,
+                      marketWarning: priceData.marketWarning,
+                      exchangeCode: reqMarket,
+                      open: parseFloat(priceData.open) || 0,
+                      high: parseFloat(priceData.high) || 0,
+                      low: parseFloat(priceData.low) || 0,
+                      prevClose: parseFloat(priceData.prevClose) || 0,
+                      marketCap: parseFloat(priceData.marketCap) || 0,
+                      listedShares: parseFloat(priceData.listedShares) || 0,
+                      high52w: parseFloat(priceData.high52w) || 0,
+                      low52w: parseFloat(priceData.low52w) || 0,
+                      chartData: prev?.chartData || []
+                  }));
+              }).catch(() => {});
+          }
+
+          await Promise.allSettled(
             dbWatchlist.map(async (w) => {
               const priceData = await fetchStockPrice(w.stockCode, market);
-              const existing = displayStocks.find(s => s.code === w.stockCode);
-              return {
-                ...w, 
-                id: w.stockCode,
-                code: w.stockCode,
-                name: w.stockName,
-                marketType: w.marketType, 
+              if (seq !== watchlistLoadSeqRef.current || !priceData) return;
+              pendingUpdates.set(w.stockCode, {
                 stockStatus: priceData?.stockStatus,
                 marketWarning: priceData?.marketWarning,
                 marketName: priceData?.marketName,
                 indexName: priceData?.indexName,
-                exchangeCode: market, 
-                exchangeName: market === 'NX' ? 'NXT' : (market === 'UN' ? 'UN' : 'KRX'),
                 price: parseFloat(priceData?.currentPrice) || 0,
                 change: parseFloat(priceData?.change) || 0,
                 changeRate: parseFloat(priceData?.changeRate) || 0,
@@ -178,54 +253,15 @@ function Dashboard() {
                 open: priceData?.open || 0, high: priceData?.high || 0, low: priceData?.low || 0,
                 prevClose: priceData?.prevClose || 0, marketCap: priceData?.marketCap || 0, listedShares: priceData?.listedShares || 0,
                 high52w: priceData?.high52w || 0, low52w: priceData?.low52w || 0,
-                chartData: existing?.chartData || [],
-                lastLoadedPeriod: existing?.lastLoadedPeriod
-              };
+              });
+              if (!flushTimer) {
+                flushTimer = setTimeout(flushUpdates, 60);
+              }
             })
           );
-          setDisplayStocks(stocksWithInitialData);
-          if (stockCodeFromUrl) {
-              const target = stocksWithInitialData.find(s => s.code === stockCodeFromUrl);
-              if (target) {
-                  setSelectedStock(prev => (prev && prev.code === target.code) ? { ...target, chartData: prev.chartData || target.chartData } : target);
-              } else {
-                  // [v18.0] 관심종목에 없는 종목도 URL이 있으면 직접 로드 (v16.40.2 이름 보호)
-                  const isIndex = stockCodeFromUrl === '0001' || stockCodeFromUrl === '1001' || stockCodeFromUrl === '2001';
-                  const isMacro = stockCodeFromUrl.startsWith('FX_') || stockCodeFromUrl.startsWith('CM_');
-                  const reqMarket = isIndex ? 'IDX' : (isMacro ? 'FX' : market);
-                  const defaultIndexName = stockCodeFromUrl === '0001' ? '코스피' : (stockCodeFromUrl === '1001' ? '코스닥' : null);
-
-                  fetchStockPrice(stockCodeFromUrl, reqMarket).then(priceData => {
-                      if (priceData) {
-                          setSelectedStock(prev => ({
-                              ...prev,
-                              id: stockCodeFromUrl, 
-                              code: stockCodeFromUrl, 
-                              name: passedName || priceData.stockName || priceData.name || defaultIndexName || prev?.name || stockCodeFromUrl,
-                              price: parseFloat(priceData.currentPrice) || 0, 
-                              change: parseFloat(priceData.change) || 0,
-                              changeRate: parseFloat(priceData.changeRate) || 0, 
-                              priceSign: priceData.priceSign || '3',
-                              volume: priceData.volume || '-',
-                              marketName: priceData.marketName,
-                              indexName: priceData.indexName,
-                              stockStatus: priceData.stockStatus,
-                              marketWarning: priceData.marketWarning,
-                              exchangeCode: reqMarket,
-                              open: parseFloat(priceData.open) || 0,
-                              high: parseFloat(priceData.high) || 0,
-                              low: parseFloat(priceData.low) || 0,
-                              prevClose: parseFloat(priceData.prevClose) || 0,
-                              marketCap: parseFloat(priceData.marketCap) || 0,
-                              listedShares: parseFloat(priceData.listedShares) || 0,
-                              high52w: parseFloat(priceData.high52w) || 0,
-                              low52w: parseFloat(priceData.low52w) || 0,
-                              chartData: prev?.chartData || []
-                          }));
-                      }
-                  });
-              }
-          }
+          if (flushTimer) clearTimeout(flushTimer);
+          flushUpdates();
+          return;
         } else {
             setDisplayStocks([]);
             // [v18.0] 관심종목이 아예 비어있어도 URL 파라미터가 있으면 로드 시도 (v16.40.2 이름 보호)
