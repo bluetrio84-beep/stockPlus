@@ -31,6 +31,8 @@ public class AdminController {
     private final com.stockPlus.service.KisStockService kisStockService; // [추가] 실적 수집용 서비스
     private final com.stockPlus.service.SystemMonitoringService systemMonitoringService; // [신규] 시스템 관제 서비스
     private final com.stockPlus.service.KisVtsTradeService kisVtsTradeService; // [v54.6] 매수 후보 모니터 실시간 보유종목 연동
+    private final com.stockPlus.service.NaverService naverService; // [v62.8] 운영 점검 캐시 관리
+    private final com.stockPlus.service.MacroCalendarService macroCalendarService; // [v62.8] 주요 증시 캘린더 수동 재동기화
     private final JdbcTemplate jdbcTemplate;
 
     @GetMapping("/ai-performance-report")
@@ -232,6 +234,222 @@ public class AdminController {
     @PostMapping("/stocks/sync")
     public Map<String, Object> syncListedStocks() {
         return stockMasterService.syncListedStocksFromNaver();
+    }
+
+    // --- 0.05 운영 점검 · 데이터 헬스 (v62.8) ---
+    @GetMapping("/ops/health")
+    public Map<String, Object> getOpsHealth(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("checkedAt", java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+
+        // 서버 디스크 & JVM 힙
+        java.io.File root = new java.io.File("/");
+        long diskTotal = root.getTotalSpace();
+        long diskFree = root.getFreeSpace();
+        long diskUsed = Math.max(0L, diskTotal - diskFree);
+        Map<String, Object> disk = new LinkedHashMap<>();
+        disk.put("totalGb", Math.round((diskTotal / 1_073_741_824.0) * 10.0) / 10.0);
+        disk.put("usedGb", Math.round((diskUsed / 1_073_741_824.0) * 10.0) / 10.0);
+        disk.put("freeGb", Math.round((diskFree / 1_073_741_824.0) * 10.0) / 10.0);
+        disk.put("usedPct", diskTotal > 0 ? Math.round((diskUsed * 1000.0) / diskTotal) / 10.0 : 0.0);
+        res.put("disk", disk);
+
+        Runtime rt = Runtime.getRuntime();
+        long jvmMax = rt.maxMemory();
+        long jvmUsed = rt.totalMemory() - rt.freeMemory();
+        Map<String, Object> jvm = new LinkedHashMap<>();
+        jvm.put("usedMb", Math.round(jvmUsed / 1_048_576.0));
+        jvm.put("maxMb", Math.round(jvmMax / 1_048_576.0));
+        jvm.put("usedPct", jvmMax > 0 ? Math.round((jvmUsed * 1000.0) / jvmMax) / 10.0 : 0.0);
+        res.put("jvm", jvm);
+
+        // Docker 회수 가능 용량 (볼륨은 절대 미대상)
+        Map<String, Object> dockerDf = new LinkedHashMap<>();
+        try {
+            dockerDf = readDockerSystemDf();
+        } catch (Exception e) {
+            dockerDf.put("available", false);
+        }
+        res.put("docker", dockerDf);
+
+        // 마스터 데이터 이상치
+        Map<String, Object> masterStats = new LinkedHashMap<>();
+        try {
+            masterStats = jdbcTemplate.queryForMap(
+                "SELECT COUNT(*) AS total, " +
+                "SUM(CASE WHEN market_type='KOSPI' AND COALESCE(market_cap,0)=0 THEN 1 ELSE 0 END) AS kospiZeroMcap, " +
+                "SUM(CASE WHEN market_type='KOSDAQ' AND COALESCE(market_cap,0)=0 THEN 1 ELSE 0 END) AS kosdaqZeroMcap, " +
+                "SUM(CASE WHEN market_type IN ('KOSPI','KOSDAQ') AND stock_code REGEXP '[A-Za-z]' THEN 1 ELSE 0 END) AS alphaStocks, " +
+                "SUM(CASE WHEN market_type='ETF' THEN 1 ELSE 0 END) AS etfCount " +
+                "FROM stock_master"
+            );
+        } catch (Exception e) {
+            log.warn("Ops health masterStats error: {}", e.getMessage());
+        }
+        res.put("masterStats", masterStats);
+
+        // 핵심 테이블 건수 및 최신 시각
+        List<Map<String, Object>> tables = new ArrayList<>();
+        tables.add(queryTableHealth("stock_master", "상장종목 마스터", "SELECT COUNT(*), NULL FROM stock_master"));
+        tables.add(queryTableHealth("stock_intraday_history", "장중 스냅샷 이력", "SELECT COUNT(*), DATE_FORMAT(MAX(captured_at), '%Y-%m-%d %H:%i') FROM stock_intraday_history"));
+        tables.add(queryTableHealth("daily_stock_investor", "일별 투자자 수급", "SELECT COUNT(*), MAX(bsop_date) FROM daily_stock_investor"));
+        tables.add(queryTableHealth("ai_next_leaders", "AI Next Leaders", "SELECT COUNT(*), DATE_FORMAT(MAX(captured_at), '%Y-%m-%d %H:%i') FROM ai_next_leaders"));
+        tables.add(queryTableHealth("daily_report_magazine", "데일리 매거진", "SELECT COUNT(*), DATE_FORMAT(MAX(report_date), '%Y-%m-%d') FROM daily_report_magazine"));
+        tables.add(queryTableHealth("macro_economic_calendar", "주요 증시 캘린더", "SELECT COUNT(*), DATE_FORMAT(MAX(updated_at), '%Y-%m-%d %H:%i') FROM macro_economic_calendar"));
+        tables.add(queryTableHealth("collector_logs", "수집기 로그", "SELECT COUNT(*), DATE_FORMAT(MAX(created_at), '%Y-%m-%d %H:%i') FROM collector_logs"));
+        res.put("tables", tables);
+
+        // 캘린더 신정 NFP 잔존 여부 & 다음 일정
+        Map<String, Object> calendarCheck = new LinkedHashMap<>();
+        try {
+            Integer badJan1Nfp = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM macro_economic_calendar WHERE event_key LIKE '%-01-01_US_NFP'", Integer.class
+            );
+            calendarCheck.put("badJan1NfpCount", badJan1Nfp != null ? badJan1Nfp : 0);
+            List<Map<String, Object>> nextEvents = jdbcTemplate.queryForList(
+                "SELECT event_date, event_time_kst, title FROM macro_economic_calendar WHERE event_date >= CURDATE() ORDER BY event_date, event_time_kst LIMIT 3"
+            );
+            calendarCheck.put("nextEvents", nextEvents);
+        } catch (Exception e) {
+            calendarCheck.put("badJan1NfpCount", 0);
+            calendarCheck.put("nextEvents", Collections.emptyList());
+        }
+        res.put("calendarCheck", calendarCheck);
+
+        // 최근 수집기 ERROR / WARN 로그 TOP 10
+        List<Map<String, Object>> recentErrors = new ArrayList<>();
+        try {
+            recentErrors = jdbcTemplate.queryForList(
+                "SELECT id, log_level, message, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at " +
+                "FROM collector_logs WHERE log_level IN ('ERROR', 'WARN') ORDER BY id DESC LIMIT 10"
+            );
+        } catch (Exception e) {
+            log.warn("Ops health recentErrors error: {}", e.getMessage());
+        }
+        res.put("recentErrors", recentErrors);
+
+        return res;
+    }
+
+    private Map<String, Object> queryTableHealth(String tableName, String label, String sql) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("table", tableName);
+        row.put("label", label);
+        try {
+            jdbcTemplate.query(sql, rs -> {
+                if (rs.next()) {
+                    row.put("rowCount", rs.getLong(1));
+                    row.put("latestAt", rs.getString(2));
+                }
+            });
+            row.put("ok", true);
+        } catch (Exception e) {
+            row.put("rowCount", 0L);
+            row.put("latestAt", null);
+            row.put("ok", false);
+        }
+        return row;
+    }
+
+    @PostMapping("/ops/backfill-market-cap")
+    public Map<String, Object> backfillMarketCap(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        return stockMasterService.backfillMarketCapsFromNaver();
+    }
+
+    @PostMapping("/ops/clear-cache")
+    public Map<String, Object> clearNaverCaches(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        return naverService.clearCaches();
+    }
+
+    @PostMapping("/ops/refresh-calendar")
+    public Map<String, Object> refreshMacroCalendar(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        macroCalendarService.refreshCalendar();
+        Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM macro_economic_calendar", Integer.class);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("status", "OK");
+        res.put("eventCount", total != null ? total : 0);
+        return res;
+    }
+
+    /**
+     * Docker 빌드 캐시 및 dangling 이미지 안전 정리 (볼륨/운영 DB 절대 제외)
+     */
+    @PostMapping("/ops/docker-cleanup")
+    public Map<String, Object> cleanupDockerJunk(org.springframework.security.core.Authentication authentication) {
+        validateAdmin(authentication);
+        Map<String, Object> res = new LinkedHashMap<>();
+        java.io.File root = new java.io.File("/");
+        long freeBefore = root.getFreeSpace();
+
+        String builderOut = runSafeDockerCmd("docker", "builder", "prune", "-f");
+        String imageOut = runSafeDockerCmd("docker", "image", "prune", "-f");
+
+        long freeAfter = root.getFreeSpace();
+        long gainedBytes = Math.max(0L, freeAfter - freeBefore);
+
+        res.put("status", "OK");
+        res.put("gainedGb", Math.round((gainedBytes / 1_073_741_824.0) * 100.0) / 100.0);
+        res.put("freeAfterGb", Math.round((freeAfter / 1_073_741_824.0) * 10.0) / 10.0);
+        res.put("builderSummary", extractReclaimedLine(builderOut));
+        res.put("imageSummary", extractReclaimedLine(imageOut));
+        return res;
+    }
+
+    private Map<String, Object> readDockerSystemDf() throws Exception {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Process proc = new ProcessBuilder("docker", "system", "df", "--format", "{{.Type}}|{{.Size}}|{{.Reclaimable}}")
+                .redirectErrorStream(true).start();
+        String raw = new String(proc.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        boolean finished = proc.waitFor(8, java.util.concurrent.TimeUnit.SECONDS);
+        if (!finished || proc.exitValue() != 0) {
+            if (!finished) proc.destroyForcibly();
+            out.put("available", false);
+            return out;
+        }
+        out.put("available", true);
+        for (String line : raw.split("\\r?\\n")) {
+            String[] p = line.split("\\|");
+            if (p.length < 3) continue;
+            if ("Build Cache".equals(p[0].trim())) {
+                out.put("buildCacheSize", p[1].trim());
+                out.put("buildCacheReclaimable", p[2].trim());
+            } else if ("Images".equals(p[0].trim())) {
+                out.put("imagesSize", p[1].trim());
+                out.put("imagesReclaimable", p[2].trim());
+            }
+        }
+        return out;
+    }
+
+    private String runSafeDockerCmd(String... cmd) {
+        try {
+            Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String raw = new String(proc.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            boolean finished = proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) {
+                proc.destroyForcibly();
+                return "timeout";
+            }
+            return raw;
+        } catch (Exception e) {
+            log.warn("Docker cleanup cmd failed ({}): {}", String.join(" ", cmd), e.getMessage());
+            return "error: " + e.getMessage();
+        }
+    }
+
+    private String extractReclaimedLine(String output) {
+        if (output == null || output.isBlank()) return "정리할 항목 없음";
+        for (String line : output.split("\\r?\\n")) {
+            if (line.toLowerCase().contains("reclaimed space") || line.toLowerCase().contains("total:")) {
+                return line.trim();
+            }
+        }
+        return "완료";
     }
 
     // --- 0.1 사용자 관리 (Full Restore v17.9) ---
@@ -817,10 +1035,14 @@ public class AdminController {
 
     @GetMapping("/tmuxhub/info")
     public Map<String, Object> getTmuxHubInfo() {
-        java.io.File apkFile = new java.io.File("/Projects/private/tMuxHub.apk");
+        java.io.File apkFile = new java.io.File("/Projects/private/tMuxHub-codex.apk");
+        if (!apkFile.exists()) {
+            apkFile = new java.io.File("/Projects/private/tMuxHub.apk");
+        }
         Map<String, Object> info = new HashMap<>();
         info.put("available", apkFile.exists());
-        info.put("fileName", "tMuxHub.apk");
+        info.put("fileName", apkFile.getName());
+        info.put("version", "1.6.0");
         info.put("sizeBytes", apkFile.exists() ? apkFile.length() : 0L);
         info.put("updatedAt", apkFile.exists() ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(apkFile.lastModified())) : "");
         return info;

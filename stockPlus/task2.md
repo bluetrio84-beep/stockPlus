@@ -1,4 +1,24 @@
-## 🚀 최신 업데이트 현황 (v62.6) - KRX 영문 혼합 신규상장주(`0158J0` 등) 전체 허용 및 `stock_master` 동기화 🏆 ✅
+## 🚀 최신 업데이트 현황 (v62.8) - `시스템 관리` `API 가이드` 제거 · `운영 점검` 탭(도커 찌꺼기 정리 포함) · `tMuxHub` `v1.6.0` 동기화 🏆 ✅
+
+- **백엔드 운영 점검 API** ([AdminController.java](backend/src/main/java/com/stockPlus/controller/AdminController.java), [StockMasterService.java](backend/src/main/java/com/stockPlus/service/StockMasterService.java), [NaverService.java](backend/src/main/java/com/stockPlus/service/NaverService.java)):
+  - `GET /api/admin/ops/health`: 디스크/JVM 메모리, Docker 회수 가능 용량(`Build Cache`/`Images`), `stock_master` 시총 `0`·영문 코드 종목 수, 핵심 7개 테이블 건수 및 최신 적재 시각, 신정 `US_NFP` 오류 점검, 최근 `collector_logs` `ERROR/WARN` 10건 조회.
+  - `POST /api/admin/ops/backfill-market-cap`: 네이버 `marketValue`(억원) 기준 전 종목 `market_cap` 즉시 보충/갱신 (KIS 쿼터 0회).
+  - `POST /api/admin/ops/refresh-calendar`: `MacroCalendarService.refreshCalendar()` 즉시 재실행.
+  - `POST /api/admin/ops/clear-cache`: 네이버 뉴스·공시·ETF 인메모리 캐시 즉시 초기화.
+  - `POST /api/admin/ops/docker-cleanup`: `docker builder prune -f` + `docker image prune -f`만 안전 실행 (운영 DB 볼륨·실행 컨테이너 절대 제외).
+  - `GET /api/admin/tmuxhub/info`: 실제 `tMuxHub-codex.apk` 파일 크기/수정일시 및 `version: "1.6.0"` 반환.
+- **프론트엔드 UI** ([AdminSystemManagement.jsx](frontend/src/components/AdminSystemManagement.jsx), [AdminOpsHealthTab.jsx](frontend/src/components/AdminOpsHealthTab.jsx)): `API 가이드` 탭을 제거하고 **`운영 점검`** 탭(도커 찌꺼기 정리 버튼 포함)을 신설했으며, `tMuxHub` 버튼 문구를 `v1.5.1` → 라이브 `v1.6.0` + 파일 용량/일시 표시로 동기화했다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.7) - `sync_market_cap()` SQL `%s` 불일치 버그 수정 · 신규상장 동기화 시총(`market_cap`) 저장 🏆 ✅
+
+- **수집기 버그 수정** ([collector/main.py](collector/main.py)): `v44.7` 이후 주석 처리된 `-- industry_name = %s`가 SQL 문자열 안에 남아 `%s` 5개 vs 인자 4개 `TypeError`로 `sync_market_cap()`이 전 종목에서 조용히 실패하던 문제를 수정했다. 또한 `m_cap > 0` 조건 및 `IF(%s > 0, %s, ...)` 가드로 기존 유효 시총/52주 고저가 `0`으로 덮어씌워지는 것도 차단했다.
+- **신규상장 동기화 시총 저장** ([StockMaster.java](backend/src/main/java/com/stockPlus/domain/StockMaster.java), [StockMasterMapper.java](backend/src/main/java/com/stockPlus/mapper/StockMasterMapper.java), [StockMasterService.java](backend/src/main/java/com/stockPlus/service/StockMasterService.java)): `신규상장 동기화` 버튼 실행 시 네이버 `marketValue`(억원)를 함께 저장하고, 기존 종목 중 `market_cap = 0`인 종목도 자동 보충한다.
+
+---
+
+## 🚀 이전 업데이트 현황 (v62.6) - KRX 영문 혼합 신규상장주(`0158J0` 등) 전체 허용 및 `stock_master` 동기화 🏆 ✅
 
 - **원인**: [StockMasterService.java](backend/src/main/java/com/stockPlus/service/StockMasterService.java) `syncListedStocksFromNaver()`가 `\\d{6}`(숫자 6자리)만 허용해 `제논(0158J0)`·`엠디에스코리아(0159M0)`·`다비오(0012G0)` 등 KRX 영문 혼합 신규상장주 100여 종목이 통째로 건너뛰어지고 있었다.
 - **수정**:

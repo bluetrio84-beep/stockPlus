@@ -50,6 +50,34 @@ public class NaverService {
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.Map.Entry<Long, Map<String, Object>>> etfDetailCache = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long MAIN_NEWS_CACHE_TTL_MS = 5 * 60 * 1000L;
 
+    /**
+     * 네이버 공개 API 인메모리 캐시(뉴스·공시·ETF 목록/랭킹/상세)를 즉시 비웁니다.
+     */
+    public Map<String, Object> clearCaches() {
+        int disclosureEntries = stockDisclosureCache.size();
+        int rankingEntries = etfRankingCache.size();
+        int detailEntries = etfDetailCache.size();
+
+        cachedMainNews = Collections.emptyList();
+        mainNewsCachedAtMs = 0L;
+        cachedRealEstateNews = Collections.emptyList();
+        realEstateNewsCachedAtMs = 0L;
+        cachedDisclosures = Collections.emptyList();
+        disclosuresCachedAtMs = 0L;
+        stockDisclosureCache.clear();
+        cachedEtfList = Collections.emptyMap();
+        etfListCachedAtMs = 0L;
+        etfRankingCache.clear();
+        etfDetailCache.clear();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("clearedDisclosureEntries", disclosureEntries);
+        out.put("clearedEtfRankingEntries", rankingEntries);
+        out.put("clearedEtfDetailEntries", detailEntries);
+        out.put("status", "OK");
+        return out;
+    }
+
     // 네이버 뉴스 pubDate 포맷 예시: "Tue, 04 Feb 2026 14:30:00 +0900" (RFC 1123)
     private static final DateTimeFormatter PUB_DATE_FORMATTER = DateTimeFormatter.RFC_1123_DATE_TIME;
 

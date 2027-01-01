@@ -12,8 +12,11 @@ public interface StockMasterMapper {
     @org.apache.ibatis.annotations.Select("SELECT * FROM stock_master WHERE stock_code = #{stockCode} LIMIT 1")
     StockMaster findByStockCode(String stockCode);
 
-    @org.apache.ibatis.annotations.Insert("INSERT INTO stock_master (stock_code, stock_name, exchange_code, market_type) VALUES (#{stockCode}, #{stockName}, #{exchangeCode}, #{marketType})")
+    @org.apache.ibatis.annotations.Insert("INSERT INTO stock_master (stock_code, stock_name, exchange_code, market_type, market_cap) VALUES (#{stockCode}, #{stockName}, #{exchangeCode}, #{marketType}, COALESCE(#{marketCap}, 0))")
     void insert(StockMaster master);
+
+    @org.apache.ibatis.annotations.Update("UPDATE stock_master SET market_cap = #{marketCap} WHERE stock_code = #{stockCode} AND #{marketCap} > 0")
+    void updateMarketCap(@Param("stockCode") String stockCode, @Param("marketCap") Long marketCap);
 
     @org.apache.ibatis.annotations.Update("UPDATE stock_master SET stock_name = #{stockName}, exchange_code = #{exchangeCode}, market_type = #{marketType} WHERE stock_code = #{stockCode}")
     void update(StockMaster master);

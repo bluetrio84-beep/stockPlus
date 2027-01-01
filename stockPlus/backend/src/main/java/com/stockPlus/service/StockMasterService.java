@@ -97,19 +97,32 @@ public class StockMasterService {
                             continue;
                         }
 
+                        long mcap = 0L;
+                        String mcapRaw = String.valueOf(s.getOrDefault("marketValue", "0")).replace(",", "").trim();
+                        if (!mcapRaw.isEmpty() && !mcapRaw.equals("-") && !mcapRaw.equals("null")) {
+                            try {
+                                mcap = Long.parseLong(mcapRaw);
+                            } catch (Exception ignored) {}
+                        }
+
                         totalScanned++;
-                        if (stockMasterMapper.findByStockCode(code) == null) {
+                        StockMaster existing = stockMasterMapper.findByStockCode(code);
+                        if (existing == null) {
                             StockMaster master = new StockMaster();
                             master.setStockCode(code);
                             master.setStockName(name);
                             master.setExchangeCode("J");
                             master.setMarketType(market);
+                            master.setMarketCap(mcap);
                             stockMasterMapper.insert(master);
                             insertedCount++;
                             if (newStocks.size() < 20) {
                                 newStocks.add(name + "(" + code + ")");
                             }
                         } else {
+                            if (mcap > 0 && (existing.getMarketCap() == null || existing.getMarketCap() == 0L)) {
+                                stockMasterMapper.updateMarketCap(code, mcap);
+                            }
                             skippedCount++;
                         }
                     }
@@ -127,6 +140,64 @@ public class StockMasterService {
         result.put("insertedCount", insertedCount);
         result.put("skippedCount", skippedCount);
         result.put("newStocks", newStocks);
+        return result;
+    }
+
+    /**
+     * 네이버 시가총액(marketValue, 억원) 기준으로 stock_master.market_cap을 즉시 보충/갱신합니다. (KIS 쿼터 0회)
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> backfillMarketCapsFromNaver() {
+        int totalScanned = 0;
+        int updatedCount = 0;
+        for (String market : List.of("KOSPI", "KOSDAQ")) {
+            for (int page = 1; page <= 30; page++) {
+                try {
+                    String apiUrl = "https://m.stock.naver.com/api/stocks/marketValue/" + market + "?page=" + page + "&pageSize=100";
+                    HttpURLConnection conn = (HttpURLConnection) new URL(apiUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(5000);
+                    if (conn.getResponseCode() != 200) break;
+
+                    Map<String, Object> resp;
+                    try (InputStream is = conn.getInputStream()) {
+                        resp = objectMapper.readValue(is, Map.class);
+                    }
+                    List<Map<String, Object>> stocks = (List<Map<String, Object>>) resp.get("stocks");
+                    if (stocks == null || stocks.isEmpty()) break;
+
+                    for (Map<String, Object> s : stocks) {
+                        String code = String.valueOf(s.getOrDefault("itemCode", "")).trim().toUpperCase();
+                        String endType = String.valueOf(s.getOrDefault("stockEndType", "")).toLowerCase();
+                        if (!code.matches("[0-9A-Z]{6}") || !"stock".equals(endType)) continue;
+                        String mcapRaw = String.valueOf(s.getOrDefault("marketValue", "0")).replace(",", "").trim();
+                        if (mcapRaw.isEmpty() || "-".equals(mcapRaw) || "null".equals(mcapRaw)) continue;
+                        long mcap;
+                        try {
+                            mcap = Long.parseLong(mcapRaw);
+                        } catch (Exception ignored) {
+                            continue;
+                        }
+                        if (mcap <= 0L) continue;
+                        totalScanned++;
+                        StockMaster existing = stockMasterMapper.findByStockCode(code);
+                        if (existing != null) {
+                            stockMasterMapper.updateMarketCap(code, mcap);
+                            updatedCount++;
+                        }
+                    }
+                    if (stocks.size() < 100) break;
+                } catch (Exception e) {
+                    log.warn("Backfill marketCap error for {} page {}: {}", market, page, e.getMessage());
+                    break;
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalScanned", totalScanned);
+        result.put("updatedCount", updatedCount);
         return result;
     }
 }

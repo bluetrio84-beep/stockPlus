@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, Users, Box, Search, Plus, Edit2, Trash2, X, Save, Loader2, AlertTriangle, ChevronLeft, ChevronRight, AlertCircle, Filter, Calendar, UserCheck, UserX, Shield, UserPlus, Key, Link, Globe, Wallet, BarChart3, ChevronDown, Database, RefreshCw, Smartphone, Download } from 'lucide-react';
+import { Settings, Users, Box, Search, Plus, Edit2, Trash2, X, Save, Loader2, AlertTriangle, ChevronLeft, ChevronRight, AlertCircle, Filter, Calendar, UserCheck, UserX, Shield, UserPlus, Key, Globe, Wallet, BarChart3, ChevronDown, Database, RefreshCw, Smartphone, Download, Activity } from 'lucide-react';
 import { getAuthHeader } from '../api/stockApi';
 import classNames from 'classnames';
+import AdminOpsHealthTab from './AdminOpsHealthTab';
 
 const AdminSystemManagement = () => {
     const [activeTab, setActiveTab] = useState('stocks'); 
@@ -26,6 +27,7 @@ const AdminSystemManagement = () => {
     const [errorPopup, setErrorPopup] = useState(null);
     const [isSyncingStocks, setIsSyncingStocks] = useState(false);
     const [syncResultMsg, setSyncResultMsg] = useState(null);
+    const [tmuxInfo, setTmuxInfo] = useState(null);
 
     const handleSyncListedStocks = async () => {
         if (isSyncingStocks) return;
@@ -59,13 +61,6 @@ const AdminSystemManagement = () => {
     const [deleteTarget, setDeleteConfirm] = useState(null); 
     const [deleteHolidayTarget, setDeleteHolidayConfirm] = useState(null);
     const [deleteUserTarget, setDeleteUserConfirm] = useState(null);
-
-    // API 스캔 전용 상태
-    const [gitUrl, setGitUrl] = useState('https://github.com/bluetrio84-beep/stockPlus.git');
-    const [scannedData, setScannedData] = useState(null);
-    const [expandedApi, setExpandedApi] = useState(null);
-    const [expandedTable, setExpandedTable] = useState(null);
-    const [activeSubTab, setActiveSubTab] = useState('apis');
 
     const fetchStocks = async (p = 0) => {
         try {
@@ -106,6 +101,12 @@ const AdminSystemManagement = () => {
         if (activeTab === 'stocks' && !searchKeyword) { fetchStocks(0); fetchStockCount(); }
         if (activeTab === 'holidays') fetchHolidays(holidayYear);
         if (activeTab === 'users' && !userSearchKeyword) fetchUsers();
+        if (activeTab === 'tmuxhub') {
+            fetch('/api/admin/tmuxhub/info', { headers: getAuthHeader() })
+                .then(r => (r.ok ? r.json() : null))
+                .then(d => d && setTmuxInfo(d))
+                .catch(() => {});
+        }
     }, [activeTab, isMobile, marketFilter, holidayYear]);
 
     const handleSearch = async () => {
@@ -199,61 +200,23 @@ const AdminSystemManagement = () => {
         } catch (e) {}
     };
 
-    const handleScanRepo = async () => {
-        if (!gitUrl.trim()) return setErrorPopup("Git URL을 입력하세요.");
+    const downloadTmuxHub = async (edition, fileName) => {
         try {
-            setIsLoading(true);
-            const res = await fetch(`/api/admin/doc/scan?gitUrl=${encodeURIComponent(gitUrl)}`, { headers: getAuthHeader() });
-            if (!res.ok) throw new Error("스캔 엔진 구동 실패");
-            setScannedData(await res.json());
-        } catch (e) { setErrorPopup(e.message); } finally { setIsLoading(false); }
-    };
-
-    const handleDownloadDoc = async () => {
-        let data = scannedData || await handleScanRepo();
-        if (!data || data.status !== 'SUCCESS') return;
-        try {
-            const { apis, tables } = data;
-            let html = `<html><head><meta charset='utf-8'><style>
-                body { font-family: 'Malgun Gothic', sans-serif; padding: 20px; color: #1e293b; }
-                h1 { color: #4f46e5; text-align: center; border-bottom: 2px solid #4f46e5; padding-bottom: 10px; font-size: 22pt; }
-                .section-header { background: #1e293b; color: #ffffff; padding: 12px; margin-top: 40px; font-size: 16pt; text-align: center; font-weight: bold; border-radius: 8px; }
-                h2 { color: #4f46e5; background: #f8fafc; padding: 8px; border-left: 5px solid #4f46e5; margin-top: 30px; font-size: 14pt; }
-                table { width: 100%; border-collapse: collapse; margin-bottom: 15px; table-layout: fixed; }
-                th, td { border: 1px solid #cbd5e1; padding: 8px; font-size: 9pt; text-align: left; word-wrap: break-word; }
-                th { background: #f1f5f9; font-weight: bold; color: #475569; }
-                .mapping-header { background: #6366f1 !important; color: white !important; }
-                .table-header { background: #10b981 !important; color: white !important; }
-                pre { background: #0f172a; color: #f8fafc; padding: 12px; border-radius: 5px; font-family: 'Courier New', monospace; font-size: 8pt; white-space: pre-wrap; }
-                .pk-badge { color: #e11d48; font-weight: bold; }
-            </style></head><body>
-                <h1>StockPlus System Intelligent Specification</h1>
-                <p style='text-align: right;'>Generated: ${new Date().toLocaleString()}</p>
-                <div class='section-header'>SECTION I. API INTERFACE & DATA MAPPING</div>`;
-            
-            apis?.forEach((spec, index) => {
-                html += `<div style='margin-bottom: 40px;'><h2>${index + 1}. ${spec.function} API</h2><table><tr><th style='width: 20%;'>Endpoint</th><td style='font-family: monospace; font-weight: bold; color: #4f46e5;'>${spec.url}</td></tr><tr><th>Method</th><td><b>${spec.method}</b></td></tr></table>
-                <h3>▶ Data Mapping Specification</h3><table><thead><tr><th class='mapping-header' style='width: 25%;'>JSON Key</th><th class='mapping-header'>Description & Type</th><th class='mapping-header' style='width: 25%;'>DB Mapping</th></tr></thead><tbody>
-                ${spec.mapping && spec.mapping.length > 0 ? 
-                    spec.mapping.map(f => `<tr><td style='font-weight: bold;'>${f.key}</td><td>${f.desc} (${f.type})</td><td style='color: #6366f1; font-family: monospace;'>${f.db || f.key.replace(/([A-Z])/g, "_$1").toLowerCase()}</td></tr>`).join('') :
-                    '<tr><td colspan="3" style="text-align: center;">No mapping data available</td></tr>'}
-                </tbody></table><h3>▶ Request JSON Sample</h3><pre>${spec.sample || '{}'}</pre></div>`;
+            const response = await fetch(`/api/admin/tmuxhub/download?edition=${edition}`, {
+                headers: getAuthHeader(),
             });
-
-            html += `<div class='section-header' style='page-break-before: always;'>SECTION II. DATABASE SCHEMA DESIGN</div>`;
-            tables?.forEach(table => {
-                html += `<div style='margin-bottom: 30px;'><h2>TABLE: ${table.table}</h2><p>용도: ${table.usage}</p><table><thead><tr><th class='table-header' style='width: 20%;'>Column</th><th class='table-header' style='width: 15%;'>Type(Size)</th><th class='table-header' style='width: 8%; text-align: center;'>PK</th><th class='table-header' style='width: 8%; text-align: center;'>Null</th><th class='table-header'>Description</th></tr></thead><tbody>
-                ${table.columns && table.columns.length > 0 ? 
-                    table.columns.map(col => `<tr><td style='font-weight: bold;'>${col.name}</td><td style='color: #059669;'>${col.type}${col.size !== '-' ? `(${col.size})` : ''}</td><td style='text-align: center;' class='${col.pk === 'Y' ? 'pk-badge' : ''}'>${col.pk}</td><td style='text-align: center;'>${col.null}</td><td>${col.desc || '-'}</td></tr>`).join('') :
-                    '<tr><td colspan="5" style="text-align: center;">No columns extracted</td></tr>'}
-                </tbody></table></div>`;
-            });
-            html += "</body></html>";
-            const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a'); link.href = url; link.download = `StockPlus_Full_Spec_${new Date().toISOString().split('T')[0]}.doc`;
-            document.body.appendChild(link); link.click(); document.body.removeChild(link);
-        } catch (e) { setErrorPopup(e.message); }
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const url = URL.createObjectURL(await response.blob());
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+            setErrorPopup(`${fileName} 다운로드 실패: ${error.message}`);
+        }
     };
 
     return (
@@ -262,13 +225,13 @@ const AdminSystemManagement = () => {
                 <div><h1 className="text-xl lg:text-3xl font-black text-[var(--theme-text)] tracking-tight uppercase italic flex items-center gap-2 transition-colors"><Settings className="text-[var(--theme-point)]" size={isMobile ? 22 : 32} /> 시스템 관리</h1><p className="text-slate-500 text-[10px] font-black uppercase tracking-widest mt-0.5 transition-colors">Platform Master Configuration</p></div>
                 <div className="flex bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 p-1 rounded-xl shadow-lg self-stretch lg:self-auto overflow-x-auto no-scrollbar transition-colors">
                     {[
-                        { id: 'stocks', name: '상장종목', icon: Box, color: 'indigo' },
-                        { id: 'holidays', name: '공휴일', icon: Calendar, color: 'cyan' },
-                        { id: 'users', name: '사용자', icon: Users, color: 'rose' },
-                        { id: 'api', name: 'API 가이드', icon: Link, color: 'amber' },
-                        { id: 'tmuxhub', name: 'tMuxHub', icon: Smartphone, color: 'emerald' }
+                        { id: 'stocks', name: '상장종목', icon: Box, activeCls: 'bg-indigo-600 text-white shadow-lg' },
+                        { id: 'holidays', name: '공휴일', icon: Calendar, activeCls: 'bg-cyan-600 text-white shadow-lg' },
+                        { id: 'users', name: '사용자', icon: Users, activeCls: 'bg-rose-600 text-white shadow-lg' },
+                        { id: 'ops', name: '운영 점검', icon: Activity, activeCls: 'bg-amber-600 text-white shadow-lg' },
+                        { id: 'tmuxhub', name: 'tMuxHub', icon: Smartphone, activeCls: 'bg-emerald-600 text-white shadow-lg' }
                     ].map(tab => (
-                        <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={classNames("flex-1 lg:flex-none px-4 lg:px-6 py-1.5 lg:py-2 rounded-lg text-[10px] lg:text-xs font-black transition-all flex items-center justify-center gap-2 whitespace-nowrap", activeTab === tab.id ? `bg-${tab.color}-600 text-white shadow-lg` : "text-slate-500 hover:text-[var(--theme-text)]")}><tab.icon size={14} /> {tab.name}</button>
+                        <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={classNames("flex-1 lg:flex-none px-4 lg:px-6 py-1.5 lg:py-2 rounded-lg text-[10px] lg:text-xs font-black transition-all flex items-center justify-center gap-2 whitespace-nowrap", activeTab === tab.id ? tab.activeCls : "text-slate-500 hover:text-[var(--theme-text)]")}><tab.icon size={14} /> {tab.name}</button>
                     ))}
                 </div>
             </header>
@@ -283,40 +246,27 @@ const AdminSystemManagement = () => {
                             <div>
                                 <div className="flex flex-wrap items-center gap-2">
                                     <h2 className="text-xl font-black text-[var(--theme-text)]">tMuxHub</h2>
-                                    <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">v1.0.0 · Android APK</span>
                                 </div>
                                 <p className="text-xs text-slate-400 mt-1">
                                     나만의 멀티 에이전트(AGY · Codex · Claude) 모바일 음성 지시 &amp; tmux 원격 리모컨 앱
                                 </p>
                             </div>
                         </div>
-                        <button
-                            type="button"
-                            onClick={async () => {
-                                try {
-                                    const token = localStorage.getItem('token');
-                                    const res = await fetch('/api/admin/tmuxhub/download', {
-                                        headers: { 'Authorization': `Bearer ${token}` }
-                                    });
-                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                                    const blob = await res.blob();
-                                    const url = window.URL.createObjectURL(blob);
-                                    const a = document.createElement('a');
-                                    a.href = url;
-                                    a.download = 'tMuxHub.apk';
-                                    document.body.appendChild(a);
-                                    a.click();
-                                    a.remove();
-                                    window.URL.revokeObjectURL(url);
-                                } catch (e) {
-                                    setErrorPopup(`tMuxHub.apk 다운로드 실패: ${e.message}`);
-                                }
-                            }}
-                            className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white text-sm font-black shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shrink-0"
-                        >
-                            <Download size={18} />
-                            tMuxHub.apk 다운로드
-                        </button>
+                        <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => downloadTmuxHub('codex', 'tMuxHub-codex.apk')}
+                                className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white text-sm font-black shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                                <Download size={18} />
+                                Codex 제작 APK · v{tmuxInfo?.version || '1.6.0'}
+                            </button>
+                            {tmuxInfo?.available && (
+                                <span className="text-[10px] font-mono text-slate-400 text-right">
+                                    {(Number(tmuxInfo.sizeBytes || 0) / 1048576).toFixed(1)} MB · {tmuxInfo.updatedAt} 기준
+                                </span>
+                            )}
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -339,9 +289,10 @@ const AdminSystemManagement = () => {
 
                     <div className="bg-[var(--theme-header)] border border-[var(--theme-border)] rounded-2xl p-5 space-y-2 text-xs text-slate-400">
                         <div className="text-sm font-black text-[var(--theme-text)] mb-1">📱 설치 방법</div>
-                        <p>1. 위 <strong className="text-[var(--theme-text)]">[tMuxHub.apk 다운로드]</strong> 버튼을 눌러 스마트폰에 파일을 저장합니다.</p>
+                        <p>1. 원하는 버전의 다운로드 버튼을 눌러 스마트폰에 파일을 저장합니다.</p>
                         <p>2. 다운로드된 파일을 열어 <strong className="text-[var(--theme-text)]">"출처를 알 수 없는 앱 허용"</strong> 후 설치합니다.</p>
-                        <p>3. 앱을 실행하고 지문 인증으로 열면 로그인 없이 바로 AGY · Codex · Claude에 지시할 수 있습니다.</p>
+                        <p>3. Codex 제작 버전은 지문으로 로그인합니다. 새 기기는 윈도우 tMuxHub의 휴대폰 연결 코드로 처음 한 번 등록합니다.</p>
+                        <p>기존 버전에서 Codex 제작 버전으로 옮길 때는 Android에서 기존 앱을 제거한 뒤 설치해야 합니다.</p>
                     </div>
                 </div>
             )}
@@ -430,107 +381,8 @@ const AdminSystemManagement = () => {
                 </div>
             )}
 
-            {activeTab === 'api' && (
-                <div className="flex-1 min-h-0 flex flex-col gap-4 animate-in fade-in duration-300 overflow-hidden transition-colors">
-                    <div className="bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-3xl p-6 shadow-2xl shrink-0 flex flex-col lg:flex-row items-center gap-6 transition-colors">
-                        <div className="w-16 h-16 rounded-2xl bg-amber-500/10 flex items-center justify-center border border-amber-500/20 transition-colors"><Link className="text-amber-600" size={32} /></div>
-                        <div className="flex-1 w-full space-y-3 transition-colors">
-                            <h3 className="text-[var(--theme-text)] font-black text-lg uppercase italic tracking-tighter transition-colors">Ultimate Spec Engine (Python AI)</h3>
-                            <div className="relative group transition-colors">
-                                <Shield className="absolute left-4 top-1/2 -translate-y-1/2 text-amber-600/50" size={16} />
-                                <input type="password" value={gitUrl} onChange={(e) => setGitUrl(e.target.value)} className="w-full bg-[var(--theme-bg)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-xl pl-12 pr-4 py-3 text-xs text-[var(--theme-text)] font-black focus:ring-2 focus:ring-amber-500/50 transition-all font-mono transition-colors" placeholder="Enter Protected Git URL" />
-                            </div>
-                        </div>
-                        <div className="flex gap-2 shrink-0 transition-colors">
-                            <button onClick={handleScanRepo} disabled={isLoading} className="px-6 py-3 bg-[var(--theme-bg)] hover:bg-[var(--theme-header)] text-amber-600 font-black rounded-xl transition-all shadow-lg flex items-center gap-2 disabled:opacity-50 border border-[var(--theme-border)] transition-colors">{isLoading ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />} 스캔 시작</button>
-                            <button onClick={handleDownloadDoc} disabled={isLoading || !scannedData} className="px-6 py-3 bg-amber-600 hover:bg-amber-500 text-white font-black rounded-xl transition-all shadow-lg shadow-amber-600/20 active:scale-95 flex items-center gap-2 disabled:opacity-50 transition-colors"><Save size={16} /> 다운로드</button>
-                        </div>
-                    </div>
-
-                    <div className="flex bg-[var(--theme-bg)] transition-colors duration-500/50 border border-[var(--theme-border)] transition-colors duration-500 p-1 rounded-2xl w-fit shrink-0 transition-colors">
-                        <button onClick={() => setActiveSubTab('apis')} className={classNames("px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all transition-colors", activeSubTab === 'apis' ? "bg-amber-600 text-white shadow-lg shadow-amber-600/20" : "text-slate-500 hover:text-[var(--theme-text)]")}>API Interface</button>
-                        <button onClick={() => setActiveSubTab('tables')} className={classNames("px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all transition-colors", activeSubTab === 'tables' ? "bg-emerald-600 text-white shadow-lg shadow-emerald-600/20" : "text-slate-500 hover:text-[var(--theme-text)]")}>Database Schema</button>
-                    </div>
-
-                    <div className="flex-1 min-h-0 bg-[var(--theme-header)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-3xl overflow-hidden flex flex-col shadow-2xl transition-colors">
-                        <div className="p-4 bg-[var(--theme-bg)] transition-colors duration-500/50 border-b border-[var(--theme-border)] transition-colors duration-500 flex justify-between items-center shrink-0 transition-colors">
-                            <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest transition-colors">
-                                {activeSubTab === 'apis' ? `Analysis Results: ${scannedData?.total_apis || 0} APIs` : `Database Inventory: ${scannedData?.total_tables || 0} Tables`}
-                            </span>
-                        </div>
-                        <div className="flex-1 overflow-auto custom-scrollbar p-4 space-y-3 transition-colors">
-                            {activeSubTab === 'apis' ? (
-                                scannedData?.apis?.map((spec, idx) => (
-                                    <div key={idx} className="bg-[var(--theme-bg)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-2xl overflow-hidden group transition-colors">
-                                        <button onClick={() => setExpandedApi(expandedApi === idx ? null : idx)} className="w-full px-5 py-4 flex items-center justify-between text-[var(--theme-text)] hover:bg-[var(--theme-point)]/5 transition-all font-black transition-colors">
-                                            <div className="flex items-center gap-4 transition-colors">
-                                                <span className={classNames("px-2 py-0.5 rounded text-[9px] w-12 text-center transition-colors", spec.method === 'POST' ? "bg-rose-500/10 text-rose-600" : "bg-cyan-500/10 text-cyan-600")}>{spec.method}</span>
-                                                <span className="text-sm font-mono transition-colors">{spec.url}</span>
-                                                <span className="text-[10px] text-slate-500 hidden lg:inline transition-colors">({spec.function})</span>
-                                            </div>
-                                            <ChevronDown size={16} className={classNames("text-slate-500 transition-transform", expandedApi === idx && "rotate-180")} />
-                                        </button>
-                                        {expandedApi === idx && (
-                                            <div className="px-5 pb-5 pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 grid grid-cols-1 lg:grid-cols-2 gap-4 animate-in slide-in-from-top-2 transition-colors">
-                                                <div className="space-y-2 transition-colors">
-                                                    <h4 className="text-[10px] font-black text-indigo-600 uppercase tracking-widest transition-colors">▶ Data Mapping Spec</h4>
-                                                    <table className="w-full text-left text-[10px] border-collapse bg-[var(--theme-header)] transition-colors duration-500/50 rounded-xl overflow-hidden transition-colors">
-                                                        <thead><tr className="bg-[var(--theme-bg)] text-slate-500 uppercase transition-colors"><th className="px-3 py-2">Field</th><th className="px-3 py-2">Mapping & Desc</th></tr></thead>
-                                                        <tbody className="divide-y divide-[var(--theme-border)]/50 transition-colors">
-                                                            {spec.mapping?.map(f => (
-                                                                <tr key={f.key} className="transition-colors"><td className="px-3 py-2 font-mono text-[var(--theme-text)] font-black transition-colors">{f.key}</td><td className="px-3 py-2 text-slate-500 font-bold transition-colors">{f.desc} ({f.type})</td></tr>
-                                                            ))}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                                <div className="space-y-2 transition-colors">
-                                                    <h4 className="text-[10px] font-black text-amber-600 uppercase tracking-widest transition-colors">▶ JSON Sample</h4>
-                                                    <pre className="bg-[var(--theme-bg)] transition-colors duration-500 p-4 rounded-xl border border-[var(--theme-border)] transition-colors duration-500 text-[10px] font-mono text-emerald-600 font-black overflow-x-auto transition-colors shadow-inner">{spec.sample || '{}'}</pre>
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))
-                            ) : (
-                                scannedData?.tables?.map((table, idx) => (
-                                    <div key={idx} className="bg-[var(--theme-bg)] transition-colors duration-500 border border-[var(--theme-border)] transition-colors duration-500 rounded-2xl overflow-hidden group transition-colors">
-                                        <button onClick={() => setExpandedTable(expandedTable === idx ? null : idx)} className="w-full px-5 py-4 flex items-center justify-between text-[var(--theme-text)] hover:bg-[var(--theme-point)]/5 transition-all font-black transition-colors">
-                                            <div className="flex items-center gap-4 transition-colors">
-                                                <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 transition-colors"><Database size={14} /></div>
-                                                <span className="text-sm font-mono uppercase transition-colors">{table.table}</span>
-                                                <span className="text-[10px] text-slate-500 hidden lg:inline transition-colors">{table.usage}</span>
-                                            </div>
-                                            <ChevronDown size={16} className={classNames("text-slate-500 transition-transform", expandedTable === idx && "rotate-180")} />
-                                        </button>
-                                        {expandedTable === idx && (
-                                            <div className="px-5 pb-5 pt-2 border-t border-[var(--theme-border)] transition-colors duration-500/50 animate-in slide-in-from-top-2 transition-colors">
-                                                <div className="space-y-2 transition-colors">
-                                                    <h4 className="text-[10px] font-black text-emerald-600 uppercase tracking-widest transition-colors">▶ Database Schema Spec</h4>
-                                                    <div className="overflow-x-auto transition-colors">
-                                                        <table className="w-full text-left text-[10px] border-collapse bg-[var(--theme-header)] transition-colors duration-500/50 rounded-xl overflow-hidden min-w-[600px] transition-colors">
-                                                            <thead><tr className="bg-[var(--theme-bg)] text-slate-500 uppercase transition-colors"><th className="px-3 py-2 w-[25%]">Column</th><th className="px-3 py-2 w-[20%]">Type(Size)</th><th className="px-3 py-2 w-[8%] text-center">PK</th><th className="px-3 py-2 w-[8%] text-center">Null</th><th className="px-3 py-2">Description</th></tr></thead>
-                                                            <tbody className="divide-y divide-[var(--theme-border)]/50 transition-colors">
-                                                                {table.columns?.map(col => (
-                                                                    <tr key={col.name} className="hover:bg-[var(--theme-point)]/5 transition-colors">
-                                                                        <td className="px-3 py-2 font-mono text-[var(--theme-text)] font-black transition-colors">{col.name}</td>
-                                                                        <td className="px-3 py-2 text-emerald-600 font-bold transition-colors">{col.type}{col.size !== '-' ? `(${col.size})` : ''}</td>
-                                                                        <td className="px-3 py-2 text-center transition-colors">{col.pk === 'Y' ? <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 font-black text-[8px] border border-rose-500/20 shadow-sm transition-colors">PK</span> : <span className="text-slate-400 font-bold transition-colors">-</span>}</td>
-                                                                        <td className="px-3 py-2 text-center transition-colors"><span className={classNames("text-[9px] font-black transition-colors", col.null === 'Y' ? "text-slate-500" : "text-amber-600")}>{col.null === 'Y' ? 'YES' : 'N-NULL'}</span></td>
-                                                                        <td className="px-3 py-2 text-slate-500 font-black italic text-[9px] transition-colors">{col.desc}</td>
-                                                                    </tr>
-                                                                ))}
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-                </div>
+            {activeTab === 'ops' && (
+                <AdminOpsHealthTab onError={setErrorPopup} />
             )}
 
             {/* 모달 공통 스타일 수술 (상장종목, 사용자, 공휴일, 에러팝업) */}
